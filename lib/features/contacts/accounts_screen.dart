@@ -42,13 +42,20 @@ class AccountsScreen extends ConsumerWidget {
               ? 'زبون ومورد'
               : (r['is_customer'] == 1 ? 'زبون' : 'مورد'),
         ),
+        const Col('عملة الحساب', 'currency_code'),
         const Col('العنوان', 'address', flex: 2),
       ],
       fields: const [
-        FieldSpec('code', 'الرمز', required: true),
+        FieldSpec('code', 'الرمز (تلقائي إن تُرك فارغاً)'),
         FieldSpec('name', 'الاسم', required: true),
         FieldSpec('phone', 'الهاتف'),
         FieldSpec('address', 'العنوان'),
+        FieldSpec(
+          'currency_code',
+          'عملة الحساب (تظهر بها الفواتير تلقائياً)',
+          type: FT.select,
+          optionsSql: 'SELECT code v, code l FROM currencies WHERE active=1',
+        ),
         FieldSpec('is_customer', 'زبون', type: FT.bool_, def: 1),
         FieldSpec('is_supplier', 'مورد', type: FT.bool_, def: 0),
         FieldSpec('notes', 'ملاحظات', type: FT.multiline),

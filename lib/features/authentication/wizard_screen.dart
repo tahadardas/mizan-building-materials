@@ -97,7 +97,10 @@ class _S extends ConsumerState<WizardScreen> {
           bootstrap: true,
         );
         await acc.setSetting('backup_dir', backupDir.text.trim());
-        await acc.setSetting('backup_keep', '${int.tryParse(keep.text) ?? 14}');
+        await acc.setSetting(
+          'backup_keep',
+          '${int.tryParse(keep.text.replaceAll(',', '')) ?? 14}',
+        );
       });
       final login = await sv.auth.login(user.text, pw.text);
       sv.session = login;

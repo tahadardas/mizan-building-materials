@@ -23,7 +23,7 @@ class Services {
     treasury = TreasuryService(db, accounting, () => session);
     payroll = PayrollService(db, accounting, () => session);
     custody = CustodyService(db, accounting, inventory, () => session);
-    equipment = EquipmentService(db, accounting, () => session);
+    equipment = EquipmentService(db, accounting, inventory, () => session);
     currency = CurrencyService(db, accounting);
     products = ProductService(db, accounting, () => session);
     auth = AuthService(db);

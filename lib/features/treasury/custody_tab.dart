@@ -173,7 +173,7 @@ class _CT extends ConsumerState<CustodyTab> {
     )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
     final unitMap = <int, List<Opt>>{};
     for (final r in await sv.db.q(
-      'SELECT pu.product_id p,u.id,u.name FROM product_units pu JOIN units u ON u.id=pu.unit_id WHERE pu.can_buy=1 ORDER BY u.name',
+      'SELECT pu.product_id p,u.id,u.name FROM product_units pu JOIN units u ON u.id=pu.unit_id WHERE pu.can_buy=1 AND pu.active=1 AND pu.factor_confirmed=1 ORDER BY u.name',
     )) {
       (unitMap[r['p'] as int] ??= []).add(Opt(r['id']!, '${r['name']}'));
     }
@@ -490,7 +490,7 @@ class _CT extends ConsumerState<CustodyTab> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (s.can('treasury:add')) ...[
+              if (s.can('custody.issue') || s.can('custody.settle')) ...[
                 FilledButton.icon(
                   onPressed: () => _simple('issue'),
                   icon: const Icon(Icons.north_east),

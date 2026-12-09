@@ -75,6 +75,7 @@ class _S extends ConsumerState<InvoiceDialog> {
       freightMode = 'none',
       alloc = 'value';
   int? contactId, boxId, carrierId, equipId;
+  List<int> tripIds = [];
   bool wholesale = false, loading = true, busy = false;
   final lines = <_Line>[];
   DRow? original;
@@ -105,8 +106,8 @@ class _S extends ConsumerState<InvoiceDialog> {
       'SELECT p.id,p.name,p.code FROM products p WHERE p.active=1 ORDER BY p.name',
     )).map((r) => Opt(r['id']!, '${r['name']}  (${r['code']})')).toList();
     contacts = (await db.q(
-      'SELECT id,name,code FROM contacts WHERE active=1 AND ${isSale ? 'is_customer=1' : 'is_supplier=1'} ORDER BY name',
-    )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
+      'SELECT id,name,code,currency_code FROM contacts WHERE active=1 AND ${isSale ? 'is_customer=1' : 'is_supplier=1'} ORDER BY name',
+    )).map((r) => Opt(r['id']!, '${r['name']}', r['currency_code'])).toList();
     boxes = (await db.q(
       'SELECT id,name,currency_code FROM cashboxes WHERE active=1 ORDER BY id',
     )).map((r) => Opt(r['id']!, '${r['name']}', r['currency_code'])).toList();
@@ -193,7 +194,7 @@ class _S extends ConsumerState<InvoiceDialog> {
       return;
     }
     final us = await db.q(
-      'SELECT pu.unit_id, u.name, pu.can_buy, pu.can_sell, p.base_unit_id FROM product_units pu JOIN units u ON u.id=pu.unit_id JOIN products p ON p.id=pu.product_id WHERE pu.product_id=? AND ${widget.docType == 'sale' ? 'pu.can_sell=1' : 'pu.can_buy=1'} ORDER BY pu.id',
+      'SELECT pu.unit_id, u.name, pu.can_buy, pu.can_sell, p.base_unit_id FROM product_units pu JOIN units u ON u.id=pu.unit_id JOIN products p ON p.id=pu.product_id WHERE pu.product_id=? AND pu.active=1 AND pu.factor_confirmed=1 AND ${widget.docType == 'sale' ? 'pu.can_sell=1' : 'pu.can_buy=1'} ORDER BY pu.id',
       [l.productId],
     );
     l.units = us.map((r) => Opt(r['unit_id']!, '${r['name']}')).toList();
@@ -284,6 +285,7 @@ class _S extends ConsumerState<InvoiceDialog> {
           ? moneyOf(freightPaid)
           : 0,
       freightEquipmentId: equipId,
+      tripIds: freightMode == 'own' ? tripIds : const [],
       allocMethod: alloc,
       originalInvoiceId: widget.originalInvoiceId,
       requestKey: key,
@@ -326,11 +328,64 @@ class _S extends ConsumerState<InvoiceDialog> {
       toast(context, 'اختر الآلية أولاً', error: true);
       return;
     }
-    final v = await ref
+    final trips = await ref
         .read(servicesProvider)
         .equipment
-        .unallocatedTripCost(equipId!, cur, date.text);
-    transport.text = Fx.fmt(v, Fx.mScale, trim: true).replaceAll(',', '');
+        .selectableTrips(equipId!, cur, date.text);
+    if (!mounted) return;
+    if (trips.isEmpty) {
+      toast(context, 'لا توجد نقلات واردة غير مرتبطة بهذه الآلية', error: true);
+      return;
+    }
+    final sel = {...tripIds};
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dc) => StatefulBuilder(
+        builder: (dc, setD) => AlertDialog(
+          title: const Text('اختر النقلات المرتبطة بهذه الفاتورة'),
+          content: SizedBox(
+            width: 460,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final t in trips)
+                  CheckboxListTile(
+                    value: sel.contains(t['id'] as int),
+                    onChanged: (v) => setD(
+                      () => v == true
+                          ? sel.add(t['id'] as int)
+                          : sel.remove(t['id'] as int),
+                    ),
+                    title: Text(
+                      '${t['date']}  •  ${t['trips_count']} نقلة × ${Fx.fmt(t['trip_cost'] as int, Fx.mScale, trim: true)}',
+                    ),
+                    subtitle: Text(
+                      (t['pname'] as String?) ?? 'بدون مادة محددة',
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dc, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dc, true),
+              child: const Text('تأكيد'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    var total = 0;
+    for (final t in trips.where((t) => sel.contains(t['id'] as int))) {
+      total += (t['trips_count'] as int) * (t['trip_cost'] as int);
+    }
+    tripIds = sel.toList();
+    transport.text = Fx.fmt(total, Fx.mScale, trim: true).replaceAll(',', '');
     setState(() {});
   }
 
@@ -517,9 +572,18 @@ class _S extends ConsumerState<InvoiceDialog> {
                                         : 'المورد',
                                     options: contacts,
                                     value: contactId,
-                                    onChanged: (o) => setState(
-                                      () => contactId = o?.id as int?,
-                                    ),
+                                    onChanged: (o) {
+                                      setState(() => contactId = o?.id as int?);
+                                      // The invoice follows the account's currency.
+                                      final c = o?.extra as String?;
+                                      if (c != null &&
+                                          c != cur &&
+                                          currencies.any(
+                                            (x) => x['code'] == c,
+                                          )) {
+                                        _onCur(c);
+                                      }
+                                    },
                                   ),
                           ),
                           gap(),

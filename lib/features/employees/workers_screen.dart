@@ -45,7 +45,7 @@ const _cfg = MasterConfig(
     Col('العملة', 'currency_code'),
   ],
   fields: [
-    FieldSpec('code', 'الرمز', required: true),
+    FieldSpec('code', 'الرمز (تلقائي إن تُرك فارغاً)'),
     FieldSpec('name', 'الاسم', required: true),
     FieldSpec('phone', 'الهاتف'),
     FieldSpec('job_title', 'الوظيفة'),
@@ -315,7 +315,8 @@ class _PS extends ConsumerState<_Payroll> {
                         ),
                     ],
                     gap(),
-                    if (emp != null && s.can('treasury:add'))
+                    if (emp != null &&
+                        (s.can('treasury.wage') || s.can('treasury.advance')))
                       Row(
                         children: [
                           Expanded(

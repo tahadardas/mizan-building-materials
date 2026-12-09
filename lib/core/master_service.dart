@@ -24,6 +24,24 @@ class MasterService {
     'users',
   };
 
+  static const _autoCode = {'contacts': 'C', 'employees': 'E'};
+
+  /// Next free sequential code (C0001, E0001, ...). Never reuses a number.
+  Future<String> _nextCode(String table) async {
+    final pre = _autoCode[table]!;
+    final n = await db.scalarInt(
+      "SELECT COALESCE(MAX(CAST(SUBSTR(code,${pre.length + 1}) AS INTEGER)),0) FROM $table WHERE code GLOB '$pre[0-9]*'",
+    );
+    var k = n + 1;
+    while (await db.scalarInt('SELECT COUNT(*) FROM $table WHERE code=?', [
+          '$pre${k.toString().padLeft(4, '0')}',
+        ]) >
+        0) {
+      k++;
+    }
+    return '$pre${k.toString().padLeft(4, '0')}';
+  }
+
   Future<int> save(
     String table,
     String module,
@@ -32,7 +50,14 @@ class MasterService {
     List<String> required = const [],
   }) async {
     assert(_tables.contains(table));
-    session()?.require('$module:${id == null ? 'add' : 'edit'}');
+    session().need('$module:${id == null ? 'add' : 'edit'}');
+    values = Map.of(values);
+    if (_autoCode.containsKey(table)) {
+      final c = values['code'];
+      final empty = c == null || (c is String && c.trim().isEmpty);
+      if (id != null && empty) values.remove('code');
+      if (id == null && empty) values['code'] = await _nextCode(table);
+    }
     for (final r in required) {
       final v = values[r];
       if (v == null || (v is String && v.trim().isEmpty))
@@ -74,7 +99,7 @@ class MasterService {
     Object id,
     bool active,
   ) async {
-    session()?.require('$module:edit');
+    session().need('$module:edit');
     final keyCol = table == 'currencies' ? 'code' : 'id';
     if (table == 'users' && !active && session()?.userId == id)
       throw AppException('لا يمكنك إيقاف حسابك الحالي');

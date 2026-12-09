@@ -141,7 +141,7 @@ class CustodyService {
     int rate = 10000000000,
     String? description,
   }) async {
-    session()?.require('treasury:add');
+    session().need('custody.issue');
     if (amount <= 0) throw AppException('المبلغ يجب أن يكون أكبر من صفر');
     return db.transaction(() async {
       await _ensureAccount();
@@ -225,7 +225,10 @@ class CustodyService {
       if (p == null) throw AppException('المادة غير موجودة');
       final u = await db.q1('SELECT name FROM units WHERE id=?', [e.unitId]);
       final info = await inv.unitInfo(e.productId!, e.unitId!);
-      if (!info.canBuy) throw AppException('الوحدة غير مسموحة للشراء');
+      if (!info.canBuy || !info.active)
+        throw AppException('الوحدة غير مسموحة للشراء');
+      if (!info.confirmed)
+        throw AppException('معامل تحويل هذه الوحدة غير معتمد بعد');
       final qtyBase = Fx.toBaseQty(e.qty, info.factor);
       final memo =
           'بضاعة: ${p['name']} × ${Fx.qty(e.qty)} ${u?['name'] ?? ''} ${e.description ?? ''}'
@@ -382,7 +385,7 @@ class CustodyService {
     required String date,
     String? description,
   }) {
-    session()?.require('treasury:add');
+    session().need('custody.settle');
     return db.transaction(() async {
       await _ensureAccount();
       await acc.checkPeriodOpen(date);
@@ -398,7 +401,7 @@ class CustodyService {
     required String date,
     String? description,
   }) {
-    session()?.require('treasury:add');
+    session().need('custody.settle');
     return db.transaction(() async {
       await _ensureAccount();
       await acc.checkPeriodOpen(date);
@@ -465,7 +468,7 @@ class CustodyService {
     int? returnCashboxId,
     int rate = 10000000000,
   }) async {
-    session()?.require('treasury:add');
+    session().need('custody.settle');
     if (expenses.isEmpty && returnAmount <= 0) {
       throw AppException('أدخل مصروفاً أو مبلغاً مرتجعاً');
     }
@@ -494,7 +497,7 @@ class CustodyService {
   }
 
   Future<void> cancel(int id, String reason) async {
-    session()?.require('treasury:cancel');
+    session().need('treasury:cancel');
     await db.transaction(() async {
       final t = await db.q1('SELECT * FROM custody_txns WHERE id=?', [id]);
       if (t == null) throw AppException('الحركة غير موجودة');

@@ -59,9 +59,16 @@ class PayrollService {
     int short = 0,
     String? notes,
   }) async {
-    session()?.require('payroll:add');
+    session().need('payroll:add');
     if (!['full', 'half', 'absent'].contains(status))
       throw AppException('حالة دوام غير صحيحة');
+    if (overtime < 0 || late < 0 || short < 0) {
+      throw AppException('ساعات الدوام لا يمكن أن تكون سالبة');
+    }
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
+      throw AppException('تاريخ غير صالح');
+    }
+    await acc.checkPeriodOpen(date);
     if (await _locked(employeeId, date))
       throw AppException('لا يمكن تعديل الدوام: الفترة محتسبة في كشف أجور');
     final e = await db.q1(
@@ -69,6 +76,10 @@ class PayrollService {
       [employeeId],
     );
     if (e == null || e['active'] != 1) throw AppException('العامل غير فعال');
+    final hire = e['hire_date'] as String?;
+    if (hire != null && hire.isNotEmpty && date.compareTo(hire) < 0) {
+      throw AppException('التاريخ قبل تاريخ مباشرة العامل');
+    }
     if (status == 'absent') {
       overtime = 0;
       late = 0;
@@ -142,7 +153,11 @@ class PayrollService {
     int advanceDeduct = 0,
     required int rate,
   }) async {
-    session()?.require('payroll:add');
+    session().need('payroll:add');
+    if (bonus < 0 || otherDeduction < 0 || advanceDeduct < 0) {
+      throw AppException('لا يُسمح بمبالغ سالبة');
+    }
+    if (rate <= 0) throw AppException('سعر الصرف يجب أن يكون موجباً');
     return db.transaction(() async {
       final dup = await db.scalarInt(
         "SELECT COUNT(*) FROM payroll_entries WHERE employee_id=? AND status='posted' AND start_date<=? AND end_date>=?",
@@ -156,6 +171,10 @@ class PayrollService {
         employeeId,
       ]))!;
       final cur = e['currency_code'] as String;
+      if (e['active'] != 1) throw AppException('العامل غير فعال');
+      if (cur == await acc.baseCurrency() && rate != Fx.rScale) {
+        throw AppException('سعر صرف العملة المحاسبية يساوي 1');
+      }
       final c = await calculate(employeeId, start, end);
       final earned = c.earnedBefore(bonus, otherDeduction);
       if (earned < 0) throw AppException('الخصومات أكبر من المستحقات');
@@ -201,6 +220,20 @@ class PayrollService {
           DateTime.now().toIso8601String(),
         ],
       );
+      // The advance leaves 1300 at its historical carrying value; the wage
+      // expense is the sum of what is actually settled (net at today's rate +
+      // advance at its original value) so no phantom balance remains.
+      final advBase = advanceDeduct > 0
+          ? await acc.carry(
+              account: '1300',
+              employeeId: employeeId,
+              cur: cur,
+              amt: advanceDeduct,
+              debitNormal: true,
+              what: 'سلفة',
+            )
+          : 0;
+      final netBase = net > 0 ? Fx.toBase(net, rate) : 0;
       await acc.post(
         date: end,
         sourceType: 'payroll',
@@ -211,7 +244,7 @@ class PayrollService {
             '5200',
             earned,
             currency: cur,
-            rate: rate,
+            baseOverride: netBase + advBase,
             employeeId: employeeId,
           ),
           if (advanceDeduct > 0)
@@ -219,7 +252,7 @@ class PayrollService {
               '1300',
               advanceDeduct,
               currency: cur,
-              rate: rate,
+              baseOverride: advBase,
               employeeId: employeeId,
             ),
           if (net > 0)
@@ -227,7 +260,7 @@ class PayrollService {
               '2200',
               net,
               currency: cur,
-              rate: rate,
+              baseOverride: netBase,
               employeeId: employeeId,
             ),
         ],
@@ -243,7 +276,7 @@ class PayrollService {
   }
 
   Future<void> cancel(int id, String reason) async {
-    session()?.require('payroll:cancel');
+    session().need('payroll:cancel');
     await db.transaction(() async {
       final p = await db.q1('SELECT * FROM payroll_entries WHERE id=?', [id]);
       if (p == null || p['status'] != 'posted')

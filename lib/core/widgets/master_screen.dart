@@ -247,7 +247,7 @@ class _FS extends ConsumerState<_MasterForm> {
         case FT.date:
           out[f.key] = t.isEmpty ? null : t;
         case FT.int_:
-          out[f.key] = t.isEmpty ? null : int.tryParse(t);
+          out[f.key] = t.isEmpty ? null : int.tryParse(t.replaceAll(',', ''));
         case FT.money:
           out[f.key] = Fx.tryParse(t, Fx.mScale) ?? (t.isEmpty ? 0 : null);
         case FT.qty:
