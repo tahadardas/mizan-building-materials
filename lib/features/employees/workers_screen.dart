@@ -45,7 +45,7 @@ const _cfg = MasterConfig(
     Col('العملة', 'currency_code'),
   ],
   fields: [
-    FieldSpec('code', 'الرمز', required: true),
+    FieldSpec('code', 'الرمز (تلقائي إن تُرك فارغاً)'),
     FieldSpec('name', 'الاسم', required: true),
     FieldSpec('phone', 'الهاتف'),
     FieldSpec('job_title', 'الوظيفة'),
@@ -77,6 +77,11 @@ const _cfg = MasterConfig(
       'أيام العمل النظامية أسبوعياً',
       type: FT.int_,
       def: 6,
+    ),
+    FieldSpec(
+      'off_days',
+      'أيام العطلة (1=الاثنين … 5=الجمعة … 7=الأحد، مفصولة بفاصلة)',
+      def: '5',
     ),
     FieldSpec('hours_per_day', 'ساعات العمل اليومية', type: FT.qty, def: 80000),
     FieldSpec('notes', 'ملاحظات', type: FT.multiline),
@@ -308,14 +313,15 @@ class _PS extends ConsumerState<_Payroll> {
                         color: C.success,
                       ),
                       gap(),
-                      if (s.can('payroll:add'))
+                      if (s.can('payroll.post'))
                         FilledButton(
                           onPressed: busy ? null : _post,
                           child: const Text('ترحيل كشف الأجور'),
                         ),
                     ],
                     gap(),
-                    if (emp != null && s.can('treasury:add'))
+                    if (emp != null &&
+                        (s.can('treasury.wage') || s.can('treasury.advance')))
                       Row(
                         children: [
                           Expanded(
@@ -384,7 +390,7 @@ class _PS extends ConsumerState<_Payroll> {
               ],
               rows: rows,
               menu: [
-                if (s.can('payroll:cancel'))
+                if (s.can('payroll.cancel'))
                   MenuAct(
                     'إلغاء الكشف',
                     (r) async {

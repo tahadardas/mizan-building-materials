@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
+import '../../core/permissions/permissions.dart';
 import '../../app/theme.dart';
 import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
@@ -9,6 +10,8 @@ import '../../core/widgets/grid.dart';
 import '../../core/widgets/master_screen.dart';
 import '../../core/widgets/tabs_page.dart';
 import 'custody_tab.dart';
+import '../reports/doc_opener.dart';
+import 'batch_voucher_dialog.dart';
 import 'voucher_dialog.dart';
 
 class TreasuryScreen extends ConsumerWidget {
@@ -155,23 +158,36 @@ class _MS extends ConsumerState<_Movements> {
                   ),
                 ),
               const Spacer(),
-              if (s.can('treasury:add')) ...[
-                FilledButton.icon(
-                  onPressed: () async {
-                    await showVoucherDialog(context, 'receipt');
-                    reload();
-                  },
-                  icon: const Icon(Icons.south_west),
-                  label: const Text('سند قبض'),
-                ),
+              if (s.allows('treasury.receipt') ||
+                  s.allows('treasury.payment') ||
+                  s.allows('treasury.expense')) ...[
+                if (s.can('treasury.receipt'))
+                  FilledButton.icon(
+                    onPressed: () async {
+                      await showVoucherDialog(context, 'receipt');
+                      reload();
+                    },
+                    icon: const Icon(Icons.south_west),
+                    label: const Text('سند قبض'),
+                  ),
                 gap(),
-                FilledButton.icon(
+                if (s.can('treasury.payment'))
+                  FilledButton.icon(
+                    onPressed: () async {
+                      await showVoucherDialog(context, 'payment');
+                      reload();
+                    },
+                    icon: const Icon(Icons.north_east),
+                    label: const Text('سند صرف'),
+                  ),
+                gap(),
+                OutlinedButton.icon(
                   onPressed: () async {
-                    await showVoucherDialog(context, 'payment');
+                    await showBatchVoucherDialog(context);
                     reload();
                   },
-                  icon: const Icon(Icons.north_east),
-                  label: const Text('سند صرف'),
+                  icon: const Icon(Icons.table_rows_outlined),
+                  label: const Text('سند مجمّع'),
                 ),
                 gap(),
                 OutlinedButton(
@@ -237,8 +253,18 @@ class _VS extends ConsumerState<_Vouchers> {
     f = _load();
   }
 
-  Future<List<DRow>> _load() => ref.read(servicesProvider).db.q(
-    "SELECT v.*, c.name party, e.name emp FROM vouchers v LEFT JOIN contacts c ON c.id=v.contact_id LEFT JOIN employees e ON e.id=v.employee_id WHERE v.date BETWEEN ? AND ? AND (COALESCE(c.name,'') LIKE ? OR COALESCE(e.name,'') LIKE ? OR COALESCE(v.description,'') LIKE ?) ORDER BY v.date DESC, v.id DESC LIMIT 500",
+  static const _ps = 100;
+  int page = 0;
+  bool more = false;
+
+  Future<List<DRow>> _load() async {
+    final rows = await _query();
+    more = rows.length > _ps;
+    return more ? rows.sublist(0, _ps) : rows;
+  }
+
+  Future<List<DRow>> _query() => ref.read(servicesProvider).db.q(
+    "SELECT v.*, c.name party, e.name emp FROM vouchers v LEFT JOIN contacts c ON c.id=v.contact_id LEFT JOIN employees e ON e.id=v.employee_id WHERE v.date BETWEEN ? AND ? AND (COALESCE(c.name,'') LIKE ? OR COALESCE(e.name,'') LIKE ? OR COALESCE(v.description,'') LIKE ?) ORDER BY v.date DESC, v.id DESC LIMIT ${_ps + 1} OFFSET ${page * _ps}",
     [
       from.text,
       to.text,
@@ -248,7 +274,15 @@ class _VS extends ConsumerState<_Vouchers> {
     ],
   );
 
-  void reload() => setState(() => f = _load());
+  void reload() => setState(() {
+    page = 0;
+    f = _load();
+  });
+
+  void _go(int p) => setState(() {
+    page = p;
+    f = _load();
+  });
 
   Future<void> _cancel(DRow r) async {
     if (!await confirm(
@@ -326,6 +360,11 @@ class _VS extends ConsumerState<_Vouchers> {
                 const Col('الحالة', 'status', type: CT.status),
               ],
               rows: rows,
+              onOpen: (r) async {
+                if (await openDocument(context, ref, 'voucher:${r['id']}')) {
+                  reload();
+                }
+              },
               menu: [
                 if (s.can('treasury:cancel'))
                   MenuAct(
@@ -338,6 +377,7 @@ class _VS extends ConsumerState<_Vouchers> {
             ),
           ),
         ),
+        PageBar(page: page, hasMore: more, onPage: _go),
       ],
     );
   }
@@ -374,7 +414,40 @@ class _CS extends ConsumerState<_Closing> {
       toast(context, 'أدخل النقد الفعلي', error: true);
       return;
     }
-    final diff = a - (b['bal'] as int);
+    final sv = ref.read(servicesProvider);
+    final book = await sv.accounting.cashboxBalance(
+      b['id'] as int,
+      asOf: date.text,
+    );
+    final diff = a - book;
+    String? reason;
+    if (diff != 0) {
+      final rc = TextEditingController();
+      reason = await showDialog<String>(
+        context: context,
+        builder: (dc) => AlertDialog(
+          title: Text(
+            'الفرق ${fmtMoney(diff, b['cur'] as String)} ${b['cur']} (الدفتري ${fmtMoney(book, b['cur'] as String)})',
+          ),
+          content: TextField(
+            controller: rc,
+            autofocus: true,
+            decoration: const InputDecoration(labelText: 'سبب الفرق (إلزامي)'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dc),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dc, rc.text.trim()),
+              child: const Text('متابعة'),
+            ),
+          ],
+        ),
+      );
+      if (reason == null || reason.isEmpty) return;
+    }
     if (!await confirm(
       context,
       diff == 0
@@ -388,7 +461,7 @@ class _CS extends ConsumerState<_Closing> {
       () => ref
           .read(servicesProvider)
           .treasury
-          .closeCashbox(date.text, b['id'] as int, a),
+          .closeCashbox(date.text, b['id'] as int, a, reason: reason),
       ok: 'تم إغلاق الصندوق',
     )) {
       ref.read(tickProvider.notifier).bump();

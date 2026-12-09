@@ -1,5 +1,6 @@
 import 'dart:convert';
 import '../database/app_database.dart';
+import '../fixed.dart';
 import '../permissions/permissions.dart';
 
 class AppException implements Exception {
@@ -54,6 +55,14 @@ class AccountingService {
 
   int? get userId => session()?.userId;
 
+  /// Wired by Services: re-validates the logged-in user before any mutation.
+  Future<void> Function(Session s)? sessionValidator;
+
+  Future<void> _validateSession() async {
+    final s = session();
+    if (s != null && sessionValidator != null) await sessionValidator!(s);
+  }
+
   Future<String> setting(String key, [String def = '']) async {
     final r = await db.q1(
       'SELECT svalue AS value FROM app_settings WHERE skey=?',
@@ -63,6 +72,18 @@ class AccountingService {
   }
 
   Future<void> setSetting(String key, String value) async {
+    if (key == 'base_currency') {
+      final cur = await db.q1(
+        'SELECT svalue AS v FROM app_settings WHERE skey=?',
+        [key],
+      );
+      final used = await db.scalarInt('SELECT COUNT(*) FROM journal_entries');
+      if (cur != null && cur['v'] != value && used > 0) {
+        throw AppException(
+          'لا يمكن تغيير العملة المحاسبية بعد وجود قيود مرحّلة',
+        );
+      }
+    }
     await db.ins(
       'INSERT INTO app_settings(skey,svalue) VALUES(?,?) ON CONFLICT(skey) DO UPDATE SET svalue=excluded.svalue',
       [key, value],
@@ -97,6 +118,51 @@ class AccountingService {
     );
   }
 
+  /// Closes every period up to [through]. Refuses when drafts, a missing
+  /// cash closing, or an unbalanced ledger would make the closed period
+  /// untrustworthy.
+  Future<void> closePeriod(String through) async {
+    session().need('period.close');
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(through)) {
+      throw AppException('تاريخ غير صالح');
+    }
+    final cur = await setting('closed_through');
+    if (cur.isNotEmpty && through.compareTo(cur) < 0) {
+      throw AppException('لا يمكن إعادة فتح فترة مغلقة من هنا');
+    }
+    if (through.compareTo(DateTime.now().toIso8601String().substring(0, 10)) >
+        0) {
+      throw AppException('لا يمكن إغلاق فترة في المستقبل');
+    }
+    final drafts = await db.scalarInt(
+      "SELECT COUNT(*) FROM invoices WHERE status='draft' AND date<=?",
+      [through],
+    );
+    if (drafts > 0) {
+      throw AppException(
+        'توجد $drafts فواتير مسودة حتى $through؛ رحّلها أو احذفها أولاً',
+      );
+    }
+    final unbalanced = await db.scalarInt(
+      'SELECT COUNT(*) FROM (SELECT entry_id FROM journal_lines GROUP BY entry_id HAVING SUM(debit_base)<>SUM(credit_base))',
+    );
+    if (unbalanced > 0)
+      throw AppException(
+        'يوجد $unbalanced قيود غير متوازنة؛ شغّل فحص سلامة النظام',
+      );
+    final negOpen = await db.scalarInt(
+      "SELECT COUNT(*) FROM negative_stock_layers WHERE status IN ('open','partial') AND sale_date<=?",
+      [through],
+    );
+    if (negOpen > 0) {
+      throw AppException(
+        'توجد $negOpen مبيعات بالسالب غير مسوّاة حتى $through؛ سجّل الشراء المقابل أولاً',
+      );
+    }
+    await setSetting('closed_through', through);
+    await audit('close_period', 'settings', through);
+  }
+
   Future<void> checkPeriodOpen(String date) async {
     final closed = await setting('closed_through');
     if (closed.isNotEmpty && date.compareTo(closed) <= 0) {
@@ -113,6 +179,7 @@ class AccountingService {
     Object? oldData,
     Object? newData,
   }) async {
+    await _validateSession();
     await db.ins(
       'INSERT INTO audit_logs(ts,user_id,act,entity,entity_id,old_data,new_data) VALUES(?,?,?,?,?,?,?)',
       [
@@ -128,11 +195,66 @@ class AccountingService {
     await setSetting('last_change_at', DateTime.now().toIso8601String());
   }
 
-  static int _toBase(int orig, int rate) {
-    // orig*rate/1e6 half-up
-    final n = BigInt.from(orig) * BigInt.from(rate);
-    final d = BigInt.from(10000000000);
-    return ((n * BigInt.two + d) ~/ (d * BigInt.two)).toInt();
+  static int _toBase(int orig, int rate) => Fx.toBase(orig, rate);
+
+  static const _sourceTables = {
+    'invoice': 'invoices',
+    'voucher': 'vouchers',
+    'payroll': 'payroll_entries',
+    'rental': 'equipment_rentals',
+    'equip_exp': 'equipment_expenses',
+    'custody': 'custody_txns',
+    'stock_count': 'stock_counts',
+  };
+
+  /// Structural checks on every journal line before anything is written.
+  Future<void> _validateLines(List<JLine> lines) async {
+    final base = await baseCurrency();
+    final curs = <String, bool>{};
+    for (final l in lines) {
+      if (l.amount < 0 || (l.baseOverride ?? 0) < 0) {
+        throw AppException('مبلغ سالب غير مسموح في القيد');
+      }
+      if (l.rate <= 0) throw AppException('سعر الصرف يجب أن يكون موجباً');
+      if (curs[l.currency] == null) {
+        final c = await db.q1('SELECT active FROM currencies WHERE code=?', [
+          l.currency,
+        ]);
+        if (c == null || c['active'] != 1) {
+          throw AppException('عملة غير موجودة أو موقوفة: ${l.currency}');
+        }
+        curs[l.currency] = true;
+      }
+      if (l.currency == base && l.baseOverride == null && l.rate != Fx.rScale) {
+        throw AppException('سعر صرف العملة المحاسبية ($base) يجب أن يساوي 1');
+      }
+      await accountId(l.code);
+      if (l.cashboxId != null) {
+        final b = await db.q1(
+          'SELECT currency_code FROM cashboxes WHERE id=?',
+          [l.cashboxId],
+        );
+        if (b == null) throw AppException('صندوق غير موجود');
+        if (b['currency_code'] != l.currency) {
+          throw AppException('عملة الصندوق لا تطابق عملة الحركة');
+        }
+      }
+      if (l.contactId != null &&
+          await db.q1('SELECT 1 FROM contacts WHERE id=?', [l.contactId]) ==
+              null) {
+        throw AppException('الطرف المرتبط بالقيد غير موجود');
+      }
+      if (l.employeeId != null &&
+          await db.q1('SELECT 1 FROM employees WHERE id=?', [l.employeeId]) ==
+              null) {
+        throw AppException('العامل المرتبط بالقيد غير موجود');
+      }
+      if (l.equipmentId != null &&
+          await db.q1('SELECT 1 FROM equipment WHERE id=?', [l.equipmentId]) ==
+              null) {
+        throw AppException('الآلية المرتبطة بالقيد غير موجودة');
+      }
+    }
   }
 
   /// Post a balanced double-entry journal for a source document.
@@ -145,7 +267,17 @@ class AccountingService {
     required List<JLine> lines,
     bool checkPeriod = true,
   }) async {
+    await _validateSession();
     if (checkPeriod) await checkPeriodOpen(date);
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
+      throw AppException('تاريخ غير صالح: $date');
+    }
+    final table = _sourceTables[sourceType];
+    if (table != null &&
+        await db.q1('SELECT 1 FROM $table WHERE id=?', [sourceId]) == null) {
+      throw AppException('المستند المصدر غير موجود ($sourceType/$sourceId)');
+    }
+    await _validateLines(lines);
     final dup = await db.q1(
       "SELECT id FROM journal_entries WHERE source_type=? AND source_id=? AND kind='orig'",
       [sourceType, sourceId],
@@ -242,6 +374,50 @@ class AccountingService {
     );
   }
 
+  /// Base-currency carrying value of settling [amt] (original currency) of a
+  /// party's open balance. [debitNormal] = the account normally holds a debit
+  /// balance (1200 receivables, 1300 advances) vs credit (2100, 2200).
+  /// The direction of the balance matters: settling a debt that does not exist
+  /// (or going past it) is refused instead of silently using abs().
+  Future<int> carry({
+    required String account,
+    int? contactId,
+    int? employeeId,
+    required String cur,
+    required int amt,
+    required bool debitNormal,
+    String what = 'الرصيد',
+    int? cashboxId,
+    String? asOf,
+  }) async {
+    final col = cashboxId != null
+        ? 'cashbox_id'
+        : (employeeId != null ? 'employee_id' : 'contact_id');
+    // Carrying value is measured up to the document date, never from the future.
+    final r = await db.q1(
+      'SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) o, COALESCE(SUM(l.debit_base-l.credit_base),0) b FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id=? AND l.$col=? AND l.currency_code=? AND (? IS NULL OR e.date<=?)',
+      [
+        await accountId(account),
+        cashboxId ?? employeeId ?? contactId,
+        cur,
+        asOf,
+        asOf,
+      ],
+    );
+    final sign = debitNormal ? 1 : -1;
+    final held = sign * (r!['o'] as int);
+    final heldBase = sign * (r['b'] as int);
+    if (held <= 0) {
+      throw AppException('لا يوجد $what مستحق بعملة $cur للتسديد');
+    }
+    if (amt > held) {
+      throw AppException(
+        'المبلغ يتجاوز $what المستحق (${Fx.money(held)} $cur)',
+      );
+    }
+    return amt == held ? heldBase : Fx.mulDiv(amt, heldBase, held);
+  }
+
   /// Balance (debit-credit) in original currency for an account/party/box.
   Future<int> partyBalance(
     String accountCode,
@@ -255,21 +431,43 @@ class AccountingService {
     return r!['b'] as int;
   }
 
-  Future<int> cashboxBalance(int cashboxId) async {
+  Future<int> cashboxBalance(int cashboxId, {String? asOf}) async {
     final r = await db.q1(
-      'SELECT COALESCE(SUM(debit_orig-credit_orig),0) b FROM journal_lines WHERE cashbox_id=?',
-      [cashboxId],
+      'SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) b FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.cashbox_id=? AND (? IS NULL OR e.date<=?)',
+      [cashboxId, asOf, asOf],
     );
     return r!['b'] as int;
   }
 
   /// Internal trial balance (base currency). Total debit must equal total credit.
-  Future<List<DRow>> trialBalance({String? from, String? to}) => db.q(
-    'SELECT a.code, a.name, a.type, COALESCE(SUM(l.debit_base),0) debit, COALESCE(SUM(l.credit_base),0) credit '
-    'FROM accounts a LEFT JOIN journal_lines l ON l.account_id=a.id '
-    'LEFT JOIN journal_entries e ON e.id=l.entry_id '
-    'WHERE (? IS NULL OR e.date>=?) AND (? IS NULL OR e.date<=?) OR e.id IS NULL '
-    'GROUP BY a.id ORDER BY a.code',
-    [from, from, to, to],
-  );
+  /// Trial balance with opening balance, period movement and closing balance
+  /// (base currency). Accounts that only carry a balance from before [from]
+  /// still appear. `debit`/`credit` = period movement.
+  Future<List<DRow>> trialBalance({String? from, String? to}) async {
+    final rows = await db.q(
+      'SELECT a.code, a.name, a.type, '
+      'COALESCE(SUM(CASE WHEN ? IS NOT NULL AND e.date<? THEN l.debit_base-l.credit_base ELSE 0 END),0) opening, '
+      'COALESCE(SUM(CASE WHEN (? IS NULL OR e.date>=?) AND (? IS NULL OR e.date<=?) THEN l.debit_base ELSE 0 END),0) debit, '
+      'COALESCE(SUM(CASE WHEN (? IS NULL OR e.date>=?) AND (? IS NULL OR e.date<=?) THEN l.credit_base ELSE 0 END),0) credit '
+      'FROM accounts a LEFT JOIN journal_lines l ON l.account_id=a.id '
+      'LEFT JOIN journal_entries e ON e.id=l.entry_id '
+      'GROUP BY a.id ORDER BY a.code',
+      [from, from, from, from, to, to, from, from, to, to],
+    );
+    final out = <DRow>[];
+    for (final r in rows) {
+      final open = r['opening'] as int;
+      final dr = r['debit'] as int, cr = r['credit'] as int;
+      if (open == 0 && dr == 0 && cr == 0) continue;
+      final close = open + dr - cr;
+      out.add({
+        ...r,
+        'opening_debit': open > 0 ? open : 0,
+        'opening_credit': open < 0 ? -open : 0,
+        'closing_debit': close > 0 ? close : 0,
+        'closing_credit': close < 0 ? -close : 0,
+      });
+    }
+    return out;
+  }
 }

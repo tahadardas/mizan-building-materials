@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
+import '../fixed.dart';
 import 'seed.dart';
 
 part 'app_database.g.dart';
@@ -13,7 +14,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e, {this.file});
   final File? file;
 
-  static const currentVersion = 2;
+  static const currentVersion = 4;
 
   static Future<AppDatabase> open(File f) async {
     await f.parent.create(recursive: true);
@@ -22,6 +23,7 @@ class AppDatabase extends _$AppDatabase {
       setup: (raw) {
         raw.execute('PRAGMA journal_mode = WAL;');
         raw.execute('PRAGMA synchronous = NORMAL;');
+        raw.execute('PRAGMA busy_timeout = 5000;');
       },
     );
     return AppDatabase(exec, file: f);
@@ -60,11 +62,298 @@ class AppDatabase extends _$AppDatabase {
           "INSERT OR IGNORE INTO accounts(code,name,type,is_system) VALUES('1310','عهد الموظفين','asset',1)",
         );
       }
+      if (from < 3) {
+        Future<void> addCol(String t, String c, String def) async {
+          final cols = await customSelect('PRAGMA table_info($t)').get();
+          if (!cols.any((r) => r.data['name'] == c)) {
+            await customStatement('ALTER TABLE $t ADD COLUMN $c $def');
+          }
+        }
+
+        await addCol('users', 'failed_attempts', 'INTEGER NOT NULL DEFAULT 0');
+        await addCol('users', 'locked_until', 'TEXT');
+        await addCol(
+          'product_units',
+          'factor_confirmed',
+          'INTEGER NOT NULL DEFAULT 0',
+        );
+        await addCol('product_units', 'active', 'INTEGER NOT NULL DEFAULT 1');
+        await addCol(
+          'invoice_items',
+          'alloc_discount',
+          'INTEGER NOT NULL DEFAULT 0',
+        );
+        await addCol(
+          'invoice_items',
+          'cost_value',
+          'INTEGER NOT NULL DEFAULT 0',
+        );
+        await addCol('invoices', 'request_hash', 'TEXT');
+        await addCol('invoices', 'corrects_id', 'INTEGER');
+        await addCol('invoices', 'corrected_by_id', 'INTEGER');
+        await addCol('cash_closings', 'reason', 'TEXT');
+        await addCol('cash_closings', 'adjustment_voucher_id', 'INTEGER');
+        await addCol('equipment_rentals', 'request_key', 'TEXT');
+        await addCol('equipment_rentals', 'request_hash', 'TEXT');
+        await addCol('custody_txns', 'request_key', 'TEXT');
+        await addCol('custody_txns', 'request_hash', 'TEXT');
+        await addCol('vouchers', 'request_hash', 'TEXT');
+        await addCol(
+          'contacts',
+          'currency_code',
+          'TEXT REFERENCES currencies(code)',
+        );
+        await addCol(
+          'equipment_trips',
+          'stock_state',
+          "TEXT NOT NULL DEFAULT 'none'",
+        );
+        await addCol('employees', 'off_days', "TEXT NOT NULL DEFAULT '5'");
+        await customStatement(
+          'CREATE UNIQUE INDEX IF NOT EXISTS idx_rent_reqkey ON equipment_rentals(request_key) WHERE request_key IS NOT NULL',
+        );
+        await customStatement(
+          'CREATE UNIQUE INDEX IF NOT EXISTS idx_custody_reqkey ON custody_txns(request_key) WHERE request_key IS NOT NULL',
+        );
+        // Only the base unit (factor 1) is auto-confirmed; every other factor
+        // needs the manager's approval before it is used in new documents.
+        await customStatement(
+          'UPDATE product_units SET factor_confirmed=1 WHERE factor=100000000',
+        );
+        // Granular treasury / custody permissions: managers get all, others the minimum.
+        const gran = [
+          'treasury.receipt',
+          'treasury.payment',
+          'treasury.expense',
+          'treasury.advance',
+          'treasury.wage',
+          'treasury.transfer',
+          'treasury.exchange',
+          'treasury.adjustment',
+          'treasury.close',
+          'treasury.capital',
+          'treasury.drawing',
+          'custody.issue',
+          'custody.settle',
+        ];
+        for (final g in gran) {
+          await customStatement(
+            "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT id,'$g' FROM roles WHERE name='المدير'",
+          );
+          if (g != 'treasury.capital' && g != 'treasury.drawing') {
+            await customStatement(
+              "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT id,'$g' FROM roles WHERE name='المحاسب'",
+            );
+          }
+        }
+        await customStatement(
+          "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT role_id,'treasury.receipt' FROM role_permissions WHERE permission='treasury:add'",
+        );
+        await customStatement(
+          "DELETE FROM role_permissions WHERE permission='treasury:add' AND role_id IN (SELECT id FROM roles WHERE name='البائع')",
+        );
+      }
+      if (from < 4) {
+        await _migrateV4();
+      }
     },
     beforeOpen: (d) async {
+      await _ensureColumns();
       await customStatement('PRAGMA foreign_keys = ON');
     },
   );
+
+  /// Self-healing for columns added after a user's database was created
+  /// (idempotent; runs on every open, never touches data).
+  Future<void> _ensureColumns() async {
+    const wanted = {
+      'contacts': [('currency_code', 'TEXT REFERENCES currencies(code)')],
+      'equipment_trips': [('stock_state', "TEXT NOT NULL DEFAULT 'none'")],
+    };
+    for (final e in wanted.entries) {
+      final cols = (await customSelect(
+        'PRAGMA table_info(${e.key})',
+      ).get()).map((r) => r.read<String>('name')).toSet();
+      if (cols.isEmpty) continue;
+      for (final c in e.value) {
+        if (!cols.contains(c.$1)) {
+          await customStatement(
+            'ALTER TABLE ${e.key} ADD COLUMN ${c.$1} ${c.$2}',
+          );
+        }
+      }
+    }
+  }
+
+  /// V4: negative-stock layers/settlements, cost_adjustment movement type,
+  /// exact historical cost/discount allocation (replaces the faulty V3 SQL).
+  Future<void> _migrateV4() async {
+    await customStatement(
+      "CREATE TABLE IF NOT EXISTS migration_exceptions (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ref TEXT, detail TEXT, created_at TEXT NOT NULL)",
+    );
+    // 1. inventory_movements: allow the value-only 'cost_adjustment' type.
+    final sql =
+        (await customSelect(
+              "SELECT sql FROM sqlite_master WHERE type='table' AND name='inventory_movements'",
+            ).getSingle()).data['sql']
+            as String;
+    if (!sql.contains('cost_adjustment')) {
+      await customStatement(
+        'ALTER TABLE inventory_movements RENAME TO inventory_movements_old',
+      );
+      await customStatement(
+        "CREATE TABLE inventory_movements (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL REFERENCES products(id), date TEXT NOT NULL, type TEXT NOT NULL CHECK(type IN ('opening','purchase','sale','purchase_return','sale_return','count_gain','count_loss','waste','reversal','cost_adjustment')), qty_base INTEGER NOT NULL, unit_cost_base INTEGER NOT NULL DEFAULT 0, value_base INTEGER NOT NULL DEFAULT 0, source_type TEXT NOT NULL, source_id INTEGER NOT NULL, doc_no TEXT, notes TEXT, user_id INTEGER, ts TEXT NOT NULL)",
+      );
+      await customStatement(
+        'INSERT INTO inventory_movements SELECT id,product_id,date,type,qty_base,unit_cost_base,value_base,source_type,source_id,doc_no,notes,user_id,ts FROM inventory_movements_old',
+      );
+      await customStatement('DROP TABLE inventory_movements_old');
+      await customStatement('DROP INDEX IF EXISTS idx_im_prod');
+      await customStatement('DROP INDEX IF EXISTS idx_im_src');
+      await customStatement(
+        'CREATE INDEX idx_im_prod ON inventory_movements(product_id, date)',
+      );
+      await customStatement(
+        'CREATE INDEX idx_im_src ON inventory_movements(source_type, source_id)',
+      );
+    }
+    // 2. new tables
+    await customStatement(
+      "CREATE TABLE IF NOT EXISTS negative_stock_layers (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL REFERENCES products(id), source_invoice_id INTEGER REFERENCES invoices(id), source_invoice_item_id INTEGER REFERENCES invoice_items(id), source_movement_id INTEGER, sale_date TEXT NOT NULL, original_negative_qty INTEGER NOT NULL CHECK(original_negative_qty > 0), remaining_negative_qty INTEGER NOT NULL CHECK(remaining_negative_qty >= 0), provisional_unit_cost INTEGER NOT NULL DEFAULT 0, provisional_total_cost INTEGER NOT NULL DEFAULT 0, remaining_provisional_cost INTEGER NOT NULL DEFAULT 0, cost_source TEXT NOT NULL DEFAULT 'last_cost', status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','partial','settled','cancelled')), created_at TEXT NOT NULL, created_by INTEGER)",
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_nsl_prod ON negative_stock_layers(product_id, status, sale_date, id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_nsl_item ON negative_stock_layers(source_invoice_item_id)',
+    );
+    await customStatement(
+      "CREATE TABLE IF NOT EXISTS negative_stock_settlements (id INTEGER PRIMARY KEY AUTOINCREMENT, layer_id INTEGER NOT NULL REFERENCES negative_stock_layers(id), in_source_type TEXT NOT NULL, in_source_id INTEGER NOT NULL, qty INTEGER NOT NULL CHECK(qty > 0), provisional_cost INTEGER NOT NULL, actual_cost INTEGER NOT NULL, cost_diff INTEGER NOT NULL, journal_entry_id INTEGER, settled_at TEXT NOT NULL, user_id INTEGER, UNIQUE(layer_id, in_source_type, in_source_id))",
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_nss_src ON negative_stock_settlements(in_source_type, in_source_id)',
+    );
+    final ic = await customSelect('PRAGMA table_info(invoice_items)').get();
+    if (!ic.any((r) => r.data['name'] == 'est_unit_cost')) {
+      await customStatement(
+        'ALTER TABLE invoice_items ADD COLUMN est_unit_cost INTEGER',
+      );
+    }
+    final cc = await customSelect('PRAGMA table_info(cash_closings)').get();
+    if (!cc.any((r) => r.data['name'] == 'status')) {
+      await customStatement(
+        "ALTER TABLE cash_closings ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
+      );
+    }
+    // 3. permissions
+    for (final g in ['stock.negative', 'stock.sell_negative']) {
+      await customStatement(
+        "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT id,'$g' FROM roles WHERE name='المدير'",
+      );
+    }
+    // 3b. split supervisor/accounting permissions from the old broad ones
+    for (final g in [
+      'attendance.manage',
+      'payroll.post',
+      'payroll.cancel',
+      'equipment.hours',
+      'equipment.trips',
+      'equipment.expenses',
+      'equipment.rentals',
+    ]) {
+      await customStatement(
+        "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT id,'$g' FROM roles WHERE name='المدير'",
+      );
+    }
+    await customStatement(
+      "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT role_id,'attendance.manage' FROM role_permissions WHERE permission='payroll:add'",
+    );
+    await customStatement(
+      "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT rp.role_id,'payroll.post' FROM role_permissions rp JOIN roles r ON r.id=rp.role_id WHERE rp.permission='payroll:add' AND r.name<>'المشرف'",
+    );
+    await customStatement(
+      "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT rp.role_id,'payroll.cancel' FROM role_permissions rp JOIN roles r ON r.id=rp.role_id WHERE rp.permission='payroll:cancel' AND r.name<>'المشرف'",
+    );
+    await customStatement(
+      "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT role_id,'equipment.hours' FROM role_permissions WHERE permission='equipment:add'",
+    );
+    await customStatement(
+      "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT role_id,'equipment.trips' FROM role_permissions WHERE permission='equipment:add'",
+    );
+    await customStatement(
+      "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT rp.role_id,'equipment.expenses' FROM role_permissions rp JOIN roles r ON r.id=rp.role_id WHERE rp.permission='equipment:add' AND r.name<>'المشرف'",
+    );
+    await customStatement(
+      "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT rp.role_id,'equipment.rentals' FROM role_permissions rp JOIN roles r ON r.id=rp.role_id WHERE rp.permission='equipment:add' AND r.name<>'المشرف'",
+    );
+    // 4. exact legacy cost_value / alloc_discount (idempotent: recomputed, not accumulated)
+    final invs = await customSelect(
+      "SELECT id,doc_type,discount FROM invoices WHERE doc_type IN ('sale','sale_return','purchase','purchase_return')",
+    ).get();
+    for (final iv in invs) {
+      final id = iv.data['id'] as int;
+      final type = iv.data['doc_type'] as String;
+      final items = await customSelect(
+        'SELECT id,product_id,line_total,alloc_discount FROM invoice_items WHERE invoice_id=? ORDER BY id',
+        variables: [Variable.withInt(id)],
+      ).get();
+      if (items.isEmpty) continue;
+      final disc = iv.data['discount'] as int;
+      final haveDisc = items.fold<int>(
+        0,
+        (a, r) => a + (r.data['alloc_discount'] as int),
+      );
+      if (disc > 0 && haveDisc != disc) {
+        final al = Fx.largestRemainder(disc, [
+          for (final r in items) r.data['line_total'] as int,
+        ]);
+        for (var k = 0; k < items.length; k++) {
+          await customStatement(
+            'UPDATE invoice_items SET alloc_discount=? WHERE id=?',
+            [al[k], items[k].data['id']],
+          );
+        }
+      }
+      if (type != 'sale' && type != 'sale_return') continue;
+      final mt = type == 'sale' ? 'sale' : 'sale_return';
+      final mvs = await customSelect(
+        "SELECT product_id,ABS(value_base) v FROM inventory_movements WHERE source_type='invoice' AND source_id=? AND type=? ORDER BY id",
+        variables: [Variable.withInt(id), Variable.withString(mt)],
+      ).get();
+      final byProd = <int, List<int>>{};
+      for (final m in mvs) {
+        byProd
+            .putIfAbsent(m.data['product_id'] as int, () => [])
+            .add(m.data['v'] as int);
+      }
+      final itemsByProd = <int, List<int>>{};
+      for (final r in items) {
+        itemsByProd
+            .putIfAbsent(r.data['product_id'] as int, () => [])
+            .add(r.data['id'] as int);
+      }
+      for (final e in itemsByProd.entries) {
+        final vs = byProd[e.key] ?? const <int>[];
+        if (vs.length == e.value.length) {
+          for (var k = 0; k < vs.length; k++) {
+            await customStatement(
+              'UPDATE invoice_items SET cost_value=? WHERE id=?',
+              [vs[k], e.value[k]],
+            );
+          }
+        } else {
+          await customStatement(
+            "INSERT INTO migration_exceptions(kind,ref,detail,created_at) VALUES('item_cost',?,?,?)",
+            [
+              'invoice:$id/product:${e.key}',
+              'عدد البنود ${e.value.length} لا يساوي عدد حركات المخزون ${vs.length}؛ لم تُحدَّد تكلفة البنود تلقائياً',
+              DateTime.now().toIso8601String(),
+            ],
+          );
+        }
+      }
+    }
+  }
 
   static Variable _v(Object? o) {
     if (o == null) return const Variable<Object>(null);

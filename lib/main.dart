@@ -18,13 +18,44 @@ Future<void> main() async {
     p.join(File(Platform.resolvedExecutable).parent.path, 'Mizan'),
   );
   await dir.create(recursive: true);
+  // single instance: a second copy (or a restore in progress) must not open the DB
+  final lockFile = await File(
+    p.join(dir.path, 'mizan.lock'),
+  ).open(mode: FileMode.write);
+  try {
+    await lockFile.lock(FileLock.exclusive);
+  } catch (_) {
+    runApp(
+      const Directionality(
+        textDirection: TextDirection.rtl,
+        child: Center(
+          child: Text(
+            'البرنامج يعمل مسبقاً. أغلق النسخة الأخرى ثم أعد المحاولة.',
+          ),
+        ),
+      ),
+    );
+    return;
+  }
   await _migrateOldData(dir);
   final db = await AppDatabase.open(File(p.join(dir.path, 'mizan.db')));
   final sv = Services(db, dir);
-  final first = (await sv.accounting.setting('first_run_done', '0')) != '1';
+  var first = (await sv.accounting.setting('first_run_done', '0')) != '1';
+  if (first && await sv.auth.hasUsers()) {
+    // an earlier incomplete setup already created the manager: just sign in
+    await sv.accounting.setSetting('first_run_done', '1');
+    first = false;
+  }
   try {
     await sv.backup.autoOnStart();
-  } catch (_) {}
+    await sv.accounting.setSetting('backup_error', '');
+  } catch (e) {
+    // never silent: shown as a banner on the dashboard until a backup succeeds
+    await sv.accounting.setSetting(
+      'backup_error',
+      '${DateTime.now().toIso8601String().substring(0, 16)} $e',
+    );
+  }
   runApp(
     ProviderScope(
       overrides: [servicesProvider.overrideWithValue(sv)],

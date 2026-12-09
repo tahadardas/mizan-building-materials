@@ -99,19 +99,8 @@ class _US extends ConsumerState<UsersTab> {
         ),
       ],
       () async {
-        sv.session?.require('users:edit');
-        if (sv.session?.userId == r['id'])
-          throw AppException('لا يمكنك تغيير مجموعة حسابك الحالي');
-        await sv.db.upd('UPDATE users SET role_id=? WHERE id=?', [
-          role,
-          r['id'],
-        ]);
-        await sv.accounting.audit(
-          'update',
-          'users',
-          r['id'],
-          newData: {'role_id': role},
-        );
+        sv.session.need('users:edit');
+        await sv.auth.changeRole(r['id'] as int, role!, sv.session!);
       },
     );
     if (ok) reload();
@@ -143,7 +132,7 @@ class _US extends ConsumerState<UsersTab> {
       'مجموعة صلاحيات جديدة',
       (_) => [TF(n, 'اسم المجموعة')],
       () async {
-        sv.session?.require('users:add');
+        sv.session.need('users:add');
         if (n.text.trim().isEmpty) throw AppException('الاسم مطلوب');
         await sv.db.ins('INSERT INTO roles(name) VALUES(?)', [n.text.trim()]);
         await sv.accounting.audit('create', 'roles', n.text.trim());
@@ -185,19 +174,14 @@ class _US extends ConsumerState<UsersTab> {
                     MenuAct('تغيير كلمة المرور', _pw, icon: Icons.password),
                     MenuAct('تغيير المجموعة', _role, icon: Icons.swap_horiz),
                     MenuAct('إيقاف / تفعيل', (r) async {
-                      await guard(
-                        context,
-                        () => ref
-                            .read(servicesProvider)
-                            .master
-                            .setActive(
-                              'users',
-                              'users',
-                              r['id']!,
-                              r['active'] != 1,
-                            ),
-                        ok: 'تم',
-                      );
+                      await guard(context, () {
+                        final sv = ref.read(servicesProvider);
+                        return sv.auth.setUserActive(
+                          r['id'] as int,
+                          r['active'] != 1,
+                          sv.session!,
+                        );
+                      }, ok: 'تم');
                       reload();
                     }, icon: Icons.toggle_on),
                   ],
@@ -391,9 +375,12 @@ class _BS extends ConsumerState<BackupTab> {
   Future<void> _saveSettings() async {
     final a = ref.read(servicesProvider).accounting;
     await guard(context, () async {
-      ref.read(servicesProvider).session?.require('backup:edit');
+      ref.read(servicesProvider).session.need('backup:edit');
       await a.setSetting('backup_dir', dir.text.trim());
-      await a.setSetting('backup_keep', '${int.tryParse(keep.text) ?? 14}');
+      await a.setSetting(
+        'backup_keep',
+        '${int.tryParse(keep.text.replaceAll(',', '')) ?? 14}',
+      );
       await a.setSetting('backup_daily', daily ? '1' : '0');
       await a.setSetting('backup_on_exit', onExit ? '1' : '0');
     }, ok: 'تم حفظ إعدادات النسخ');
@@ -403,7 +390,7 @@ class _BS extends ConsumerState<BackupTab> {
   Future<void> _now() async {
     setState(() => busy = true);
     await guard(context, () async {
-      ref.read(servicesProvider).session?.require('backup:add');
+      ref.read(servicesProvider).session.need('backup:add');
       final p = await ref.read(servicesProvider).backup.backupNow();
       if (mounted) toast(context, 'تم إنشاء النسخة والتحقق منها: $p');
     });
@@ -422,14 +409,19 @@ class _BS extends ConsumerState<BackupTab> {
     if (!mounted) return;
     var ok = false;
     await guard(context, () async {
-      sv.session?.require('backup:edit');
+      sv.session.need('backup:edit');
       await sv.backup.prepareRestore(path);
       ok = true;
     });
     if (!ok || !mounted) return;
     final dbFile = sv.db.file!;
-    await sv.db.close();
-    await BackupService.applyRestore(dbFile, path);
+    try {
+      await BackupService.restoreFile(dbFile, path, sv.db.close);
+    } catch (e) {
+      if (mounted)
+        toast(context, e is AppException ? e.message : '$e', error: true);
+      // the live connection may be closed: restart so the app reopens the (original) file
+    }
     await Process.start(
       Platform.resolvedExecutable,
       const [],

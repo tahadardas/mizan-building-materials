@@ -6,6 +6,7 @@ import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
 import '../../core/widgets/master_screen.dart';
 import '../../core/widgets/tabs_page.dart';
+import '../reports/doc_opener.dart';
 import 'equipment_dialogs.dart';
 
 class EquipmentScreen extends ConsumerWidget {
@@ -232,7 +233,10 @@ class _LS extends ConsumerState<_List> {
         Row(
           children: [
             const Spacer(),
-            if (s.can('equipment:add'))
+            if ((s.can('equipment.trips') ||
+                s.can('equipment.hours') ||
+                s.can('equipment.expenses') ||
+                s.can('equipment.rentals')))
               FilledButton.icon(
                 onPressed: () async {
                   if (await widget.add(context)) reload();
@@ -247,6 +251,16 @@ class _LS extends ConsumerState<_List> {
           child: AsyncBox<List<DRow>>(
             future: f,
             builder: (_, rows) => DataGrid(
+              onOpen: (r) async {
+                final k = switch ((widget.key as ValueKey?)?.value) {
+                  'trips' => 'trip',
+                  'exp' => 'equip_exp',
+                  'rent' => 'rental',
+                  _ => null,
+                };
+                if (k == null) return;
+                if (await openDocument(context, ref, '$k:${r['id']}')) reload();
+              },
               cols: widget.cols,
               rows: rows,
               menu: [

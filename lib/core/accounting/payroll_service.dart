@@ -17,7 +17,13 @@ class PayrollCalc {
     required this.absenceDeduction,
     required this.hoursDeduction,
     required this.advanceBalance,
+    this.scheduledDays = 0,
+    this.missingDates = const [],
   });
+  final int scheduledDays;
+
+  /// Scheduled working days with no attendance record (must be fixed before posting).
+  final List<String> missingDates;
   final int fullDays,
       halfDays,
       absentDays,
@@ -59,9 +65,16 @@ class PayrollService {
     int short = 0,
     String? notes,
   }) async {
-    session()?.require('payroll:add');
+    session().need('attendance.manage');
     if (!['full', 'half', 'absent'].contains(status))
       throw AppException('حالة دوام غير صحيحة');
+    if (overtime < 0 || late < 0 || short < 0) {
+      throw AppException('ساعات الدوام لا يمكن أن تكون سالبة');
+    }
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
+      throw AppException('تاريخ غير صالح');
+    }
+    await acc.checkPeriodOpen(date);
     if (await _locked(employeeId, date))
       throw AppException('لا يمكن تعديل الدوام: الفترة محتسبة في كشف أجور');
     final e = await db.q1(
@@ -69,14 +82,34 @@ class PayrollService {
       [employeeId],
     );
     if (e == null || e['active'] != 1) throw AppException('العامل غير فعال');
+    final hire = e['hire_date'] as String?;
+    if (hire != null && hire.isNotEmpty && date.compareTo(hire) < 0) {
+      throw AppException('التاريخ قبل تاريخ مباشرة العامل');
+    }
     if (status == 'absent') {
       overtime = 0;
       late = 0;
       short = 0; // never double-deduct an absent day
     }
+    if (status == 'half') {
+      late = 0;
+      short = 0; // a half day is already deducted
+    }
     await db.ins(
       'INSERT INTO attendance(employee_id,date,status,overtime_hours,late_hours,short_hours,notes) VALUES(?,?,?,?,?,?,?) ON CONFLICT(employee_id,date) DO UPDATE SET status=excluded.status,overtime_hours=excluded.overtime_hours,late_hours=excluded.late_hours,short_hours=excluded.short_hours,notes=excluded.notes',
       [employeeId, date, status, overtime, late, short, notes],
+    );
+    await acc.audit(
+      'attendance',
+      'attendance',
+      employeeId,
+      newData: {
+        'date': date,
+        'status': status,
+        'ot': overtime,
+        'late': late,
+        'short': short,
+      },
     );
   }
 
@@ -93,26 +126,58 @@ class PayrollService {
     final wd = e['workdays_per_week'] as int;
     final hpd = e['hours_per_day'] as int;
     final weekly = e['pay_system'] == 'weekly';
+    if (wd < 1 || wd > 7) throw AppException('أيام العمل الأسبوعية غير صحيحة');
+    // day wage / hour wage (display + deductions); the weekly base is computed
+    // once from the weekly wage so a full week is EXACTLY the weekly wage.
     final day = weekly ? Fx.mulDiv(wage, 1, wd) : wage;
     final hour = Fx.mulDiv(day, Fx.qScale, hpd);
-    final a = await db.q1(
-      "SELECT COALESCE(SUM(status='full'),0) f, COALESCE(SUM(status='half'),0) h, COALESCE(SUM(status='absent'),0) a, COALESCE(SUM(overtime_hours),0) ot, COALESCE(SUM(late_hours+short_hours),0) sh FROM attendance WHERE employee_id=? AND date BETWEEN ? AND ?",
+    final off = <int>{
+      for (final x in ((e['off_days'] as String?) ?? '5').split(','))
+        if (int.tryParse(x.trim()) != null) int.parse(x.trim()),
+    };
+    // scheduled working days = calendar days minus weekly off days (1=Mon..7=Sun)
+    final sched = <String>[];
+    final s0 = DateTime.parse(start), e0 = DateTime.parse(end);
+    final hire = (e['hire_date'] as String?) ?? '';
+    for (var d = s0; !d.isAfter(e0); d = d.add(const Duration(days: 1))) {
+      final iso = d.toIso8601String().substring(0, 10);
+      if (off.contains(d.weekday)) continue;
+      if (hire.isNotEmpty && iso.compareTo(hire) < 0) continue;
+      sched.add(iso);
+    }
+    final recs = await db.q(
+      'SELECT date,status,overtime_hours,late_hours,short_hours FROM attendance WHERE employee_id=? AND date BETWEEN ? AND ?',
       [employeeId, start, end],
     );
-    final f = a!['f'] as int,
-        h = a['h'] as int,
-        ab = a['a'] as int,
-        ot = a['ot'] as int,
-        sh = a['sh'] as int;
+    final have = {for (final r in recs) r['date'] as String};
+    final missing = [
+      for (final d in sched)
+        if (!have.contains(d)) d,
+    ];
+    var f = 0, h = 0, ab = 0, ot = 0, sh = 0;
+    for (final r in recs) {
+      final st = r['status'];
+      if (st == 'full') f++;
+      if (st == 'half') h++;
+      if (st == 'absent') ab++;
+      ot += r['overtime_hours'] as int;
+      // short/late hours never apply on absent days or together with a half day
+      if (st == 'full')
+        sh += (r['late_hours'] as int) + (r['short_hours'] as int);
+    }
     final days = daysBetween(start, end);
     int base, absDed;
     if (weekly) {
-      base = Fx.mulDiv(wage, days, 7);
-      absDed = ab * day + Fx.mulDiv(h, day, 2);
+      base = Fx.mulDiv(wage, sched.length, wd);
+      absDed = Fx.mulDiv(wage, ab, wd) + Fx.mulDiv(wage, h, 2 * wd);
     } else {
       base = f * day + Fx.mulDiv(h, day, 2);
       absDed = 0;
     }
+    // deducted hours can never exceed the scheduled hours
+    final maxShort = Fx.mulDiv(sched.length, hpd, 1);
+    if (sh > maxShort) sh = maxShort;
+    if (days < 1) throw AppException('فترة غير صحيحة');
     final adv = await db.scalarInt(
       'SELECT COALESCE(SUM(debit_orig-credit_orig),0) FROM journal_lines WHERE account_id=? AND employee_id=? AND currency_code=?',
       [await acc.accountId('1300'), employeeId, e['currency_code']],
@@ -130,6 +195,8 @@ class PayrollService {
       absenceDeduction: absDed,
       hoursDeduction: Fx.mulDiv(sh, hour, Fx.qScale),
       advanceBalance: adv,
+      scheduledDays: sched.length,
+      missingDates: missing,
     );
   }
 
@@ -142,7 +209,11 @@ class PayrollService {
     int advanceDeduct = 0,
     required int rate,
   }) async {
-    session()?.require('payroll:add');
+    session().need('payroll.post');
+    if (bonus < 0 || otherDeduction < 0 || advanceDeduct < 0) {
+      throw AppException('لا يُسمح بمبالغ سالبة');
+    }
+    if (rate <= 0) throw AppException('سعر الصرف يجب أن يكون موجباً');
     return db.transaction(() async {
       final dup = await db.scalarInt(
         "SELECT COUNT(*) FROM payroll_entries WHERE employee_id=? AND status='posted' AND start_date<=? AND end_date>=?",
@@ -156,7 +227,16 @@ class PayrollService {
         employeeId,
       ]))!;
       final cur = e['currency_code'] as String;
+      if (e['active'] != 1) throw AppException('العامل غير فعال');
+      if (cur == await acc.baseCurrency() && rate != Fx.rScale) {
+        throw AppException('سعر صرف العملة المحاسبية يساوي 1');
+      }
       final c = await calculate(employeeId, start, end);
+      if (c.missingDates.isNotEmpty) {
+        throw AppException(
+          'دوام غير مسجّل في ${c.missingDates.length} يوم عمل (أولها ${c.missingDates.first}). سجّل الدوام أولاً.',
+        );
+      }
       final earned = c.earnedBefore(bonus, otherDeduction);
       if (earned < 0) throw AppException('الخصومات أكبر من المستحقات');
       if (advanceDeduct < 0 ||
@@ -201,36 +281,79 @@ class PayrollService {
           DateTime.now().toIso8601String(),
         ],
       );
+      // The advance leaves 1300 at its historical carrying value; the wage
+      // expense is the sum of what is actually settled (net at today's rate +
+      // advance at its original value) so no phantom balance remains.
+      final advBase = advanceDeduct > 0
+          ? await acc.carry(
+              account: '1300',
+              employeeId: employeeId,
+              cur: cur,
+              amt: advanceDeduct,
+              debitNormal: true,
+              what: 'سلفة',
+              asOf: end,
+            )
+          : 0;
+      final netBase = net > 0 ? Fx.toBase(net, rate) : 0;
+      // Wage expense is recognised at the document rate (net + advance at that
+      // rate); the advance leaves 1300 at its carrying value and the
+      // difference is an exchange difference (5500), never wage expense.
+      final advAtRate = advanceDeduct > 0 ? Fx.toBase(advanceDeduct, rate) : 0;
+      final lines = <JLine>[
+        JLine.dr(
+          '5200',
+          earned,
+          currency: cur,
+          baseOverride: netBase + advAtRate,
+          employeeId: employeeId,
+        ),
+        if (advanceDeduct > 0)
+          JLine.cr(
+            '1300',
+            advanceDeduct,
+            currency: cur,
+            baseOverride: advBase,
+            employeeId: employeeId,
+          ),
+        if (net > 0)
+          JLine.cr(
+            '2200',
+            net,
+            currency: cur,
+            baseOverride: netBase,
+            employeeId: employeeId,
+          ),
+      ];
+      final fxDiff =
+          advAtRate - advBase; // >0: advance carried below its current value
+      if (fxDiff > 0) {
+        lines.add(
+          JLine.cr(
+            '5500',
+            0,
+            currency: await acc.baseCurrency(),
+            baseOverride: fxDiff,
+            memo: 'فرق صرف سلفة',
+          ),
+        );
+      } else if (fxDiff < 0) {
+        lines.add(
+          JLine.dr(
+            '5500',
+            0,
+            currency: await acc.baseCurrency(),
+            baseOverride: -fxDiff,
+            memo: 'فرق صرف سلفة',
+          ),
+        );
+      }
       await acc.post(
         date: end,
         sourceType: 'payroll',
         sourceId: id,
         description: 'أجور ${e['name']} $start → $end',
-        lines: [
-          JLine.dr(
-            '5200',
-            earned,
-            currency: cur,
-            rate: rate,
-            employeeId: employeeId,
-          ),
-          if (advanceDeduct > 0)
-            JLine.cr(
-              '1300',
-              advanceDeduct,
-              currency: cur,
-              rate: rate,
-              employeeId: employeeId,
-            ),
-          if (net > 0)
-            JLine.cr(
-              '2200',
-              net,
-              currency: cur,
-              rate: rate,
-              employeeId: employeeId,
-            ),
-        ],
+        lines: lines,
       );
       await acc.audit(
         'post',
@@ -243,7 +366,7 @@ class PayrollService {
   }
 
   Future<void> cancel(int id, String reason) async {
-    session()?.require('payroll:cancel');
+    session().need('payroll.cancel');
     await db.transaction(() async {
       final p = await db.q1('SELECT * FROM payroll_entries WHERE id=?', [id]);
       if (p == null || p['status'] != 'posted')

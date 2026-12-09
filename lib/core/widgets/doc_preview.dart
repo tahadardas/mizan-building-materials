@@ -7,17 +7,19 @@ import 'fields.dart';
 import 'grid.dart';
 
 /// Read-only document view with Print / PDF / Excel and custom actions.
-Future<void> showDocPreview(
+Future<Object?> showDocPreview(
   BuildContext context,
   TableDoc doc, {
   List<Widget> actions = const [],
-}) => showDialog(
+  Widget? navBar,
+}) => showDialog<Object?>(
   context: context,
-  builder: (_) => DocPreview(doc, actions: actions),
+  builder: (_) => DocPreview(doc, actions: actions, navBar: navBar),
 );
 
 class DocPreview extends StatelessWidget {
-  const DocPreview(this.doc, {super.key, this.actions = const []});
+  const DocPreview(this.doc, {super.key, this.actions = const [], this.navBar});
+  final Widget? navBar;
   final TableDoc doc;
   final List<Widget> actions;
 
@@ -44,8 +46,10 @@ class DocPreview extends StatelessWidget {
     DRow toRow(List<String> l) => {
       for (var i = 0; i < l.length; i++) '$i': l[i],
     };
-    return CallbackShortcuts(
+    return KeyScope(
       bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.pop(context),
         const SingleActivator(LogicalKeyboardKey.keyP, control: true): () =>
             _export(context, () async {
               await ExportService.print(doc);
@@ -60,6 +64,7 @@ class DocPreview extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (navBar != null) ...[navBar!, gap(6)],
                 Text(
                   doc.title,
                   style: const TextStyle(

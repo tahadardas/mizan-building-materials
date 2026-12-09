@@ -48,6 +48,8 @@ Future<void> setup() async {
   supp = await db.ins(
     "INSERT INTO contacts(code,name,is_customer,is_supplier) VALUES('S1','مورد',0,1)",
   );
+  // Simulate the manager approving the example conversion factors.
+  await db.upd('UPDATE product_units SET factor_confirmed=1');
   await sv.treasury.create(
     VoucherInput(
       type: 'capital',
@@ -126,6 +128,177 @@ Future<void> expectBalanced() async {
 void main() {
   setUp(setup);
   tearDown(() => db.close());
+
+  test('v1.1: same requestKey with different data is refused', () async {
+    await sv.trading.saveAndPost(
+      purchase(sand, m3, '10', '5', paid: '50', key: 'k1'),
+    );
+    final again = await sv.trading.saveAndPost(
+      purchase(sand, m3, '10', '5', paid: '50', key: 'k1'),
+    );
+    expect(await id("SELECT COUNT(*) FROM invoices WHERE request_key='k1'"), 1);
+    expect(again, isPositive);
+    await expectLater(
+      () => sv.trading.saveAndPost(
+        purchase(sand, m3, '11', '5', paid: '55', key: 'k1'),
+      ),
+      throwsA(isA<AppException>()),
+    );
+  });
+
+  test('v1.1: unapproved conversion factor blocks the document', () async {
+    await db.upd(
+      'UPDATE product_units SET factor_confirmed=0 WHERE product_id=? AND unit_id=?',
+      [cement, bag],
+    );
+    await expectLater(
+      () =>
+          sv.trading.saveAndPost(purchase(cement, bag, '10', '5', paid: '50')),
+      throwsA(isA<AppException>()),
+    );
+  });
+
+  test(
+    'v1.1: no session means every guarded action is denied (fail-closed)',
+    () async {
+      sv.session = null;
+      await expectLater(
+        () => sv.trading.saveAndPost(purchase(sand, m3, '1', '5', paid: '5')),
+        throwsA(isA<PermissionDenied>()),
+      );
+      await expectLater(
+        () => sv.treasury.create(
+          VoucherInput(
+            type: 'expense',
+            date: '2026-02-01',
+            cashboxId: usdBox,
+            amount: d('1'),
+          ),
+        ),
+        throwsA(isA<PermissionDenied>()),
+      );
+    },
+  );
+
+  test('v1.1: sale cannot drive stock negative', () async {
+    await expectLater(
+      () => sv.trading.saveAndPost(
+        sale([
+          ItemInput(
+            productId: sand,
+            unitId: m3,
+            qty: d('1'),
+            unitPrice: d('9'),
+          ),
+        ], paid: '9'),
+      ),
+      throwsA(isA<AppException>()),
+    );
+  });
+
+  test('v1.1: party and employee codes are generated automatically', () async {
+    final a = await sv.master.save('contacts', 'contacts', null, {
+      'code': '',
+      'name': 'أ',
+      'is_customer': 1,
+    });
+    final b = await sv.master.save('contacts', 'contacts', null, {
+      'name': 'ب',
+      'is_customer': 1,
+    });
+    expect(
+      (await db.q1('SELECT code FROM contacts WHERE id=?', [a]))!['code'],
+      'C0002',
+    );
+    expect(
+      (await db.q1('SELECT code FROM contacts WHERE id=?', [b]))!['code'],
+      'C0003',
+    );
+    await sv.master.save('contacts', 'contacts', b, {
+      'code': null,
+      'name': 'ب2',
+    });
+    expect(
+      (await db.q1('SELECT code FROM contacts WHERE id=?', [b]))!['code'],
+      'C0003',
+    );
+  });
+
+  test('v1.1: negative selling works only when the setting is on', () async {
+    await sv.trading.saveAndPost(purchase(sand, m3, '10', '5', paid: '50'));
+    InvoiceInput over() => sale([
+      ItemInput(productId: sand, unitId: m3, qty: d('15'), unitPrice: d('9')),
+    ], paid: '135');
+    await expectLater(
+      () => sv.trading.saveAndPost(over()),
+      throwsA(isA<AppException>()),
+    );
+    await sv.accounting.setSetting('allow_negative_stock', '1');
+    await sv.trading.saveAndPost(over());
+    expect(await stock(sand), d('-5'));
+    expect(
+      await id("SELECT value_base FROM stock_balances WHERE product_id=?", [
+        sand,
+      ]),
+      -d('25'),
+    );
+    // a later purchase brings it back to positive stock
+    final p2 = purchase(sand, m3, '10', '5', paid: '50');
+    await sv.trading.saveAndPost(
+      InvoiceInput(
+        docType: 'purchase',
+        date: '2026-02-03',
+        currency: 'USD',
+        paid: d('50'),
+        cashboxId: usdBox,
+        items: p2.items,
+      ),
+    );
+    expect(await stock(sand), d('5'));
+    expect(
+      await id("SELECT value_base FROM stock_balances WHERE product_id=?", [
+        sand,
+      ]),
+      d('25'),
+    );
+  });
+
+  test(
+    'v1.1: quarry trip adds stock; invoice replaces it without double count',
+    () async {
+      final tr = await id("SELECT id FROM equipment WHERE name='التريلا'");
+      final tid = await sv.equipment.addTrip(
+        equipmentId: tr,
+        date: '2026-02-01',
+        kind: 'inbound',
+        productId: sand,
+        trips: 2,
+        qtyActual: d('20'),
+        tripCost: d('10'),
+        currency: 'USD',
+      );
+      expect(await stock(sand), d('20'));
+      final p = purchase(sand, m3, '20', '5', paid: '100');
+      final inv = await sv.trading.saveAndPost(
+        InvoiceInput(
+          docType: 'purchase',
+          date: '2026-02-02',
+          currency: 'USD',
+          paid: d('100'),
+          cashboxId: usdBox,
+          items: p.items,
+          freightMode: 'own',
+          freightAmount: d('20'),
+          freightEquipmentId: tr,
+          tripIds: [tid],
+        ),
+      );
+      expect(await stock(sand), d('20'));
+      await sv.trading.cancel(inv, 'test');
+      expect(await stock(sand), d('20')); // goods are still at the center
+      expect(await sv.inventory.verifyBalances(), isEmpty);
+    },
+  );
 
   test('1,5: cash purchase of 100 m3 raises stock, lowers cash', () async {
     await sv.trading.saveAndPost(purchase(sand, m3, '100', '8', paid: '800'));
@@ -272,7 +445,7 @@ void main() {
       d('95') * 8 ~/ 10000 * 10000 ~/ 1 * 1 == 0 ? 0 : (d('95') * 8),
     );
     await expectBalanced();
-    expect(
+    await expectLater(
       () => sv.trading.saveAndPost(
         InvoiceInput(
           docType: 'sale_return',
@@ -353,6 +526,10 @@ void main() {
       overtime: d('2'),
       short: d('1'),
     );
+    // the remaining scheduled days (Friday is the weekly off day) are full days
+    for (final dd in ['2026-03-02', '2026-03-05', '2026-03-07', '2026-03-08']) {
+      await sv.payroll.setAttendance(emp, dd, 'full');
+    }
     final c = await sv.payroll.calculate(emp, '2026-03-02', '2026-03-08');
     expect(c.dayWage, d('10'));
     expect(c.hourWage, d('1.25'));
@@ -369,7 +546,7 @@ void main() {
     final e = (await db.q1('SELECT * FROM payroll_entries WHERE id=?', [pid]))!;
     expect(e['earned'], d('51.25'));
     expect(e['net'], d('41.25'));
-    expect(
+    await expectLater(
       () => sv.payroll.post(emp, '2026-03-05', '2026-03-10', rate: r1),
       throwsA(isA<AppException>()),
     );
@@ -450,6 +627,13 @@ void main() {
           freightMode: 'own',
           freightAmount: cost,
           freightEquipmentId: tr,
+          tripIds: [
+            for (final r in await db.q(
+              'SELECT id FROM equipment_trips WHERE equipment_id=?',
+              [tr],
+            ))
+              r['id'] as int,
+          ],
           items: inv.items,
         ),
       );
@@ -491,11 +675,11 @@ void main() {
       expect(s.canSeeCost, false);
       expect(s.canSeeProfit, false);
       sv.session = s;
-      expect(
+      await expectLater(
         () => sv.payroll.setAttendance(1, '2026-01-01', 'full'),
         throwsA(isA<PermissionDenied>()),
       );
-      expect(
+      await expectLater(
         () => sv.trading.saveAndPost(purchase(sand, m3, '1', '1')),
         throwsA(isA<PermissionDenied>()),
       );
@@ -503,7 +687,7 @@ void main() {
         (await sv.auth.login('seller', 'Seller-pass1')).username,
         'seller',
       );
-      expect(
+      await expectLater(
         () => sv.auth.login('seller', 'wrong'),
         throwsA(isA<AppException>()),
       );
@@ -567,6 +751,10 @@ void main() {
       await db.ins(
         'INSERT INTO product_units(product_id,unit_id,factor,can_buy,can_sell) VALUES(?,?,?,1,1)',
         [pr, box, 600000000],
+      );
+      await db.upd(
+        'UPDATE product_units SET factor_confirmed=1 WHERE product_id=?',
+        [pr],
       );
       final pid = await sv.trading.saveAndPost(
         purchase(pr, box, '10', '30', paid: '300'),
@@ -633,7 +821,7 @@ void main() {
     expect(await sv.custody.balance(emp, 'USD'), 0);
     expect(await sv.accounting.cashboxBalance(usdBox), cashBefore - d('60'));
     // return more than held is refused
-    expect(
+    await expectLater(
       () => sv.custody.returnCash(
         employeeId: emp,
         cashboxId: usdBox,
@@ -727,7 +915,7 @@ void main() {
       ),
     );
     await sv.trading.saveAndPost(purchase(sand, m3, '500', '1', paid: '500'));
-    await sell('2026-01-10', '10'); // 100 owed, old
+    await sell('2026-02-10', '10'); // 100 owed, old
     await sell('2026-03-20', '5'); // 50 owed, recent
     await sv.treasury.create(
       VoucherInput(
@@ -755,7 +943,7 @@ void main() {
       'USD',
       '2026-08-01',
     );
-    expect(b.over90 + b.d90, d('50'));
+    expect(b.over90 + b.d90 + b.d60, d('50'));
   });
 
   test('every report runs on real data without SQL errors', () async {

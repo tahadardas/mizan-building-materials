@@ -1,8 +1,11 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import '../database/app_database.dart';
 import '../fixed.dart';
 import '../permissions/permissions.dart';
 import 'accounting_service.dart';
 import 'inventory_service.dart';
+import 'negative_stock_service.dart';
 
 class ItemInput {
   ItemInput({
@@ -11,7 +14,9 @@ class ItemInput {
     required this.qty,
     required this.unitPrice,
     this.originalItemId,
+    this.estUnitCost,
   });
+  final int? estUnitCost; // authorized estimate when no prior cost exists
   final int productId, unitId;
   final int qty; // scaled 1e4, in the transaction unit
   final int unitPrice; // scaled 1e4
@@ -41,7 +46,9 @@ class InvoiceInput {
     this.allocMethod = 'value',
     this.originalInvoiceId,
     this.requestKey,
+    this.tripIds = const [],
   });
+  final List<int> tripIds;
   final String docType, date, currency;
   final int rate;
   final int? contactId,
@@ -53,17 +60,48 @@ class InvoiceInput {
   final int discount, transportAmount, paid, freightAmount, freightPaid;
   final String transportMode, freightMode, allocMethod;
   final List<ItemInput> items;
+
+  /// Stable fingerprint of the business content (used to detect a reused
+  /// requestKey with different data).
+  String get fingerprint => sha256
+      .convert(
+        utf8.encode(
+          [
+            docType,
+            date,
+            currency,
+            rate,
+            contactId,
+            discount,
+            transportMode,
+            transportAmount,
+            paid,
+            cashboxId,
+            freightMode,
+            freightAmount,
+            freightCarrierId,
+            freightPaid,
+            freightEquipmentId,
+            originalInvoiceId,
+            tripIds.join(','),
+            for (final i in items)
+              '${i.productId}/${i.unitId}/${i.qty}/${i.unitPrice}/${i.originalItemId}',
+          ].join('|'),
+        ),
+      )
+      .toString();
 }
 
 class TradingService {
-  TradingService(this.db, this.acc, this.inv, this.session);
+  TradingService(this.db, this.acc, this.inv, this.neg, this.session);
   final AppDatabase db;
   final AccountingService acc;
   final InventoryService inv;
+  final NegativeStockService neg;
   final Session? Function() session;
 
   String _mod(String t) => t.startsWith('sale') ? 'sales' : 'purchases';
-  void _req(String perm) => session()?.require(perm);
+  void _req(String perm) => session().need(perm);
 
   Future<int> _decimals(String cur) async {
     final r = await db.q1('SELECT decimals FROM currencies WHERE code=?', [
@@ -79,20 +117,100 @@ class TradingService {
     return db.transaction(() => _insert(i));
   }
 
-  /// Saves and posts in one atomic transaction (duplicate-click safe via requestKey).
+  /// Saves and posts in one atomic transaction. The requestKey check happens
+  /// inside the transaction: a repeated click returns the original document,
+  /// the same key with different data is refused.
   Future<int> saveAndPost(InvoiceInput i) async {
     _req('${_mod(i.docType)}:add');
-    if (i.requestKey != null) {
-      final ex = await db.q1('SELECT id FROM invoices WHERE request_key=?', [
-        i.requestKey,
-      ]);
-      if (ex != null)
-        return ex['id'] as int; // already saved: ignore repeated click
-    }
     return db.transaction(() async {
+      if (i.requestKey != null) {
+        final ex = await db.q1(
+          'SELECT id,request_hash FROM invoices WHERE request_key=?',
+          [i.requestKey],
+        );
+        if (ex != null) {
+          if (ex['request_hash'] != null &&
+              ex['request_hash'] != i.fingerprint) {
+            throw AppException('مفتاح الطلب مستخدم سابقاً ببيانات مختلفة');
+          }
+          return ex['id'] as int;
+        }
+      }
       final id = await _insert(i);
       await _post(id);
       return id;
+    });
+  }
+
+  /// Replaces the content of an existing draft (same number), then optionally posts it.
+  Future<int> updateDraft(int id, InvoiceInput i, {bool post = false}) async {
+    final r = await db.q1('SELECT doc_type,status FROM invoices WHERE id=?', [
+      id,
+    ]);
+    if (r == null) throw AppException('الفاتورة غير موجودة');
+    _req('${_mod(r['doc_type'] as String)}:edit');
+    if (r['status'] != 'draft') throw AppException('يمكن تعديل المسودات فقط');
+    if (r['doc_type'] != i.docType)
+      throw AppException('لا يمكن تغيير نوع المستند');
+    return db.transaction(() async {
+      final old = await db.q1(
+        'SELECT number,fiscal_year FROM invoices WHERE id=?',
+        [id],
+      );
+      await db.upd(
+        'UPDATE equipment_trips SET purchase_invoice_id=NULL WHERE purchase_invoice_id=?',
+        [id],
+      );
+      await db.upd('DELETE FROM invoice_items WHERE invoice_id=?', [id]);
+      await db.upd('DELETE FROM invoices WHERE id=?', [id]);
+      final keep = acc.fiscalYear(i.date) == old!['fiscal_year']
+          ? (id: id, no: old['number'] as int, year: old['fiscal_year'] as int)
+          : null;
+      final nid = await _insert(i, keep: keep);
+      await acc.audit('update', 'invoice', nid, newData: {'draft': true});
+      if (post) await _post(nid);
+      return nid;
+    });
+  }
+
+  /// Corrects a posted document: cancels it (journal + stock mirror) and posts
+  /// the corrected version linked to it, all in one transaction.
+  Future<int> correctPosted(int id, InvoiceInput i, String reason) async {
+    final h = await db.q1('SELECT * FROM invoices WHERE id=?', [id]);
+    if (h == null) throw AppException('الفاتورة غير موجودة');
+    _req('${_mod(h['doc_type'] as String)}:edit');
+    if (h['status'] != 'posted')
+      throw AppException('يمكن تصحيح المستندات المرحّلة فقط');
+    if (h['doc_type'] != i.docType)
+      throw AppException('لا يمكن تغيير نوع المستند');
+    if (reason.trim().isEmpty) throw AppException('اكتب سبب التصحيح');
+    return db.transaction(() async {
+      final vch = await db.scalarInt(
+        "SELECT COUNT(*) FROM vouchers WHERE invoice_id=? AND status='posted'",
+        [id],
+      );
+      if (vch > 0) {
+        throw AppException(
+          'توجد سندات مرتبطة بهذه الفاتورة؛ ألغها أولاً أو أنشئ مستند تصحيح',
+        );
+      }
+      // reverse on the original date so the corrected document can keep it
+      await cancel(id, 'تصحيح: $reason', reverseDate: h['date'] as String);
+      final nid = await _insert(i);
+      await db.upd('UPDATE invoices SET corrects_id=? WHERE id=?', [id, nid]);
+      await db.upd('UPDATE invoices SET corrected_by_id=? WHERE id=?', [
+        nid,
+        id,
+      ]);
+      await _post(nid);
+      await acc.audit(
+        'correct',
+        'invoice',
+        nid,
+        oldData: {'id': id},
+        newData: {'reason': reason},
+      );
+      return nid;
     });
   }
 
@@ -103,16 +221,78 @@ class TradingService {
     await db.transaction(() => _post(id));
   }
 
-  Future<int> _insert(InvoiceInput i) async {
+  Future<int> _insert(
+    InvoiceInput i, {
+    ({int id, int no, int year})? keep,
+  }) async {
     if (i.items.isEmpty) throw AppException('أضف مادة واحدة على الأقل');
     final dec = await _decimals(i.currency);
     if (i.rate <= 0) throw AppException('سعر الصرف يجب أن يكون موجباً');
     final base = await acc.baseCurrency();
-    if (i.currency == base && i.rate != Fx.rScale)
+    if (i.currency == base && i.rate != Fx.rScale) {
       throw AppException('سعر صرف العملة المحاسبية يساوي 1');
+    }
+    final cact = await db.q1('SELECT active FROM currencies WHERE code=?', [
+      i.currency,
+    ]);
+    if (cact == null || cact['active'] != 1)
+      throw AppException('العملة موقوفة');
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(i.date)) {
+      throw AppException('تاريخ غير صالح');
+    }
     final isSale = i.docType.startsWith('sale');
+    final isReturn = i.docType.endsWith('_return');
+    if (i.discount < 0 ||
+        i.transportAmount < 0 ||
+        i.paid < 0 ||
+        i.freightAmount < 0 ||
+        i.freightPaid < 0) {
+      throw AppException('لا يُسمح بمبالغ سالبة');
+    }
+    if (i.contactId != null) {
+      final c = await db.q1('SELECT active FROM contacts WHERE id=?', [
+        i.contactId,
+      ]);
+      if (c == null) throw AppException('الطرف غير موجود');
+      if (c['active'] != 1 && !isReturn) throw AppException('الطرف موقوف');
+    }
+    DRow? orig;
+    if (isReturn) {
+      if (i.originalInvoiceId == null) {
+        throw AppException('المرتجع يجب أن يرتبط بالفاتورة الأصلية');
+      }
+      orig = await db.q1('SELECT * FROM invoices WHERE id=?', [
+        i.originalInvoiceId,
+      ]);
+      final want = i.docType == 'sale_return' ? 'sale' : 'purchase';
+      if (orig == null ||
+          orig['doc_type'] != want ||
+          orig['status'] != 'posted') {
+        throw AppException('الفاتورة الأصلية غير صالحة للإرجاع');
+      }
+      if (orig['currency_code'] != i.currency || orig['rate'] != i.rate) {
+        throw AppException(
+          'عملة وسعر صرف المرتجع يجب أن تطابق الفاتورة الأصلية',
+        );
+      }
+      if (i.contactId != null && i.contactId != orig['contact_id']) {
+        throw AppException('طرف المرتجع يجب أن يطابق طرف الفاتورة الأصلية');
+      }
+    }
     var sub = 0;
-    final lines = <(ItemInput, int, int, int)>[];
+    final lines =
+        <
+          ({
+            ItemInput it,
+            int unit,
+            int factor,
+            int qb,
+            int lt,
+            int price,
+            int disc,
+          })
+        >[];
+    final retSum = <int, int>{};
     for (final it in i.items) {
       if (it.qty <= 0) throw AppException('الكمية يجب أن تكون أكبر من صفر');
       if (it.unitPrice < 0) throw AppException('السعر لا يمكن أن يكون سالباً');
@@ -120,27 +300,105 @@ class TradingService {
         it.productId,
       ]);
       if (p == null) throw AppException('مادة غير موجودة');
-      if (p['active'] != 1) throw AppException('المادة ${p['name']} موقوفة');
-      final u = await inv.unitInfo(it.productId, it.unitId);
-      if (i.docType == 'purchase' && !u.canBuy)
-        throw AppException('الوحدة غير متاحة للشراء للمادة ${p['name']}');
-      if (i.docType == 'sale' && !u.canSell)
-        throw AppException('الوحدة غير متاحة للبيع للمادة ${p['name']}');
-      final lt = Fx.roundMoney(Fx.lineTotal(it.qty, it.unitPrice), dec);
-      sub += lt;
-      lines.add((it, u.factor, InventoryService.convert(it.qty, u.factor), lt));
+      if (isReturn) {
+        // Returns use ONLY the historical data of the original item.
+        if (it.originalItemId == null) {
+          throw AppException('بند المرتجع غير مرتبط بالفاتورة الأصلية');
+        }
+        final oi = await db.q1(
+          'SELECT * FROM invoice_items WHERE id=? AND invoice_id=?',
+          [it.originalItemId, orig!['id']],
+        );
+        if (oi == null)
+          throw AppException('بند المرتجع غير مرتبط بالفاتورة الأصلية');
+        if (oi['product_id'] != it.productId) {
+          throw AppException('المادة تختلف عن مادة البند الأصلي');
+        }
+        if (it.unitId != oi['unit_id']) {
+          throw AppException('وحدة المرتجع يجب أن تطابق وحدة الفاتورة الأصلية');
+        }
+        final qb = Fx.toBaseQty(it.qty, oi['factor'] as int);
+        final acc2 = (retSum[oi['id'] as int] ?? 0) + qb;
+        retSum[oi['id'] as int] = acc2;
+        final prior = await db.scalarInt(
+          "SELECT COALESCE(SUM(ii.qty_base),0) FROM invoice_items ii JOIN invoices v ON v.id=ii.invoice_id WHERE ii.original_item_id=? AND v.status='posted'",
+          [oi['id']],
+        );
+        if (acc2 + prior > (oi['qty_base'] as int)) {
+          throw AppException(
+            'كمية المرتجع للمادة ${p['name']} تتجاوز الكمية المتبقية القابلة للإرجاع',
+          );
+        }
+        final price = oi['unit_price'] as int;
+        final lt = Fx.roundMoney(Fx.lineTotal(it.qty, price), dec);
+        final disc = (oi['qty_base'] as int) == 0
+            ? 0
+            : Fx.mulDiv(oi['alloc_discount'] as int, qb, oi['qty_base'] as int);
+        sub += lt;
+        lines.add((
+          it: it,
+          unit: oi['unit_id'] as int,
+          factor: oi['factor'] as int,
+          qb: qb,
+          lt: lt,
+          price: price,
+          disc: disc,
+        ));
+      } else {
+        if (p['active'] != 1) throw AppException('المادة ${p['name']} موقوفة');
+        final u = await inv.unitInfo(it.productId, it.unitId);
+        if (!u.active) throw AppException('الوحدة موقوفة للمادة ${p['name']}');
+        if (i.docType == 'purchase' && !u.canBuy) {
+          throw AppException('الوحدة غير متاحة للشراء للمادة ${p['name']}');
+        }
+        if (i.docType == 'sale' && !u.canSell) {
+          throw AppException('الوحدة غير متاحة للبيع للمادة ${p['name']}');
+        }
+        if (!u.confirmed) {
+          throw AppException(
+            'معامل تحويل هذه الوحدة للمادة ${p['name']} غير معتمد بعد؛ اعتمده من بطاقة المادة',
+          );
+        }
+        final lt = Fx.roundMoney(Fx.lineTotal(it.qty, it.unitPrice), dec);
+        sub += lt;
+        lines.add((
+          it: it,
+          unit: it.unitId,
+          factor: u.factor,
+          qb: InventoryService.convert(it.qty, u.factor),
+          lt: lt,
+          price: it.unitPrice,
+          disc: 0,
+        ));
+      }
     }
-    if (i.discount > sub) throw AppException('الخصم أكبر من الإجمالي');
-    var total = sub - i.discount;
-    if (isSale && i.docType == 'sale' && i.transportMode == 'separate')
+    var discount = i.discount;
+    if (isReturn) {
+      discount = lines.fold<int>(0, (a, l) => a + l.disc);
+    } else {
+      if (discount > sub) throw AppException('الخصم أكبر من الإجمالي');
+      final al = shareOut(discount, [for (final l in lines) l.lt]);
+      for (var k = 0; k < lines.length; k++) {
+        final l = lines[k];
+        lines[k] = (
+          it: l.it,
+          unit: l.unit,
+          factor: l.factor,
+          qb: l.qb,
+          lt: l.lt,
+          price: l.price,
+          disc: al[k],
+        );
+      }
+    }
+    var total = sub - discount;
+    if (i.docType == 'sale' && i.transportMode == 'separate') {
       total += i.transportAmount;
-    var remaining = total - i.paid;
-    if (i.docType == 'sale_return' || i.docType == 'purchase_return') {
-      if (i.originalInvoiceId == null)
-        throw AppException('المرتجع يجب أن يرتبط بالفاتورة الأصلية');
     }
-    if (i.paid > total)
-      throw AppException('المبلغ المدفوع أكبر من إجمالي الفاتورة');
+    final remaining = total - i.paid;
+    if (i.paid > total) {
+      throw AppException('المبلغ المدفوع أكبر من صافي الفاتورة');
+    }
     if (remaining > 0 &&
         i.contactId == null &&
         (i.docType == 'sale' || i.docType == 'purchase')) {
@@ -150,40 +408,47 @@ class TradingService {
             : 'حدد المورد في المشتريات الآجلة أو الجزئية',
       );
     }
-    if ((i.paid > 0 || i.freightPaid > 0) && i.cashboxId == null)
+    if ((i.paid > 0 || i.freightPaid > 0) && i.cashboxId == null) {
       throw AppException('حدد الصندوق');
+    }
     if (i.cashboxId != null) {
-      final cb = await db.q1('SELECT currency_code FROM cashboxes WHERE id=?', [
-        i.cashboxId,
-      ]);
+      final cb = await db.q1(
+        'SELECT currency_code,active FROM cashboxes WHERE id=?',
+        [i.cashboxId],
+      );
       if (cb == null) throw AppException('صندوق غير موجود');
-      if (cb['currency_code'] != i.currency)
+      if (cb['active'] != 1) throw AppException('الصندوق موقوف');
+      if (cb['currency_code'] != i.currency) {
         throw AppException('عملة الصندوق يجب أن تطابق عملة الفاتورة');
+      }
     }
     if (i.freightMode == 'external' &&
         i.freightAmount > i.freightPaid &&
-        i.freightCarrierId == null)
+        i.freightCarrierId == null) {
       throw AppException('حدد الناقل لأجرة النقل الآجلة');
-    if (i.freightPaid > i.freightAmount)
+    }
+    if (i.freightPaid > i.freightAmount) {
       throw AppException('المدفوع للناقل أكبر من أجرة النقل');
-    final year = acc.fiscalYear(i.date);
-    final no = await acc.nextNumber(i.docType, year);
+    }
+    final year = keep?.year ?? acc.fiscalYear(i.date);
+    final no = keep?.no ?? await acc.nextNumber(i.docType, year);
     final id = await db.ins(
-      'INSERT INTO invoices(doc_type,number,fiscal_year,date,status,contact_id,currency_code,rate,supplier_ref,subtotal,discount,transport_mode,transport_amount,total,paid,remaining,cashbox_id,original_invoice_id,freight_mode,freight_amount,freight_carrier_id,freight_paid,freight_equipment_id,alloc_method,notes,request_key,created_by,created_at) '
-      "VALUES(?,?,?,?,'draft',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      'INSERT INTO invoices(${keep != null ? 'id,' : ''}doc_type,number,fiscal_year,date,status,contact_id,currency_code,rate,supplier_ref,subtotal,discount,transport_mode,transport_amount,total,paid,remaining,cashbox_id,original_invoice_id,freight_mode,freight_amount,freight_carrier_id,freight_paid,freight_equipment_id,alloc_method,notes,request_key,request_hash,created_by,created_at) '
+      "VALUES(${keep != null ? '?,' : ''}?,?,?,?,'draft',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       [
+        if (keep != null) keep.id,
         i.docType,
         no,
         year,
         i.date,
-        i.contactId,
+        i.contactId ?? orig?['contact_id'],
         i.currency,
         i.rate,
         i.supplierRef,
         sub,
-        i.discount,
-        i.transportMode,
-        i.transportAmount,
+        discount,
+        i.docType == 'sale' ? i.transportMode : 'none',
+        i.docType == 'sale' ? i.transportAmount : 0,
         total,
         i.paid,
         remaining,
@@ -197,25 +462,33 @@ class TradingService {
         i.allocMethod,
         i.notes,
         i.requestKey,
+        i.fingerprint,
         acc.userId,
         DateTime.now().toIso8601String(),
       ],
     );
     for (final l in lines) {
       await db.ins(
-        'INSERT INTO invoice_items(invoice_id,product_id,unit_id,qty,factor,qty_base,unit_price,line_total,original_item_id) VALUES(?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO invoice_items(invoice_id,product_id,unit_id,qty,factor,qty_base,unit_price,line_total,original_item_id,alloc_discount,est_unit_cost) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
         [
           id,
-          l.$1.productId,
-          l.$1.unitId,
-          l.$1.qty,
-          l.$2,
-          l.$3,
-          l.$1.unitPrice,
-          l.$4,
-          l.$1.originalItemId,
+          l.it.productId,
+          l.unit,
+          l.it.qty,
+          l.factor,
+          l.qb,
+          l.price,
+          l.lt,
+          l.it.originalItemId,
+          l.disc,
+          l.it.estUnitCost,
         ],
       );
+    }
+    if (i.docType == 'purchase' &&
+        i.freightMode == 'own' &&
+        i.tripIds.isNotEmpty) {
+      await _reserveTrips(id, i);
     }
     await acc.audit(
       'create',
@@ -224,6 +497,38 @@ class TradingService {
       newData: {'type': i.docType, 'no': '$year-$no', 'total': total},
     );
     return id;
+  }
+
+  /// Links ONLY the trips the user selected to this purchase invoice.
+  Future<void> _reserveTrips(int invoiceId, InvoiceInput i) async {
+    final prods = i.items.map((e) => e.productId).toSet();
+    for (final tid in i.tripIds.toSet()) {
+      final t = await db.q1('SELECT * FROM equipment_trips WHERE id=?', [tid]);
+      if (t == null || t['stock_state'] == 'cancelled') {
+        throw AppException('نقلة غير موجودة أو ملغاة');
+      }
+      if (t['kind'] != 'inbound')
+        throw AppException('النقلة المختارة ليست واردة');
+      if (t['purchase_invoice_id'] != null) {
+        throw AppException('النقلة مرتبطة بفاتورة أخرى مسبقاً');
+      }
+      if (t['equipment_id'] != i.freightEquipmentId) {
+        throw AppException('النقلة تخص آلية مختلفة عن المختارة');
+      }
+      if ((t['date'] as String).compareTo(i.date) > 0) {
+        throw AppException('تاريخ النقلة بعد تاريخ الفاتورة');
+      }
+      if (t['product_id'] != null && !prods.contains(t['product_id'])) {
+        throw AppException('مادة النقلة غير موجودة في الفاتورة');
+      }
+      if (t['currency_code'] != null && t['currency_code'] != i.currency) {
+        throw AppException('عملة تكلفة النقلة تختلف عن عملة الفاتورة');
+      }
+      await db.upd(
+        'UPDATE equipment_trips SET purchase_invoice_id=? WHERE id=?',
+        [invoiceId, tid],
+      );
+    }
   }
 
   /// Splits [total] proportionally to [weights]; last gets the remainder.
@@ -295,7 +600,11 @@ class TradingService {
       for (var k = 0; k < items.length; k++)
         (items[k]['line_total'] as int) - discs[k],
     ];
-    final byQty = h['alloc_method'] == 'qty';
+    // Quantity-based freight sharing only makes sense for homogeneous items.
+    final byQty =
+        h['alloc_method'] == 'qty' &&
+        items.map((e) => '${e['product_id']}/${e['unit_id']}').toSet().length ==
+            1;
     final fAlloc = f == 0
         ? List.filled(items.length, 0)
         : shareOut(
@@ -363,6 +672,15 @@ class TradingService {
     for (var k = 0; k < items.length; k++) {
       final it = items[k];
       final qb = it['qty_base'] as int;
+      await neg.settle(
+        productId: it['product_id'] as int,
+        qtyIn: qb,
+        actualValue: shares[k],
+        date: date,
+        inSourceType: 'invoice',
+        inSourceId: id,
+        docNo: 'ش-$no',
+      );
       await inv.move(
         productId: it['product_id'] as int,
         date: date,
@@ -374,8 +692,24 @@ class TradingService {
         docNo: 'ش-$no',
       );
       await db.upd(
-        'UPDATE invoice_items SET unit_cost_base=?, alloc_freight=? WHERE id=?',
-        [Fx.mulDiv(shares[k], Fx.qScale, qb), fAlloc[k], it['id']],
+        'UPDATE invoice_items SET unit_cost_base=?, alloc_freight=?, cost_value=? WHERE id=?',
+        [Fx.mulDiv(shares[k], Fx.qScale, qb), fAlloc[k], shares[k], it['id']],
+      );
+    }
+    // Trips already received into stock are replaced by this invoice's stock.
+    for (final t in await db.q(
+      "SELECT id FROM equipment_trips WHERE purchase_invoice_id=? AND stock_state='received'",
+      [id],
+    )) {
+      await inv.reverseSource(
+        'trip',
+        t['id'] as int,
+        date,
+        skipLaterCheck: true,
+      );
+      await db.upd(
+        "UPDATE equipment_trips SET stock_state='replaced' WHERE id=?",
+        [t['id']],
       );
     }
     await acc.post(
@@ -385,12 +719,6 @@ class TradingService {
       description: 'فاتورة مشتريات $no',
       lines: lines,
     );
-    if (mode == 'own' && f > 0) {
-      await db.upd(
-        'UPDATE equipment_trips SET purchase_invoice_id=? WHERE purchase_invoice_id IS NULL AND kind=? AND equipment_id=? AND date<=? AND currency_code=?',
-        [id, 'inbound', h['freight_equipment_id'], date, cur],
-      );
-    }
   }
 
   Future<void> _postSale(DRow h, List<DRow> items, String no) async {
@@ -401,8 +729,13 @@ class TradingService {
     final contact = h['contact_id'] as int?, cashbox = h['cashbox_id'] as int?;
     final base = await acc.baseCurrency();
     var cogs = 0;
+    final negOk =
+        await acc.setting('allow_negative_stock', '0') == '1' &&
+        session().allows('stock.sell_negative');
     for (final it in items) {
       final qb = it['qty_base'] as int;
+      int? uncQty, uncCost;
+      var uncSrc = 'last_cost';
       final cost = await inv.move(
         productId: it['product_id'] as int,
         date: date,
@@ -411,12 +744,30 @@ class TradingService {
         sourceType: 'invoice',
         sourceId: id,
         docNo: 'ب-$no',
+        allowNegative: negOk,
+        estUnitCost: it['est_unit_cost'] as int?,
+        onUncovered: (q, c, src) {
+          uncQty = q;
+          uncCost = c;
+          uncSrc = src;
+        },
       );
+      if (uncQty != null && uncQty! > 0) {
+        await neg.openLayer(
+          productId: it['product_id'] as int,
+          invoiceId: id,
+          itemId: it['id'] as int,
+          date: date,
+          qty: uncQty!,
+          cost: uncCost!,
+          source: uncSrc,
+        );
+      }
       cogs += cost;
-      await db.upd('UPDATE invoice_items SET unit_cost_base=? WHERE id=?', [
-        Fx.mulDiv(cost, Fx.qScale, qb),
-        it['id'],
-      ]);
+      await db.upd(
+        'UPDATE invoice_items SET unit_cost_base=?, cost_value=? WHERE id=?',
+        [Fx.mulDiv(cost, Fx.qScale, qb), cost, it['id']],
+      );
     }
     final paid = h['paid'] as int, remaining = h['remaining'] as int;
     final transport = h['transport_mode'] == 'separate'
@@ -476,8 +827,8 @@ class TradingService {
     if (oi == null)
       throw AppException('بند المرتجع غير مرتبط بالفاتورة الأصلية');
     final returned = await db.scalarInt(
-      "SELECT COALESCE(SUM(ii.qty_base),0) FROM invoice_items ii JOIN invoices v ON v.id=ii.invoice_id WHERE ii.original_item_id=? AND v.status='posted' AND ii.invoice_id<>?",
-      [oi['id'], it['invoice_id']],
+      "SELECT COALESCE(SUM(ii.qty_base),0) FROM invoice_items ii JOIN invoices v ON v.id=ii.invoice_id WHERE ii.original_item_id=? AND (v.status='posted' OR (v.id=? AND ii.id<?))",
+      [oi['id'], it['invoice_id'], it['id']],
     );
     if ((it['qty_base'] as int) + returned > (oi['qty_base'] as int))
       throw AppException('كمية المرتجع تتجاوز الكمية المتبقية القابلة للإرجاع');
@@ -495,7 +846,16 @@ class TradingService {
     for (final it in items) {
       final oi = await _origItem(it, o['id'] as int);
       final qb = it['qty_base'] as int;
-      final c = Fx.mulDiv(oi['unit_cost_base'] as int, qb, Fx.qScale);
+      final c = await neg.returnCost(
+        oi,
+        qb,
+        invoiceId: id,
+        itemId2: it['id'] as int,
+      );
+      await db.upd('UPDATE invoice_items SET cost_value=? WHERE id=?', [
+        c,
+        it['id'],
+      ]);
       await inv.move(
         productId: it['product_id'] as int,
         date: date,
@@ -564,7 +924,16 @@ class TradingService {
     for (final it in items) {
       final oi = await _origItem(it, o['id'] as int);
       final qb = it['qty_base'] as int;
-      final c = Fx.mulDiv(oi['unit_cost_base'] as int, qb, Fx.qScale);
+      final c = await neg.returnCost(
+        oi,
+        qb,
+        invoiceId: id,
+        itemId2: it['id'] as int,
+      );
+      await db.upd('UPDATE invoice_items SET cost_value=? WHERE id=?', [
+        c,
+        it['id'],
+      ]);
       final used = await inv.move(
         productId: it['product_id'] as int,
         date: date,
@@ -623,7 +992,7 @@ class TradingService {
   }
 
   /// Cancel a posted (or draft) document. Posted: reverses journal and stock.
-  Future<void> cancel(int id, String reason) async {
+  Future<void> cancel(int id, String reason, {String? reverseDate}) async {
     final h = await db.q1('SELECT * FROM invoices WHERE id=?', [id]);
     if (h == null) throw AppException('الفاتورة غير موجودة');
     _req('${_mod(h['doc_type'] as String)}:cancel');
@@ -639,7 +1008,11 @@ class TradingService {
           throw AppException(
             'لا يمكن إلغاء فاتورة لها مرتجعات مرحلة. ألغِ المرتجعات أولاً',
           );
-        final today = DateTime.now().toIso8601String().substring(0, 10);
+        final today =
+            reverseDate ?? DateTime.now().toIso8601String().substring(0, 10);
+        if (h['doc_type'] == 'purchase')
+          await neg.guardReceiptCancel('invoice', id);
+        if (h['doc_type'] == 'sale') await neg.onSaleCancel(id);
         await inv.reverseSource('invoice', id, today);
         await acc.reverse(
           'invoice',
@@ -647,11 +1020,40 @@ class TradingService {
           today,
           'إلغاء فاتورة ${h['fiscal_year']}-${h['number']}',
         );
-        await db.upd(
-          'UPDATE equipment_trips SET purchase_invoice_id=NULL WHERE purchase_invoice_id=? AND ?=\'own\'',
-          [id, h['freight_mode']],
-        );
       }
+      // Trips whose goods were replaced by this invoice are physically at the
+      // center: receive them back into stock (provisional again).
+      if (st == 'posted') {
+        for (final t in await db.q(
+          "SELECT * FROM equipment_trips WHERE purchase_invoice_id=? AND stock_state='replaced'",
+          [id],
+        )) {
+          final tid = t['id'] as int;
+          final n = await db.scalarInt(
+            "SELECT COUNT(DISTINCT source_id) FROM inventory_movements WHERE source_type='trip' AND source_id%1000000=? AND type='purchase'",
+            [tid],
+          );
+          await inv.move(
+            productId: t['product_id'] as int,
+            date: DateTime.now().toIso8601String().substring(0, 10),
+            type: 'purchase',
+            qtyBase: t['qty_actual'] as int,
+            valueBase: 0,
+            sourceType: 'trip',
+            sourceId: tid + 1000000 * n,
+            docNo: 'نقلة-$tid',
+            notes: 'إعادة استلام بعد إلغاء فاتورة الشراء',
+          );
+          await db.upd(
+            "UPDATE equipment_trips SET stock_state='received' WHERE id=?",
+            [tid],
+          );
+        }
+      }
+      await db.upd(
+        'UPDATE equipment_trips SET purchase_invoice_id=NULL WHERE purchase_invoice_id=?',
+        [id],
+      );
       await db.upd(
         "UPDATE invoices SET status='cancelled', cancelled_at=?, notes=COALESCE(notes,'')||? WHERE id=?",
         [DateTime.now().toIso8601String(), ' [إلغاء: $reason]', id],

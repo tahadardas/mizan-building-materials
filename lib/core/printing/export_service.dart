@@ -206,10 +206,13 @@ class ExportService {
     return _save(bytes, fileName, 'xlsx');
   }
 
+  static String _safeName(String n) =>
+      n.replaceAll(RegExp(r'[<>:"/|?*]'), '-').replaceAll(r'\', '-').trim();
+
   static Future<String?> _save(Uint8List bytes, String name, String ext) async {
     final uri = await FilePicker.saveFile(
       dialogTitle: 'حفظ الملف',
-      fileName: '$name.$ext',
+      fileName: '${_safeName(name)}.$ext',
       type: FileType.custom,
       allowedExtensions: [ext],
       bytes: bytes,
