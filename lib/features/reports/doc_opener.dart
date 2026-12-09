@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/fixed.dart';
+import '../../core/database/app_database.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/doc_preview.dart';
 import '../../core/widgets/fields.dart';
@@ -143,34 +144,64 @@ Future<bool> openDocument(
   }
 }
 
-Future<int?> docNeighbor(WidgetRef w, String kind, int id, int dir) async {
+String _live(String kind) => switch (kind) {
+  'trip' => " AND stock_state<>'cancelled'",
+  'rental' || 'equip_exp' => " AND status<>'cancelled'",
+  _ => '',
+};
+
+Future<int?> docNeighborDb(
+  AppDatabase db,
+  String kind,
+  int id,
+  int dir, {
+  bool live = false,
+}) async {
   final t = _tables[kind]!;
   final grp = t.$3 == null
       ? ''
       : ' AND ${t.$3}=(SELECT ${t.$3} FROM ${t.$1} WHERE id=$id)';
-  final r = await w.read(servicesProvider).db.q1(
-    'SELECT id FROM ${t.$1} WHERE id ${dir > 0 ? '>' : '<'} ?$grp ORDER BY id ${dir > 0 ? 'ASC' : 'DESC'} LIMIT 1',
+  final r = await db.q1(
+    'SELECT id FROM ${t.$1} WHERE id ${dir > 0 ? '>' : '<'} ?$grp${live ? _live(kind) : ''} ORDER BY id ${dir > 0 ? 'ASC' : 'DESC'} LIMIT 1',
     [id],
   );
   return r?['id'] as int?;
 }
 
+Future<int?> docNeighbor(WidgetRef w, String kind, int id, int dir) =>
+    docNeighborDb(w.read(servicesProvider).db, kind, id, dir);
+
 /// Newest document of [kind] (optionally of one invoice type).
-Future<int?> docLast(WidgetRef w, String kind, {String? docType}) async {
+Future<int?> docLastDb(
+  AppDatabase db,
+  String kind, {
+  String? docType,
+  bool live = false,
+}) async {
   final t = _tables[kind]!;
-  final r = await w.read(servicesProvider).db.q1(
-    'SELECT id FROM ${t.$1}${docType != null && t.$3 != null ? " WHERE ${t.$3}=?" : ""} ORDER BY id DESC LIMIT 1',
+  final conds = <String>[if (docType != null && t.$3 != null) '${t.$3}=?'];
+  final live0 = live ? _live(kind).replaceFirst(' AND ', '') : '';
+  if (live0.isNotEmpty) conds.add(live0);
+  final r = await db.q1(
+    'SELECT id FROM ${t.$1}${conds.isEmpty ? '' : ' WHERE ${conds.join(' AND ')}'} ORDER BY id DESC LIMIT 1',
     [if (docType != null && t.$3 != null) docType],
   );
   return r?['id'] as int?;
 }
 
-Future<int?> docByNumber(WidgetRef w, String kind, int id, String text) async {
+Future<int?> docLast(WidgetRef w, String kind, {String? docType}) =>
+    docLastDb(w.read(servicesProvider).db, kind, docType: docType);
+
+Future<int?> docByNumberDb(
+  AppDatabase db,
+  String kind,
+  int id,
+  String text,
+) async {
   final t = _tables[kind]!;
   final grp = t.$3 == null
       ? ''
       : ' AND ${t.$3}=(SELECT ${t.$3} FROM ${t.$1} WHERE id=$id)';
-  final db = w.read(servicesProvider).db;
   final s = text.trim();
   if (!t.$2) {
     final n = int.tryParse(s);
@@ -188,6 +219,9 @@ Future<int?> docByNumber(WidgetRef w, String kind, int id, String text) async {
   );
   return r?['id'] as int?;
 }
+
+Future<int?> docByNumber(WidgetRef w, String kind, int id, String text) =>
+    docByNumberDb(w.read(servicesProvider).db, kind, id, text);
 
 class DocNavBar extends StatelessWidget {
   const DocNavBar({

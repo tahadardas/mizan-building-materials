@@ -12,17 +12,26 @@ Future<bool> formDialog(
   Future<void> Function() onSave, {
   double width = 520,
   String ok = 'حفظ',
+  Widget Function(BuildContext dialogContext)? navBar,
 }) async {
   final r = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => _FormDlg(title, children, onSave, width, ok),
+    builder: (_) => _FormDlg(title, children, onSave, width, ok, navBar),
   );
   return r ?? false;
 }
 
 class _FormDlg extends StatefulWidget {
-  const _FormDlg(this.title, this.children, this.onSave, this.width, this.ok);
+  const _FormDlg(
+    this.title,
+    this.children,
+    this.onSave,
+    this.width,
+    this.ok,
+    this.navBar,
+  );
+  final Widget Function(BuildContext)? navBar;
   final String title, ok;
   final List<Widget> Function(StateSetter) children;
   final Future<void> Function() onSave;
@@ -59,6 +68,7 @@ class _FS extends State<_FormDlg> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (widget.navBar != null) ...[widget.navBar!(context), gap(8)],
               Text(
                 widget.title,
                 style: const TextStyle(

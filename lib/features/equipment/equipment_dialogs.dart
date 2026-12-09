@@ -7,11 +7,67 @@ import '../../core/services.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/form_dialog.dart';
+import '../reports/doc_opener.dart';
 
 Services _sv(BuildContext c) =>
     ProviderScope.containerOf(c).read(servicesProvider);
 void _bump(BuildContext c) =>
     ProviderScope.containerOf(c).read(tickProvider.notifier).bump();
+
+/// ◀ [number] ▶ bar for the equipment edit dialogs (new = "جديد").
+Widget Function(BuildContext) _navBar(
+  Services sv,
+  String kind,
+  int? editId,
+  Future<bool> Function(BuildContext, int) open,
+) => (dc) {
+  Future<void> go(int? n) async {
+    if (n == null) {
+      toast(dc, 'لا يوجد مستند', error: true);
+      return;
+    }
+    final nav = Navigator.of(dc, rootNavigator: true);
+    final ctx = nav.context;
+    nav.pop(false);
+    await open(ctx, n);
+  }
+
+  return FutureBuilder<String>(
+    future: () async {
+      if (editId == null) return 'جديد';
+      final t = switch (kind) {
+        'rental' => 'equipment_rentals',
+        'equip_exp' => 'equipment_expenses',
+        _ => null,
+      };
+      if (t == null) return '$editId';
+      final r = await sv.db.q1('SELECT fiscal_year,number FROM $t WHERE id=?', [
+        editId,
+      ]);
+      return '${r?['fiscal_year']}-${r?['number']}';
+    }(),
+    builder: (_, s) => DocNavBar(
+      label: s.data ?? '',
+      onPrev: () async => go(
+        editId == null
+            ? await docLastDb(sv.db, kind, live: true)
+            : await docNeighborDb(sv.db, kind, editId, -1, live: true),
+      ),
+      onNext: () async {
+        if (editId == null) {
+          toast(dc, 'هذا مستند جديد لم يُحفظ بعد', error: true);
+          return;
+        }
+        await go(await docNeighborDb(sv.db, kind, editId, 1, live: true));
+      },
+      onJump: (t) async {
+        final base = editId ?? await docLastDb(sv.db, kind, live: true);
+        if (base == null) return;
+        await go(await docByNumberDb(sv.db, kind, base, t));
+      },
+    ),
+  );
+};
 
 Future<List<Opt>> _opts(Services sv, String sql) async =>
     (await sv.db.q(sql)).map((r) => Opt(r['v']!, '${r['l']}', r['x'])).toList();
@@ -193,6 +249,7 @@ Future<bool> showTripDialog(BuildContext context, {int? editId}) async {
       );
       _bump(context);
     },
+    navBar: _navBar(sv, 'trip', editId, (c, n) => showTripDialog(c, editId: n)),
   );
 }
 
@@ -290,7 +347,7 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
   if (!context.mounted) return false;
   return formDialog(
     context,
-    'فاتورة تأجير آلية',
+    editId == null ? 'فاتورة تأجير آلية' : 'تعديل فاتورة تأجير',
     (set) {
       final total = Fx.lineTotal(qtyOf(hours), moneyOf(rate));
       return [
@@ -403,6 +460,12 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
       );
       _bump(context);
     },
+    navBar: _navBar(
+      sv,
+      'rental',
+      editId,
+      (c, n) => showRentalDialog(c, editId: n),
+    ),
   );
 }
 
@@ -611,5 +674,11 @@ Future<bool> showEquipExpenseDialog(BuildContext context, {int? editId}) async {
       );
       _bump(context);
     },
+    navBar: _navBar(
+      sv,
+      'equip_exp',
+      editId,
+      (c, n) => showEquipExpenseDialog(c, editId: n),
+    ),
   );
 }
