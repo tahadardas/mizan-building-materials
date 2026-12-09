@@ -4,6 +4,8 @@ import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/fixed.dart';
 import '../../core/database/app_database.dart';
+import '../../core/permissions/document_access.dart';
+import '../../core/permissions/permissions.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/doc_preview.dart';
 import '../../core/widgets/fields.dart';
@@ -156,20 +158,28 @@ Future<int?> docNeighborDb(
   int id,
   int dir, {
   bool live = false,
+  Session? session,
 }) async {
   final t = _tables[kind]!;
   final grp = t.$3 == null
       ? ''
       : ' AND ${t.$3}=(SELECT ${t.$3} FROM ${t.$1} WHERE id=$id)';
+  final vis = DocumentAccessPolicy.navCondition(session, kind);
   final r = await db.q1(
-    'SELECT id FROM ${t.$1} WHERE id ${dir > 0 ? '>' : '<'} ?$grp${live ? _live(kind) : ''} ORDER BY id ${dir > 0 ? 'ASC' : 'DESC'} LIMIT 1',
+    'SELECT id FROM ${t.$1} WHERE id ${dir > 0 ? '>' : '<'} ?$grp${vis == null ? '' : ' AND $vis'}${live ? _live(kind) : ''} ORDER BY id ${dir > 0 ? 'ASC' : 'DESC'} LIMIT 1',
     [id],
   );
   return r?['id'] as int?;
 }
 
 Future<int?> docNeighbor(WidgetRef w, String kind, int id, int dir) =>
-    docNeighborDb(w.read(servicesProvider).db, kind, id, dir);
+    docNeighborDb(
+      w.read(servicesProvider).db,
+      kind,
+      id,
+      dir,
+      session: w.read(servicesProvider).session,
+    );
 
 /// Newest document of [kind] (optionally of one invoice type).
 Future<int?> docLastDb(
@@ -177,9 +187,14 @@ Future<int?> docLastDb(
   String kind, {
   String? docType,
   bool live = false,
+  Session? session,
 }) async {
   final t = _tables[kind]!;
-  final conds = <String>[if (docType != null && t.$3 != null) '${t.$3}=?'];
+  final vis = DocumentAccessPolicy.navCondition(session, kind);
+  final conds = <String>[
+    if (docType != null && t.$3 != null) '${t.$3}=?',
+    ?vis,
+  ];
   final live0 = live ? _live(kind).replaceFirst(' AND ', '') : '';
   if (live0.isNotEmpty) conds.add(live0);
   final r = await db.q1(
@@ -189,24 +204,31 @@ Future<int?> docLastDb(
   return r?['id'] as int?;
 }
 
-Future<int?> docLast(WidgetRef w, String kind, {String? docType}) =>
-    docLastDb(w.read(servicesProvider).db, kind, docType: docType);
+Future<int?> docLast(WidgetRef w, String kind, {String? docType}) => docLastDb(
+  w.read(servicesProvider).db,
+  kind,
+  docType: docType,
+  session: w.read(servicesProvider).session,
+);
 
 Future<int?> docByNumberDb(
   AppDatabase db,
   String kind,
   int id,
-  String text,
-) async {
+  String text, {
+  Session? session,
+}) async {
   final t = _tables[kind]!;
   final grp = t.$3 == null
       ? ''
       : ' AND ${t.$3}=(SELECT ${t.$3} FROM ${t.$1} WHERE id=$id)';
+  final vis = DocumentAccessPolicy.navCondition(session, kind);
+  final visAnd = vis == null ? '' : ' AND $vis';
   final s = text.trim();
   if (!t.$2) {
     final n = int.tryParse(s);
     if (n == null) return null;
-    return (await db.q1('SELECT id FROM ${t.$1} WHERE id=?', [n]))?['id']
+    return (await db.q1('SELECT id FROM ${t.$1} WHERE id=?$visAnd', [n]))?['id']
         as int?;
   }
   final parts = s.split('-');
@@ -214,14 +236,20 @@ Future<int?> docByNumberDb(
   if (n == null) return null;
   final y = parts.length > 1 ? int.tryParse(parts.first) : null;
   final r = await db.q1(
-    'SELECT id FROM ${t.$1} WHERE number=?${y == null ? '' : ' AND fiscal_year=$y'}$grp ORDER BY fiscal_year DESC LIMIT 1',
+    'SELECT id FROM ${t.$1} WHERE number=?${y == null ? '' : ' AND fiscal_year=$y'}$grp$visAnd ORDER BY fiscal_year DESC LIMIT 1',
     [n],
   );
   return r?['id'] as int?;
 }
 
 Future<int?> docByNumber(WidgetRef w, String kind, int id, String text) =>
-    docByNumberDb(w.read(servicesProvider).db, kind, id, text);
+    docByNumberDb(
+      w.read(servicesProvider).db,
+      kind,
+      id,
+      text,
+      session: w.read(servicesProvider).session,
+    );
 
 class DocNavBar extends StatelessWidget {
   const DocNavBar({
@@ -277,6 +305,19 @@ Future<Object?> _show(
 ) async {
   final db = w.read(servicesProvider).db;
   final t = _tables[kind]!;
+  // authorise BEFORE any detail of the document is loaded
+  try {
+    await DocumentAccessPolicy.ensureView(
+      db,
+      w.read(servicesProvider).session,
+      kind,
+      id,
+    );
+  } on PermissionDenied {
+    if (context.mounted)
+      toast(context, 'ليست لديك صلاحية عرض هذا المستند', error: true);
+    return null;
+  }
   final h = await db.q1('SELECT * FROM ${t.$1} WHERE id=?', [id]);
   if (h == null || !context.mounted) return null;
   final label = t.$2 ? '${h['fiscal_year']}-${h['number']}' : '$id';

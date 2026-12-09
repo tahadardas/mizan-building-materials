@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../core/permissions/permissions.dart';
+import '../../core/permissions/document_access.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
@@ -16,16 +18,33 @@ Future<bool?> showVoucherDialog(
   int? contactId,
   int? employeeId,
   int? editId,
-}) => showDialog<bool>(
-  context: c,
-  barrierDismissible: false,
-  builder: (_) => VoucherDialog(
-    type,
-    contactId: contactId,
-    employeeId: employeeId,
-    editId: editId,
-  ),
-);
+}) async {
+  if (editId != null) {
+    final sv = ProviderScope.containerOf(c).read(servicesProvider);
+    try {
+      await DocumentAccessPolicy.ensureView(
+        sv.db,
+        sv.session,
+        'voucher',
+        editId,
+      );
+    } on PermissionDenied {
+      if (c.mounted) toast(c, 'ليست لديك صلاحية عرض هذا المستند', error: true);
+      return null;
+    }
+  }
+  if (!c.mounted) return null;
+  return showDialog<bool>(
+    context: c,
+    barrierDismissible: false,
+    builder: (_) => VoucherDialog(
+      type,
+      contactId: contactId,
+      employeeId: employeeId,
+      editId: editId,
+    ),
+  );
+}
 
 const voucherTypes = {
   'receipt': 'سند قبض (من زبون)',

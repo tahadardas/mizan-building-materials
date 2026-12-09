@@ -1,8 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/core/accounting/accounting_service.dart';
+import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/core/accounting/treasury_service.dart';
 import 'package:mizan/core/fixed.dart';
+import 'package:mizan/core/permissions/document_access.dart';
 import 'package:mizan/core/permissions/permissions.dart';
+import 'package:mizan/features/reports/doc_opener.dart';
 import 'core_test.dart' hide main;
 
 void main() {
@@ -133,6 +136,33 @@ void main() {
       expect(() => seller.permissions.add('x'), throwsUnsupportedError);
     },
   );
+
+  test('D04/D05 B13: a seller cannot open or navigate to purchase invoices', () async {
+    final pur1 = await sv.trading.saveAndPost(purchase(sand, m3, '10', '5', paid: '50'));
+    final pur2 = await sv.trading.saveAndPost(purchase(sand, m3, '5', '6', paid: '30'));
+    final sale1 = await sv.trading.saveAndPost(
+      sale([ItemInput(productId: sand, unitId: m3, qty: d('1'), unitPrice: d('9'))], paid: '9'),
+    );
+    final seller = await userWith('البائع', 'seller1');
+    // direct open
+    await expectLater(
+      () => DocumentAccessPolicy.ensureView(db, seller, 'invoice', pur1),
+      throwsA(isA<PermissionDenied>()),
+    );
+    await DocumentAccessPolicy.ensureView(db, seller, 'invoice', sale1);
+    // navigation never lands on a purchase
+    expect(await docNeighborDb(db, 'invoice', sale1, -1, session: seller), isNull);
+    expect(await docNeighborDb(db, 'invoice', sale1, 1, session: seller), isNull);
+    expect(await docLastDb(db, 'invoice', session: seller), sale1);
+    final p2 = (await db.q1('SELECT fiscal_year,number FROM invoices WHERE id=?', [pur2]))!;
+    expect(
+      await docByNumberDb(db, 'invoice', sale1, '${p2['fiscal_year']}-${p2['number']}', session: seller),
+      isNull,
+    );
+    // the manager still sees everything
+    expect(await docLastDb(db, 'invoice', session: sv.session), sale1);
+    expect(await docNeighborDb(db, 'invoice', pur2, -1, session: sv.session), isNotNull);
+  });
 }
 
 Session await_(Session s) => s;

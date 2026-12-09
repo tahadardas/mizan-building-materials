@@ -50,20 +50,40 @@ Widget Function(BuildContext) _navBar(
       label: s.data ?? '',
       onPrev: () async => go(
         editId == null
-            ? await docLastDb(sv.db, kind, live: true)
-            : await docNeighborDb(sv.db, kind, editId, -1, live: true),
+            ? await docLastDb(sv.db, kind, live: true, session: sv.session)
+            : await docNeighborDb(
+                sv.db,
+                kind,
+                editId,
+                -1,
+                live: true,
+                session: sv.session,
+              ),
       ),
       onNext: () async {
         if (editId == null) {
           toast(dc, 'هذا مستند جديد لم يُحفظ بعد', error: true);
           return;
         }
-        await go(await docNeighborDb(sv.db, kind, editId, 1, live: true));
+        await go(
+          await docNeighborDb(
+            sv.db,
+            kind,
+            editId,
+            1,
+            live: true,
+            session: sv.session,
+          ),
+        );
       },
       onJump: (t) async {
-        final base = editId ?? await docLastDb(sv.db, kind, live: true);
+        final base =
+            editId ??
+            await docLastDb(sv.db, kind, live: true, session: sv.session);
         if (base == null) return;
-        await go(await docByNumberDb(sv.db, kind, base, t));
+        await go(
+          await docByNumberDb(sv.db, kind, base, t, session: sv.session),
+        );
       },
     ),
   );

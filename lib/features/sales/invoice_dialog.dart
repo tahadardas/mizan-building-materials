@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../core/permissions/permissions.dart';
+import '../../core/permissions/document_access.dart';
 import '../../core/accounting/inventory_service.dart';
 import 'package:flutter/services.dart';
 import '../reports/doc_opener.dart';
@@ -22,18 +24,37 @@ Future<bool?> showInvoiceDialog(
   int? editId,
   bool correct = false,
   int? copyId,
-}) => showDialog<bool>(
-  context: c,
-  barrierDismissible: false,
-  builder: (_) => InvoiceDialog(
-    docType,
-    originalInvoiceId: originalInvoiceId,
-    viewId: viewId,
-    editId: editId,
-    correct: correct,
-    copyId: copyId,
-  ),
-);
+}) async {
+  // an existing document is authorised before any of its data is loaded
+  for (final existing in [viewId, editId, copyId, originalInvoiceId]) {
+    if (existing == null) continue;
+    final sv = ProviderScope.containerOf(c).read(servicesProvider);
+    try {
+      await DocumentAccessPolicy.ensureView(
+        sv.db,
+        sv.session,
+        'invoice',
+        existing,
+      );
+    } on PermissionDenied {
+      if (c.mounted) toast(c, 'ليست لديك صلاحية عرض هذا المستند', error: true);
+      return null;
+    }
+  }
+  if (!c.mounted) return null;
+  return showDialog<bool>(
+    context: c,
+    barrierDismissible: false,
+    builder: (_) => InvoiceDialog(
+      docType,
+      originalInvoiceId: originalInvoiceId,
+      viewId: viewId,
+      editId: editId,
+      correct: correct,
+      copyId: copyId,
+    ),
+  );
+}
 
 class _Line {
   _Line({
