@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'accounting/accounting_service.dart';
+import 'accounting/custody_service.dart';
 import 'accounting/equipment_service.dart';
 import 'accounting/inventory_service.dart';
 import 'accounting/payroll_service.dart';
@@ -21,6 +22,7 @@ class Services {
     trading = TradingService(db, accounting, inventory, () => session);
     treasury = TreasuryService(db, accounting, () => session);
     payroll = PayrollService(db, accounting, () => session);
+    custody = CustodyService(db, accounting, () => session);
     equipment = EquipmentService(db, accounting, () => session);
     currency = CurrencyService(db, accounting);
     products = ProductService(db, accounting, () => session);
@@ -36,6 +38,7 @@ class Services {
   late final TradingService trading;
   late final TreasuryService treasury;
   late final PayrollService payroll;
+  late final CustodyService custody;
   late final EquipmentService equipment;
   late final CurrencyService currency;
   late final AuthService auth;

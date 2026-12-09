@@ -21433,6 +21433,968 @@ class EquipmentRentalsCompanion extends UpdateCompanion<EquipmentRental> {
   }
 }
 
+class CustodyTxns extends Table with TableInfo<CustodyTxns, CustodyTxn> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  CustodyTxns(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'PRIMARY KEY AUTOINCREMENT',
+  );
+  static const VerificationMeta _numberMeta = const VerificationMeta('number');
+  late final GeneratedColumn<int> number = GeneratedColumn<int>(
+    'number',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _fiscalYearMeta = const VerificationMeta(
+    'fiscalYear',
+  );
+  late final GeneratedColumn<int> fiscalYear = GeneratedColumn<int>(
+    'fiscal_year',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _dateMeta = const VerificationMeta('date');
+  late final GeneratedColumn<String> date = GeneratedColumn<String>(
+    'date',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints:
+        'NOT NULL CHECK (kind IN (\'issue\', \'expense\', \'return\', \'reimburse\'))',
+  );
+  static const VerificationMeta _employeeIdMeta = const VerificationMeta(
+    'employeeId',
+  );
+  late final GeneratedColumn<int> employeeId = GeneratedColumn<int>(
+    'employee_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL REFERENCES employees(id)',
+  );
+  static const VerificationMeta _cashboxIdMeta = const VerificationMeta(
+    'cashboxId',
+  );
+  late final GeneratedColumn<int> cashboxId = GeneratedColumn<int>(
+    'cashbox_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'REFERENCES cashboxes(id)',
+  );
+  static const VerificationMeta _currencyCodeMeta = const VerificationMeta(
+    'currencyCode',
+  );
+  late final GeneratedColumn<String> currencyCode = GeneratedColumn<String>(
+    'currency_code',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL REFERENCES currencies(code)',
+  );
+  static const VerificationMeta _amountMeta = const VerificationMeta('amount');
+  late final GeneratedColumn<int> amount = GeneratedColumn<int>(
+    'amount',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL CHECK (amount > 0)',
+  );
+  static const VerificationMeta _rateMeta = const VerificationMeta('rate');
+  late final GeneratedColumn<int> rate = GeneratedColumn<int>(
+    'rate',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT 10000000000 CHECK (rate > 0)',
+    defaultValue: const CustomExpression('10000000000'),
+  );
+  static const VerificationMeta _expenseTypeIdMeta = const VerificationMeta(
+    'expenseTypeId',
+  );
+  late final GeneratedColumn<int> expenseTypeId = GeneratedColumn<int>(
+    'expense_type_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'REFERENCES expense_types(id)',
+  );
+  static const VerificationMeta _equipmentIdMeta = const VerificationMeta(
+    'equipmentId',
+  );
+  late final GeneratedColumn<int> equipmentId = GeneratedColumn<int>(
+    'equipment_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints:
+        'NOT NULL DEFAULT \'posted\' CHECK (status IN (\'posted\', \'cancelled\'))',
+    defaultValue: const CustomExpression('\'posted\''),
+  );
+  static const VerificationMeta _descriptionMeta = const VerificationMeta(
+    'description',
+  );
+  late final GeneratedColumn<String> description = GeneratedColumn<String>(
+    'description',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  static const VerificationMeta _createdByMeta = const VerificationMeta(
+    'createdBy',
+  );
+  late final GeneratedColumn<int> createdBy = GeneratedColumn<int>(
+    'created_by',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  late final GeneratedColumn<String> createdAt = GeneratedColumn<String>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _cancelledAtMeta = const VerificationMeta(
+    'cancelledAt',
+  );
+  late final GeneratedColumn<String> cancelledAt = GeneratedColumn<String>(
+    'cancelled_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    number,
+    fiscalYear,
+    date,
+    kind,
+    employeeId,
+    cashboxId,
+    currencyCode,
+    amount,
+    rate,
+    expenseTypeId,
+    equipmentId,
+    status,
+    description,
+    createdBy,
+    createdAt,
+    cancelledAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'custody_txns';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CustodyTxn> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('number')) {
+      context.handle(
+        _numberMeta,
+        number.isAcceptableOrUnknown(data['number']!, _numberMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_numberMeta);
+    }
+    if (data.containsKey('fiscal_year')) {
+      context.handle(
+        _fiscalYearMeta,
+        fiscalYear.isAcceptableOrUnknown(data['fiscal_year']!, _fiscalYearMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_fiscalYearMeta);
+    }
+    if (data.containsKey('date')) {
+      context.handle(
+        _dateMeta,
+        date.isAcceptableOrUnknown(data['date']!, _dateMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_dateMeta);
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('employee_id')) {
+      context.handle(
+        _employeeIdMeta,
+        employeeId.isAcceptableOrUnknown(data['employee_id']!, _employeeIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_employeeIdMeta);
+    }
+    if (data.containsKey('cashbox_id')) {
+      context.handle(
+        _cashboxIdMeta,
+        cashboxId.isAcceptableOrUnknown(data['cashbox_id']!, _cashboxIdMeta),
+      );
+    }
+    if (data.containsKey('currency_code')) {
+      context.handle(
+        _currencyCodeMeta,
+        currencyCode.isAcceptableOrUnknown(
+          data['currency_code']!,
+          _currencyCodeMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_currencyCodeMeta);
+    }
+    if (data.containsKey('amount')) {
+      context.handle(
+        _amountMeta,
+        amount.isAcceptableOrUnknown(data['amount']!, _amountMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_amountMeta);
+    }
+    if (data.containsKey('rate')) {
+      context.handle(
+        _rateMeta,
+        rate.isAcceptableOrUnknown(data['rate']!, _rateMeta),
+      );
+    }
+    if (data.containsKey('expense_type_id')) {
+      context.handle(
+        _expenseTypeIdMeta,
+        expenseTypeId.isAcceptableOrUnknown(
+          data['expense_type_id']!,
+          _expenseTypeIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('equipment_id')) {
+      context.handle(
+        _equipmentIdMeta,
+        equipmentId.isAcceptableOrUnknown(
+          data['equipment_id']!,
+          _equipmentIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('description')) {
+      context.handle(
+        _descriptionMeta,
+        description.isAcceptableOrUnknown(
+          data['description']!,
+          _descriptionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('created_by')) {
+      context.handle(
+        _createdByMeta,
+        createdBy.isAcceptableOrUnknown(data['created_by']!, _createdByMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('cancelled_at')) {
+      context.handle(
+        _cancelledAtMeta,
+        cancelledAt.isAcceptableOrUnknown(
+          data['cancelled_at']!,
+          _cancelledAtMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {fiscalYear, number},
+  ];
+  @override
+  CustodyTxn map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CustodyTxn(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      number: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}number'],
+      )!,
+      fiscalYear: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}fiscal_year'],
+      )!,
+      date: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}date'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      employeeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}employee_id'],
+      )!,
+      cashboxId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}cashbox_id'],
+      ),
+      currencyCode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}currency_code'],
+      )!,
+      amount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}amount'],
+      )!,
+      rate: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}rate'],
+      )!,
+      expenseTypeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}expense_type_id'],
+      ),
+      equipmentId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}equipment_id'],
+      ),
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      description: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}description'],
+      ),
+      createdBy: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_by'],
+      ),
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}created_at'],
+      )!,
+      cancelledAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cancelled_at'],
+      ),
+    );
+  }
+
+  @override
+  CustodyTxns createAlias(String alias) {
+    return CustodyTxns(attachedDatabase, alias);
+  }
+
+  @override
+  List<String> get customConstraints => const ['UNIQUE(fiscal_year, number)'];
+  @override
+  bool get dontWriteConstraints => true;
+}
+
+class CustodyTxn extends DataClass implements Insertable<CustodyTxn> {
+  final int id;
+  final int number;
+  final int fiscalYear;
+  final String date;
+  final String kind;
+  final int employeeId;
+  final int? cashboxId;
+  final String currencyCode;
+  final int amount;
+  final int rate;
+  final int? expenseTypeId;
+  final int? equipmentId;
+  final String status;
+  final String? description;
+  final int? createdBy;
+  final String createdAt;
+  final String? cancelledAt;
+  const CustodyTxn({
+    required this.id,
+    required this.number,
+    required this.fiscalYear,
+    required this.date,
+    required this.kind,
+    required this.employeeId,
+    this.cashboxId,
+    required this.currencyCode,
+    required this.amount,
+    required this.rate,
+    this.expenseTypeId,
+    this.equipmentId,
+    required this.status,
+    this.description,
+    this.createdBy,
+    required this.createdAt,
+    this.cancelledAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['number'] = Variable<int>(number);
+    map['fiscal_year'] = Variable<int>(fiscalYear);
+    map['date'] = Variable<String>(date);
+    map['kind'] = Variable<String>(kind);
+    map['employee_id'] = Variable<int>(employeeId);
+    if (!nullToAbsent || cashboxId != null) {
+      map['cashbox_id'] = Variable<int>(cashboxId);
+    }
+    map['currency_code'] = Variable<String>(currencyCode);
+    map['amount'] = Variable<int>(amount);
+    map['rate'] = Variable<int>(rate);
+    if (!nullToAbsent || expenseTypeId != null) {
+      map['expense_type_id'] = Variable<int>(expenseTypeId);
+    }
+    if (!nullToAbsent || equipmentId != null) {
+      map['equipment_id'] = Variable<int>(equipmentId);
+    }
+    map['status'] = Variable<String>(status);
+    if (!nullToAbsent || description != null) {
+      map['description'] = Variable<String>(description);
+    }
+    if (!nullToAbsent || createdBy != null) {
+      map['created_by'] = Variable<int>(createdBy);
+    }
+    map['created_at'] = Variable<String>(createdAt);
+    if (!nullToAbsent || cancelledAt != null) {
+      map['cancelled_at'] = Variable<String>(cancelledAt);
+    }
+    return map;
+  }
+
+  CustodyTxnsCompanion toCompanion(bool nullToAbsent) {
+    return CustodyTxnsCompanion(
+      id: Value(id),
+      number: Value(number),
+      fiscalYear: Value(fiscalYear),
+      date: Value(date),
+      kind: Value(kind),
+      employeeId: Value(employeeId),
+      cashboxId: cashboxId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(cashboxId),
+      currencyCode: Value(currencyCode),
+      amount: Value(amount),
+      rate: Value(rate),
+      expenseTypeId: expenseTypeId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(expenseTypeId),
+      equipmentId: equipmentId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(equipmentId),
+      status: Value(status),
+      description: description == null && nullToAbsent
+          ? const Value.absent()
+          : Value(description),
+      createdBy: createdBy == null && nullToAbsent
+          ? const Value.absent()
+          : Value(createdBy),
+      createdAt: Value(createdAt),
+      cancelledAt: cancelledAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(cancelledAt),
+    );
+  }
+
+  factory CustodyTxn.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CustodyTxn(
+      id: serializer.fromJson<int>(json['id']),
+      number: serializer.fromJson<int>(json['number']),
+      fiscalYear: serializer.fromJson<int>(json['fiscal_year']),
+      date: serializer.fromJson<String>(json['date']),
+      kind: serializer.fromJson<String>(json['kind']),
+      employeeId: serializer.fromJson<int>(json['employee_id']),
+      cashboxId: serializer.fromJson<int?>(json['cashbox_id']),
+      currencyCode: serializer.fromJson<String>(json['currency_code']),
+      amount: serializer.fromJson<int>(json['amount']),
+      rate: serializer.fromJson<int>(json['rate']),
+      expenseTypeId: serializer.fromJson<int?>(json['expense_type_id']),
+      equipmentId: serializer.fromJson<int?>(json['equipment_id']),
+      status: serializer.fromJson<String>(json['status']),
+      description: serializer.fromJson<String?>(json['description']),
+      createdBy: serializer.fromJson<int?>(json['created_by']),
+      createdAt: serializer.fromJson<String>(json['created_at']),
+      cancelledAt: serializer.fromJson<String?>(json['cancelled_at']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'number': serializer.toJson<int>(number),
+      'fiscal_year': serializer.toJson<int>(fiscalYear),
+      'date': serializer.toJson<String>(date),
+      'kind': serializer.toJson<String>(kind),
+      'employee_id': serializer.toJson<int>(employeeId),
+      'cashbox_id': serializer.toJson<int?>(cashboxId),
+      'currency_code': serializer.toJson<String>(currencyCode),
+      'amount': serializer.toJson<int>(amount),
+      'rate': serializer.toJson<int>(rate),
+      'expense_type_id': serializer.toJson<int?>(expenseTypeId),
+      'equipment_id': serializer.toJson<int?>(equipmentId),
+      'status': serializer.toJson<String>(status),
+      'description': serializer.toJson<String?>(description),
+      'created_by': serializer.toJson<int?>(createdBy),
+      'created_at': serializer.toJson<String>(createdAt),
+      'cancelled_at': serializer.toJson<String?>(cancelledAt),
+    };
+  }
+
+  CustodyTxn copyWith({
+    int? id,
+    int? number,
+    int? fiscalYear,
+    String? date,
+    String? kind,
+    int? employeeId,
+    Value<int?> cashboxId = const Value.absent(),
+    String? currencyCode,
+    int? amount,
+    int? rate,
+    Value<int?> expenseTypeId = const Value.absent(),
+    Value<int?> equipmentId = const Value.absent(),
+    String? status,
+    Value<String?> description = const Value.absent(),
+    Value<int?> createdBy = const Value.absent(),
+    String? createdAt,
+    Value<String?> cancelledAt = const Value.absent(),
+  }) => CustodyTxn(
+    id: id ?? this.id,
+    number: number ?? this.number,
+    fiscalYear: fiscalYear ?? this.fiscalYear,
+    date: date ?? this.date,
+    kind: kind ?? this.kind,
+    employeeId: employeeId ?? this.employeeId,
+    cashboxId: cashboxId.present ? cashboxId.value : this.cashboxId,
+    currencyCode: currencyCode ?? this.currencyCode,
+    amount: amount ?? this.amount,
+    rate: rate ?? this.rate,
+    expenseTypeId: expenseTypeId.present
+        ? expenseTypeId.value
+        : this.expenseTypeId,
+    equipmentId: equipmentId.present ? equipmentId.value : this.equipmentId,
+    status: status ?? this.status,
+    description: description.present ? description.value : this.description,
+    createdBy: createdBy.present ? createdBy.value : this.createdBy,
+    createdAt: createdAt ?? this.createdAt,
+    cancelledAt: cancelledAt.present ? cancelledAt.value : this.cancelledAt,
+  );
+  CustodyTxn copyWithCompanion(CustodyTxnsCompanion data) {
+    return CustodyTxn(
+      id: data.id.present ? data.id.value : this.id,
+      number: data.number.present ? data.number.value : this.number,
+      fiscalYear: data.fiscalYear.present
+          ? data.fiscalYear.value
+          : this.fiscalYear,
+      date: data.date.present ? data.date.value : this.date,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      employeeId: data.employeeId.present
+          ? data.employeeId.value
+          : this.employeeId,
+      cashboxId: data.cashboxId.present ? data.cashboxId.value : this.cashboxId,
+      currencyCode: data.currencyCode.present
+          ? data.currencyCode.value
+          : this.currencyCode,
+      amount: data.amount.present ? data.amount.value : this.amount,
+      rate: data.rate.present ? data.rate.value : this.rate,
+      expenseTypeId: data.expenseTypeId.present
+          ? data.expenseTypeId.value
+          : this.expenseTypeId,
+      equipmentId: data.equipmentId.present
+          ? data.equipmentId.value
+          : this.equipmentId,
+      status: data.status.present ? data.status.value : this.status,
+      description: data.description.present
+          ? data.description.value
+          : this.description,
+      createdBy: data.createdBy.present ? data.createdBy.value : this.createdBy,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      cancelledAt: data.cancelledAt.present
+          ? data.cancelledAt.value
+          : this.cancelledAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CustodyTxn(')
+          ..write('id: $id, ')
+          ..write('number: $number, ')
+          ..write('fiscalYear: $fiscalYear, ')
+          ..write('date: $date, ')
+          ..write('kind: $kind, ')
+          ..write('employeeId: $employeeId, ')
+          ..write('cashboxId: $cashboxId, ')
+          ..write('currencyCode: $currencyCode, ')
+          ..write('amount: $amount, ')
+          ..write('rate: $rate, ')
+          ..write('expenseTypeId: $expenseTypeId, ')
+          ..write('equipmentId: $equipmentId, ')
+          ..write('status: $status, ')
+          ..write('description: $description, ')
+          ..write('createdBy: $createdBy, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('cancelledAt: $cancelledAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    number,
+    fiscalYear,
+    date,
+    kind,
+    employeeId,
+    cashboxId,
+    currencyCode,
+    amount,
+    rate,
+    expenseTypeId,
+    equipmentId,
+    status,
+    description,
+    createdBy,
+    createdAt,
+    cancelledAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CustodyTxn &&
+          other.id == this.id &&
+          other.number == this.number &&
+          other.fiscalYear == this.fiscalYear &&
+          other.date == this.date &&
+          other.kind == this.kind &&
+          other.employeeId == this.employeeId &&
+          other.cashboxId == this.cashboxId &&
+          other.currencyCode == this.currencyCode &&
+          other.amount == this.amount &&
+          other.rate == this.rate &&
+          other.expenseTypeId == this.expenseTypeId &&
+          other.equipmentId == this.equipmentId &&
+          other.status == this.status &&
+          other.description == this.description &&
+          other.createdBy == this.createdBy &&
+          other.createdAt == this.createdAt &&
+          other.cancelledAt == this.cancelledAt);
+}
+
+class CustodyTxnsCompanion extends UpdateCompanion<CustodyTxn> {
+  final Value<int> id;
+  final Value<int> number;
+  final Value<int> fiscalYear;
+  final Value<String> date;
+  final Value<String> kind;
+  final Value<int> employeeId;
+  final Value<int?> cashboxId;
+  final Value<String> currencyCode;
+  final Value<int> amount;
+  final Value<int> rate;
+  final Value<int?> expenseTypeId;
+  final Value<int?> equipmentId;
+  final Value<String> status;
+  final Value<String?> description;
+  final Value<int?> createdBy;
+  final Value<String> createdAt;
+  final Value<String?> cancelledAt;
+  const CustodyTxnsCompanion({
+    this.id = const Value.absent(),
+    this.number = const Value.absent(),
+    this.fiscalYear = const Value.absent(),
+    this.date = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.employeeId = const Value.absent(),
+    this.cashboxId = const Value.absent(),
+    this.currencyCode = const Value.absent(),
+    this.amount = const Value.absent(),
+    this.rate = const Value.absent(),
+    this.expenseTypeId = const Value.absent(),
+    this.equipmentId = const Value.absent(),
+    this.status = const Value.absent(),
+    this.description = const Value.absent(),
+    this.createdBy = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.cancelledAt = const Value.absent(),
+  });
+  CustodyTxnsCompanion.insert({
+    this.id = const Value.absent(),
+    required int number,
+    required int fiscalYear,
+    required String date,
+    required String kind,
+    required int employeeId,
+    this.cashboxId = const Value.absent(),
+    required String currencyCode,
+    required int amount,
+    this.rate = const Value.absent(),
+    this.expenseTypeId = const Value.absent(),
+    this.equipmentId = const Value.absent(),
+    this.status = const Value.absent(),
+    this.description = const Value.absent(),
+    this.createdBy = const Value.absent(),
+    required String createdAt,
+    this.cancelledAt = const Value.absent(),
+  }) : number = Value(number),
+       fiscalYear = Value(fiscalYear),
+       date = Value(date),
+       kind = Value(kind),
+       employeeId = Value(employeeId),
+       currencyCode = Value(currencyCode),
+       amount = Value(amount),
+       createdAt = Value(createdAt);
+  static Insertable<CustodyTxn> custom({
+    Expression<int>? id,
+    Expression<int>? number,
+    Expression<int>? fiscalYear,
+    Expression<String>? date,
+    Expression<String>? kind,
+    Expression<int>? employeeId,
+    Expression<int>? cashboxId,
+    Expression<String>? currencyCode,
+    Expression<int>? amount,
+    Expression<int>? rate,
+    Expression<int>? expenseTypeId,
+    Expression<int>? equipmentId,
+    Expression<String>? status,
+    Expression<String>? description,
+    Expression<int>? createdBy,
+    Expression<String>? createdAt,
+    Expression<String>? cancelledAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (number != null) 'number': number,
+      if (fiscalYear != null) 'fiscal_year': fiscalYear,
+      if (date != null) 'date': date,
+      if (kind != null) 'kind': kind,
+      if (employeeId != null) 'employee_id': employeeId,
+      if (cashboxId != null) 'cashbox_id': cashboxId,
+      if (currencyCode != null) 'currency_code': currencyCode,
+      if (amount != null) 'amount': amount,
+      if (rate != null) 'rate': rate,
+      if (expenseTypeId != null) 'expense_type_id': expenseTypeId,
+      if (equipmentId != null) 'equipment_id': equipmentId,
+      if (status != null) 'status': status,
+      if (description != null) 'description': description,
+      if (createdBy != null) 'created_by': createdBy,
+      if (createdAt != null) 'created_at': createdAt,
+      if (cancelledAt != null) 'cancelled_at': cancelledAt,
+    });
+  }
+
+  CustodyTxnsCompanion copyWith({
+    Value<int>? id,
+    Value<int>? number,
+    Value<int>? fiscalYear,
+    Value<String>? date,
+    Value<String>? kind,
+    Value<int>? employeeId,
+    Value<int?>? cashboxId,
+    Value<String>? currencyCode,
+    Value<int>? amount,
+    Value<int>? rate,
+    Value<int?>? expenseTypeId,
+    Value<int?>? equipmentId,
+    Value<String>? status,
+    Value<String?>? description,
+    Value<int?>? createdBy,
+    Value<String>? createdAt,
+    Value<String?>? cancelledAt,
+  }) {
+    return CustodyTxnsCompanion(
+      id: id ?? this.id,
+      number: number ?? this.number,
+      fiscalYear: fiscalYear ?? this.fiscalYear,
+      date: date ?? this.date,
+      kind: kind ?? this.kind,
+      employeeId: employeeId ?? this.employeeId,
+      cashboxId: cashboxId ?? this.cashboxId,
+      currencyCode: currencyCode ?? this.currencyCode,
+      amount: amount ?? this.amount,
+      rate: rate ?? this.rate,
+      expenseTypeId: expenseTypeId ?? this.expenseTypeId,
+      equipmentId: equipmentId ?? this.equipmentId,
+      status: status ?? this.status,
+      description: description ?? this.description,
+      createdBy: createdBy ?? this.createdBy,
+      createdAt: createdAt ?? this.createdAt,
+      cancelledAt: cancelledAt ?? this.cancelledAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (number.present) {
+      map['number'] = Variable<int>(number.value);
+    }
+    if (fiscalYear.present) {
+      map['fiscal_year'] = Variable<int>(fiscalYear.value);
+    }
+    if (date.present) {
+      map['date'] = Variable<String>(date.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (employeeId.present) {
+      map['employee_id'] = Variable<int>(employeeId.value);
+    }
+    if (cashboxId.present) {
+      map['cashbox_id'] = Variable<int>(cashboxId.value);
+    }
+    if (currencyCode.present) {
+      map['currency_code'] = Variable<String>(currencyCode.value);
+    }
+    if (amount.present) {
+      map['amount'] = Variable<int>(amount.value);
+    }
+    if (rate.present) {
+      map['rate'] = Variable<int>(rate.value);
+    }
+    if (expenseTypeId.present) {
+      map['expense_type_id'] = Variable<int>(expenseTypeId.value);
+    }
+    if (equipmentId.present) {
+      map['equipment_id'] = Variable<int>(equipmentId.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (description.present) {
+      map['description'] = Variable<String>(description.value);
+    }
+    if (createdBy.present) {
+      map['created_by'] = Variable<int>(createdBy.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<String>(createdAt.value);
+    }
+    if (cancelledAt.present) {
+      map['cancelled_at'] = Variable<String>(cancelledAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CustodyTxnsCompanion(')
+          ..write('id: $id, ')
+          ..write('number: $number, ')
+          ..write('fiscalYear: $fiscalYear, ')
+          ..write('date: $date, ')
+          ..write('kind: $kind, ')
+          ..write('employeeId: $employeeId, ')
+          ..write('cashboxId: $cashboxId, ')
+          ..write('currencyCode: $currencyCode, ')
+          ..write('amount: $amount, ')
+          ..write('rate: $rate, ')
+          ..write('expenseTypeId: $expenseTypeId, ')
+          ..write('equipmentId: $equipmentId, ')
+          ..write('status: $status, ')
+          ..write('description: $description, ')
+          ..write('createdBy: $createdBy, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('cancelledAt: $cancelledAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -21518,6 +22480,11 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final EquipmentTrips equipmentTrips = EquipmentTrips(this);
   late final EquipmentExpenses equipmentExpenses = EquipmentExpenses(this);
   late final EquipmentRentals equipmentRentals = EquipmentRentals(this);
+  late final CustodyTxns custodyTxns = CustodyTxns(this);
+  late final Index idxCustodyEmp = Index(
+    'idx_custody_emp',
+    'CREATE INDEX idx_custody_emp ON custody_txns (employee_id, date)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -21572,6 +22539,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     equipmentTrips,
     equipmentExpenses,
     equipmentRentals,
+    custodyTxns,
+    idxCustodyEmp,
   ];
 }
 
@@ -23188,6 +24157,23 @@ final class $CurrenciesReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<CustodyTxns, List<CustodyTxn>>
+  _custodyTxnsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.custodyTxns,
+    aliasName: 'currencies__code__custody_txns__currency_code',
+  );
+
+  $CustodyTxnsProcessedTableManager get custodyTxnsRefs {
+    final manager = $CustodyTxnsTableManager($_db, $_db.custodyTxns).filter(
+      (f) => f.currencyCode.code.sqlEquals($_itemColumn<String>('code')!),
+    );
+
+    final cache = $_typedResult.readTableOrNull(_custodyTxnsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $CurrenciesFilterComposer extends Composer<_$AppDatabase, Currencies> {
@@ -23519,6 +24505,31 @@ class $CurrenciesFilterComposer extends Composer<_$AppDatabase, Currencies> {
           }) => $EquipmentRentalsFilterComposer(
             $db: $db,
             $table: $db.equipmentRentals,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> custodyTxnsRefs(
+    Expression<bool> Function($CustodyTxnsFilterComposer f) f,
+  ) {
+    final $CustodyTxnsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.code,
+      referencedTable: $db.custodyTxns,
+      getReferencedColumn: (t) => t.currencyCode,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CustodyTxnsFilterComposer(
+            $db: $db,
+            $table: $db.custodyTxns,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -23894,6 +24905,31 @@ class $CurrenciesAnnotationComposer
     );
     return f(composer);
   }
+
+  Expression<T> custodyTxnsRefs<T extends Object>(
+    Expression<T> Function($CustodyTxnsAnnotationComposer a) f,
+  ) {
+    final $CustodyTxnsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.code,
+      referencedTable: $db.custodyTxns,
+      getReferencedColumn: (t) => t.currencyCode,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CustodyTxnsAnnotationComposer(
+            $db: $db,
+            $table: $db.custodyTxns,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $CurrenciesTableManager
@@ -23922,6 +24958,7 @@ class $CurrenciesTableManager
             bool equipmentTripsRefs,
             bool equipmentExpensesRefs,
             bool equipmentRentalsRefs,
+            bool custodyTxnsRefs,
           })
         > {
   $CurrenciesTableManager(_$AppDatabase db, Currencies table)
@@ -23993,6 +25030,7 @@ class $CurrenciesTableManager
                 equipmentTripsRefs = false,
                 equipmentExpensesRefs = false,
                 equipmentRentalsRefs = false,
+                custodyTxnsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
@@ -24009,6 +25047,7 @@ class $CurrenciesTableManager
                     if (equipmentTripsRefs) db.equipmentTrips,
                     if (equipmentExpensesRefs) db.equipmentExpenses,
                     if (equipmentRentalsRefs) db.equipmentRentals,
+                    if (custodyTxnsRefs) db.custodyTxns,
                   ],
                   addJoins: null,
                   getPrefetchedDataCallback: (items) async {
@@ -24235,6 +25274,25 @@ class $CurrenciesTableManager
                           referencedColumn: 'currency_code',
                           typedResults: items,
                         ),
+                      if (custodyTxnsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          Currency,
+                          Currencies,
+                          CustodyTxn,
+                          CustodyTxns
+                        >(
+                          currentTable: table,
+                          referencedTable: $CurrenciesReferences
+                              ._custodyTxnsRefsTable(db),
+                          managerFromTypedResult: (p0) => $CurrenciesReferences(
+                            db,
+                            table,
+                            p0,
+                          ).custodyTxnsRefs,
+                          currentColumn: 'code',
+                          referencedColumn: 'currency_code',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -24268,6 +25326,7 @@ typedef $CurrenciesProcessedTableManager =
         bool equipmentTripsRefs,
         bool equipmentExpensesRefs,
         bool equipmentRentalsRefs,
+        bool custodyTxnsRefs,
       })
     >;
 typedef $ExchangeRatesCreateCompanionBuilder =
@@ -24679,6 +25738,24 @@ final class $CashboxesReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<CustodyTxns, List<CustodyTxn>>
+  _custodyTxnsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.custodyTxns,
+    aliasName: 'cashboxes__id__custody_txns__cashbox_id',
+  );
+
+  $CustodyTxnsProcessedTableManager get custodyTxnsRefs {
+    final manager = $CustodyTxnsTableManager(
+      $_db,
+      $_db.custodyTxns,
+    ).filter((f) => f.cashboxId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_custodyTxnsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $CashboxesFilterComposer extends Composer<_$AppDatabase, Cashboxes> {
@@ -24823,6 +25900,31 @@ class $CashboxesFilterComposer extends Composer<_$AppDatabase, Cashboxes> {
           }) => $EquipmentRentalsFilterComposer(
             $db: $db,
             $table: $db.equipmentRentals,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> custodyTxnsRefs(
+    Expression<bool> Function($CustodyTxnsFilterComposer f) f,
+  ) {
+    final $CustodyTxnsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.custodyTxns,
+      getReferencedColumn: (t) => t.cashboxId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CustodyTxnsFilterComposer(
+            $db: $db,
+            $table: $db.custodyTxns,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -25029,6 +26131,31 @@ class $CashboxesAnnotationComposer extends Composer<_$AppDatabase, Cashboxes> {
     );
     return f(composer);
   }
+
+  Expression<T> custodyTxnsRefs<T extends Object>(
+    Expression<T> Function($CustodyTxnsAnnotationComposer a) f,
+  ) {
+    final $CustodyTxnsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.custodyTxns,
+      getReferencedColumn: (t) => t.cashboxId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CustodyTxnsAnnotationComposer(
+            $db: $db,
+            $table: $db.custodyTxns,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $CashboxesTableManager
@@ -25050,6 +26177,7 @@ class $CashboxesTableManager
             bool cashClosingsRefs,
             bool equipmentExpensesRefs,
             bool equipmentRentalsRefs,
+            bool custodyTxnsRefs,
           })
         > {
   $CashboxesTableManager(_$AppDatabase db, Cashboxes table)
@@ -25106,6 +26234,7 @@ class $CashboxesTableManager
                 cashClosingsRefs = false,
                 equipmentExpensesRefs = false,
                 equipmentRentalsRefs = false,
+                custodyTxnsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
@@ -25114,6 +26243,7 @@ class $CashboxesTableManager
                     if (cashClosingsRefs) db.cashClosings,
                     if (equipmentExpensesRefs) db.equipmentExpenses,
                     if (equipmentRentalsRefs) db.equipmentRentals,
+                    if (custodyTxnsRefs) db.custodyTxns,
                   ],
                   addJoins:
                       <
@@ -25222,6 +26352,25 @@ class $CashboxesTableManager
                           referencedColumn: 'cashbox_id',
                           typedResults: items,
                         ),
+                      if (custodyTxnsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          Cashboxe,
+                          Cashboxes,
+                          CustodyTxn,
+                          CustodyTxns
+                        >(
+                          currentTable: table,
+                          referencedTable: $CashboxesReferences
+                              ._custodyTxnsRefsTable(db),
+                          managerFromTypedResult: (p0) => $CashboxesReferences(
+                            db,
+                            table,
+                            p0,
+                          ).custodyTxnsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'cashbox_id',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -25248,6 +26397,7 @@ typedef $CashboxesProcessedTableManager =
         bool cashClosingsRefs,
         bool equipmentExpensesRefs,
         bool equipmentRentalsRefs,
+        bool custodyTxnsRefs,
       })
     >;
 typedef $UnitsCreateCompanionBuilder =
@@ -29184,6 +30334,24 @@ final class $ExpenseTypesReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<CustodyTxns, List<CustodyTxn>>
+  _custodyTxnsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.custodyTxns,
+    aliasName: 'expense_types__id__custody_txns__expense_type_id',
+  );
+
+  $CustodyTxnsProcessedTableManager get custodyTxnsRefs {
+    final manager = $CustodyTxnsTableManager(
+      $_db,
+      $_db.custodyTxns,
+    ).filter((f) => f.expenseTypeId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_custodyTxnsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $ExpenseTypesFilterComposer
@@ -29231,6 +30399,31 @@ class $ExpenseTypesFilterComposer
           }) => $VouchersFilterComposer(
             $db: $db,
             $table: $db.vouchers,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> custodyTxnsRefs(
+    Expression<bool> Function($CustodyTxnsFilterComposer f) f,
+  ) {
+    final $CustodyTxnsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.custodyTxns,
+      getReferencedColumn: (t) => t.expenseTypeId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CustodyTxnsFilterComposer(
+            $db: $db,
+            $table: $db.custodyTxns,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -29316,6 +30509,31 @@ class $ExpenseTypesAnnotationComposer
     );
     return f(composer);
   }
+
+  Expression<T> custodyTxnsRefs<T extends Object>(
+    Expression<T> Function($CustodyTxnsAnnotationComposer a) f,
+  ) {
+    final $CustodyTxnsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.custodyTxns,
+      getReferencedColumn: (t) => t.expenseTypeId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CustodyTxnsAnnotationComposer(
+            $db: $db,
+            $table: $db.custodyTxns,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $ExpenseTypesTableManager
@@ -29331,7 +30549,7 @@ class $ExpenseTypesTableManager
           $ExpenseTypesUpdateCompanionBuilder,
           (ExpenseType, $ExpenseTypesReferences),
           ExpenseType,
-          PrefetchHooks Function({bool vouchersRefs})
+          PrefetchHooks Function({bool vouchersRefs, bool custodyTxnsRefs})
         > {
   $ExpenseTypesTableManager(_$AppDatabase db, ExpenseTypes table)
     : super(
@@ -29376,33 +30594,61 @@ class $ExpenseTypesTableManager
                 ),
               )
               .toList(),
-          prefetchHooksCallback: ({vouchersRefs = false}) {
-            return PrefetchHooks(
-              db: db,
-              explicitlyWatchedTables: [if (vouchersRefs) db.vouchers],
-              addJoins: null,
-              getPrefetchedDataCallback: (items) async {
-                return [
-                  if (vouchersRefs)
-                    await $_getPrefetchedDataByColumns<
-                      ExpenseType,
-                      ExpenseTypes,
-                      Voucher,
-                      Vouchers
-                    >(
-                      currentTable: table,
-                      referencedTable: $ExpenseTypesReferences
-                          ._vouchersRefsTable(db),
-                      managerFromTypedResult: (p0) =>
-                          $ExpenseTypesReferences(db, table, p0).vouchersRefs,
-                      currentColumn: 'id',
-                      referencedColumn: 'expense_type_id',
-                      typedResults: items,
-                    ),
-                ];
+          prefetchHooksCallback:
+              ({vouchersRefs = false, custodyTxnsRefs = false}) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [
+                    if (vouchersRefs) db.vouchers,
+                    if (custodyTxnsRefs) db.custodyTxns,
+                  ],
+                  addJoins: null,
+                  getPrefetchedDataCallback: (items) async {
+                    return [
+                      if (vouchersRefs)
+                        await $_getPrefetchedDataByColumns<
+                          ExpenseType,
+                          ExpenseTypes,
+                          Voucher,
+                          Vouchers
+                        >(
+                          currentTable: table,
+                          referencedTable: $ExpenseTypesReferences
+                              ._vouchersRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $ExpenseTypesReferences(
+                                db,
+                                table,
+                                p0,
+                              ).vouchersRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'expense_type_id',
+                          typedResults: items,
+                        ),
+                      if (custodyTxnsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          ExpenseType,
+                          ExpenseTypes,
+                          CustodyTxn,
+                          CustodyTxns
+                        >(
+                          currentTable: table,
+                          referencedTable: $ExpenseTypesReferences
+                              ._custodyTxnsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $ExpenseTypesReferences(
+                                db,
+                                table,
+                                p0,
+                              ).custodyTxnsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'expense_type_id',
+                          typedResults: items,
+                        ),
+                    ];
+                  },
+                );
               },
-            );
-          },
         ),
       );
 }
@@ -29419,7 +30665,7 @@ typedef $ExpenseTypesProcessedTableManager =
       $ExpenseTypesUpdateCompanionBuilder,
       (ExpenseType, $ExpenseTypesReferences),
       ExpenseType,
-      PrefetchHooks Function({bool vouchersRefs})
+      PrefetchHooks Function({bool vouchersRefs, bool custodyTxnsRefs})
     >;
 typedef $ServiceItemsCreateCompanionBuilder =
     ServiceItemsCompanion Function({
@@ -36268,6 +37514,24 @@ final class $EmployeesReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<CustodyTxns, List<CustodyTxn>>
+  _custodyTxnsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.custodyTxns,
+    aliasName: 'employees__id__custody_txns__employee_id',
+  );
+
+  $CustodyTxnsProcessedTableManager get custodyTxnsRefs {
+    final manager = $CustodyTxnsTableManager(
+      $_db,
+      $_db.custodyTxns,
+    ).filter((f) => f.employeeId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_custodyTxnsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $EmployeesFilterComposer extends Composer<_$AppDatabase, Employees> {
@@ -36402,6 +37666,31 @@ class $EmployeesFilterComposer extends Composer<_$AppDatabase, Employees> {
           }) => $PayrollEntriesFilterComposer(
             $db: $db,
             $table: $db.payrollEntries,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> custodyTxnsRefs(
+    Expression<bool> Function($CustodyTxnsFilterComposer f) f,
+  ) {
+    final $CustodyTxnsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.custodyTxns,
+      getReferencedColumn: (t) => t.employeeId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CustodyTxnsFilterComposer(
+            $db: $db,
+            $table: $db.custodyTxns,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -36624,6 +37913,31 @@ class $EmployeesAnnotationComposer extends Composer<_$AppDatabase, Employees> {
     );
     return f(composer);
   }
+
+  Expression<T> custodyTxnsRefs<T extends Object>(
+    Expression<T> Function($CustodyTxnsAnnotationComposer a) f,
+  ) {
+    final $CustodyTxnsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.custodyTxns,
+      getReferencedColumn: (t) => t.employeeId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CustodyTxnsAnnotationComposer(
+            $db: $db,
+            $table: $db.custodyTxns,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $EmployeesTableManager
@@ -36643,6 +37957,7 @@ class $EmployeesTableManager
             bool currencyCode,
             bool attendanceRefs,
             bool payrollEntriesRefs,
+            bool custodyTxnsRefs,
           })
         > {
   $EmployeesTableManager(_$AppDatabase db, Employees table)
@@ -36729,12 +38044,14 @@ class $EmployeesTableManager
                 currencyCode = false,
                 attendanceRefs = false,
                 payrollEntriesRefs = false,
+                custodyTxnsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
                   explicitlyWatchedTables: [
                     if (attendanceRefs) db.attendance,
                     if (payrollEntriesRefs) db.payrollEntries,
+                    if (custodyTxnsRefs) db.custodyTxns,
                   ],
                   addJoins:
                       <
@@ -36808,6 +38125,25 @@ class $EmployeesTableManager
                           referencedColumn: 'employee_id',
                           typedResults: items,
                         ),
+                      if (custodyTxnsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          Employee,
+                          Employees,
+                          CustodyTxn,
+                          CustodyTxns
+                        >(
+                          currentTable: table,
+                          referencedTable: $EmployeesReferences
+                              ._custodyTxnsRefsTable(db),
+                          managerFromTypedResult: (p0) => $EmployeesReferences(
+                            db,
+                            table,
+                            p0,
+                          ).custodyTxnsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'employee_id',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -36832,6 +38168,7 @@ typedef $EmployeesProcessedTableManager =
         bool currencyCode,
         bool attendanceRefs,
         bool payrollEntriesRefs,
+        bool custodyTxnsRefs,
       })
     >;
 typedef $AttendanceCreateCompanionBuilder =
@@ -41901,6 +43238,826 @@ typedef $EquipmentRentalsProcessedTableManager =
         bool cashboxId,
       })
     >;
+typedef $CustodyTxnsCreateCompanionBuilder =
+    CustodyTxnsCompanion Function({
+      Value<int> id,
+      required int number,
+      required int fiscalYear,
+      required String date,
+      required String kind,
+      required int employeeId,
+      Value<int?> cashboxId,
+      required String currencyCode,
+      required int amount,
+      Value<int> rate,
+      Value<int?> expenseTypeId,
+      Value<int?> equipmentId,
+      Value<String> status,
+      Value<String?> description,
+      Value<int?> createdBy,
+      required String createdAt,
+      Value<String?> cancelledAt,
+    });
+typedef $CustodyTxnsUpdateCompanionBuilder =
+    CustodyTxnsCompanion Function({
+      Value<int> id,
+      Value<int> number,
+      Value<int> fiscalYear,
+      Value<String> date,
+      Value<String> kind,
+      Value<int> employeeId,
+      Value<int?> cashboxId,
+      Value<String> currencyCode,
+      Value<int> amount,
+      Value<int> rate,
+      Value<int?> expenseTypeId,
+      Value<int?> equipmentId,
+      Value<String> status,
+      Value<String?> description,
+      Value<int?> createdBy,
+      Value<String> createdAt,
+      Value<String?> cancelledAt,
+    });
+
+final class $CustodyTxnsReferences
+    extends BaseReferences<_$AppDatabase, CustodyTxns, CustodyTxn> {
+  $CustodyTxnsReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static Employees _employeeIdTable(_$AppDatabase db) =>
+      db.employees.createAlias('custody_txns__employee_id__employees__id');
+
+  $EmployeesProcessedTableManager get employeeId {
+    final $_column = $_itemColumn<int>('employee_id')!;
+
+    final manager = $EmployeesTableManager(
+      $_db,
+      $_db.employees,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_employeeIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static Cashboxes _cashboxIdTable(_$AppDatabase db) =>
+      db.cashboxes.createAlias('custody_txns__cashbox_id__cashboxes__id');
+
+  $CashboxesProcessedTableManager? get cashboxId {
+    final $_column = $_itemColumn<int>('cashbox_id');
+    if ($_column == null) return null;
+    final manager = $CashboxesTableManager(
+      $_db,
+      $_db.cashboxes,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_cashboxIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static Currencies _currencyCodeTable(_$AppDatabase db) => db.currencies
+      .createAlias('custody_txns__currency_code__currencies__code');
+
+  $CurrenciesProcessedTableManager get currencyCode {
+    final $_column = $_itemColumn<String>('currency_code')!;
+
+    final manager = $CurrenciesTableManager(
+      $_db,
+      $_db.currencies,
+    ).filter((f) => f.code.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_currencyCodeTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static ExpenseTypes _expenseTypeIdTable(_$AppDatabase db) => db.expenseTypes
+      .createAlias('custody_txns__expense_type_id__expense_types__id');
+
+  $ExpenseTypesProcessedTableManager? get expenseTypeId {
+    final $_column = $_itemColumn<int>('expense_type_id');
+    if ($_column == null) return null;
+    final manager = $ExpenseTypesTableManager(
+      $_db,
+      $_db.expenseTypes,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_expenseTypeIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $CustodyTxnsFilterComposer extends Composer<_$AppDatabase, CustodyTxns> {
+  $CustodyTxnsFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get number => $composableBuilder(
+    column: $table.number,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get fiscalYear => $composableBuilder(
+    column: $table.fiscalYear,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get date => $composableBuilder(
+    column: $table.date,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get amount => $composableBuilder(
+    column: $table.amount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get rate => $composableBuilder(
+    column: $table.rate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get equipmentId => $composableBuilder(
+    column: $table.equipmentId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdBy => $composableBuilder(
+    column: $table.createdBy,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get cancelledAt => $composableBuilder(
+    column: $table.cancelledAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $EmployeesFilterComposer get employeeId {
+    final $EmployeesFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.employeeId,
+      referencedTable: $db.employees,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $EmployeesFilterComposer(
+            $db: $db,
+            $table: $db.employees,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $CashboxesFilterComposer get cashboxId {
+    final $CashboxesFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.cashboxId,
+      referencedTable: $db.cashboxes,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CashboxesFilterComposer(
+            $db: $db,
+            $table: $db.cashboxes,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $CurrenciesFilterComposer get currencyCode {
+    final $CurrenciesFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CurrenciesFilterComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $ExpenseTypesFilterComposer get expenseTypeId {
+    final $ExpenseTypesFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.expenseTypeId,
+      referencedTable: $db.expenseTypes,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ExpenseTypesFilterComposer(
+            $db: $db,
+            $table: $db.expenseTypes,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $CustodyTxnsOrderingComposer
+    extends Composer<_$AppDatabase, CustodyTxns> {
+  $CustodyTxnsOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get number => $composableBuilder(
+    column: $table.number,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get fiscalYear => $composableBuilder(
+    column: $table.fiscalYear,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get date => $composableBuilder(
+    column: $table.date,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get amount => $composableBuilder(
+    column: $table.amount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get rate => $composableBuilder(
+    column: $table.rate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get equipmentId => $composableBuilder(
+    column: $table.equipmentId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdBy => $composableBuilder(
+    column: $table.createdBy,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get cancelledAt => $composableBuilder(
+    column: $table.cancelledAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $EmployeesOrderingComposer get employeeId {
+    final $EmployeesOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.employeeId,
+      referencedTable: $db.employees,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $EmployeesOrderingComposer(
+            $db: $db,
+            $table: $db.employees,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $CashboxesOrderingComposer get cashboxId {
+    final $CashboxesOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.cashboxId,
+      referencedTable: $db.cashboxes,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CashboxesOrderingComposer(
+            $db: $db,
+            $table: $db.cashboxes,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $CurrenciesOrderingComposer get currencyCode {
+    final $CurrenciesOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CurrenciesOrderingComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $ExpenseTypesOrderingComposer get expenseTypeId {
+    final $ExpenseTypesOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.expenseTypeId,
+      referencedTable: $db.expenseTypes,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ExpenseTypesOrderingComposer(
+            $db: $db,
+            $table: $db.expenseTypes,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $CustodyTxnsAnnotationComposer
+    extends Composer<_$AppDatabase, CustodyTxns> {
+  $CustodyTxnsAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get number =>
+      $composableBuilder(column: $table.number, builder: (column) => column);
+
+  GeneratedColumn<int> get fiscalYear => $composableBuilder(
+    column: $table.fiscalYear,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get date =>
+      $composableBuilder(column: $table.date, builder: (column) => column);
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<int> get amount =>
+      $composableBuilder(column: $table.amount, builder: (column) => column);
+
+  GeneratedColumn<int> get rate =>
+      $composableBuilder(column: $table.rate, builder: (column) => column);
+
+  GeneratedColumn<int> get equipmentId => $composableBuilder(
+    column: $table.equipmentId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get createdBy =>
+      $composableBuilder(column: $table.createdBy, builder: (column) => column);
+
+  GeneratedColumn<String> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<String> get cancelledAt => $composableBuilder(
+    column: $table.cancelledAt,
+    builder: (column) => column,
+  );
+
+  $EmployeesAnnotationComposer get employeeId {
+    final $EmployeesAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.employeeId,
+      referencedTable: $db.employees,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $EmployeesAnnotationComposer(
+            $db: $db,
+            $table: $db.employees,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $CashboxesAnnotationComposer get cashboxId {
+    final $CashboxesAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.cashboxId,
+      referencedTable: $db.cashboxes,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CashboxesAnnotationComposer(
+            $db: $db,
+            $table: $db.cashboxes,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $CurrenciesAnnotationComposer get currencyCode {
+    final $CurrenciesAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CurrenciesAnnotationComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $ExpenseTypesAnnotationComposer get expenseTypeId {
+    final $ExpenseTypesAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.expenseTypeId,
+      referencedTable: $db.expenseTypes,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ExpenseTypesAnnotationComposer(
+            $db: $db,
+            $table: $db.expenseTypes,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $CustodyTxnsTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          CustodyTxns,
+          CustodyTxn,
+          $CustodyTxnsFilterComposer,
+          $CustodyTxnsOrderingComposer,
+          $CustodyTxnsAnnotationComposer,
+          $CustodyTxnsCreateCompanionBuilder,
+          $CustodyTxnsUpdateCompanionBuilder,
+          (CustodyTxn, $CustodyTxnsReferences),
+          CustodyTxn,
+          PrefetchHooks Function({
+            bool employeeId,
+            bool cashboxId,
+            bool currencyCode,
+            bool expenseTypeId,
+          })
+        > {
+  $CustodyTxnsTableManager(_$AppDatabase db, CustodyTxns table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $CustodyTxnsFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $CustodyTxnsOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $CustodyTxnsAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> number = const Value.absent(),
+                Value<int> fiscalYear = const Value.absent(),
+                Value<String> date = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<int> employeeId = const Value.absent(),
+                Value<int?> cashboxId = const Value.absent(),
+                Value<String> currencyCode = const Value.absent(),
+                Value<int> amount = const Value.absent(),
+                Value<int> rate = const Value.absent(),
+                Value<int?> expenseTypeId = const Value.absent(),
+                Value<int?> equipmentId = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String?> description = const Value.absent(),
+                Value<int?> createdBy = const Value.absent(),
+                Value<String> createdAt = const Value.absent(),
+                Value<String?> cancelledAt = const Value.absent(),
+              }) => CustodyTxnsCompanion(
+                id: id,
+                number: number,
+                fiscalYear: fiscalYear,
+                date: date,
+                kind: kind,
+                employeeId: employeeId,
+                cashboxId: cashboxId,
+                currencyCode: currencyCode,
+                amount: amount,
+                rate: rate,
+                expenseTypeId: expenseTypeId,
+                equipmentId: equipmentId,
+                status: status,
+                description: description,
+                createdBy: createdBy,
+                createdAt: createdAt,
+                cancelledAt: cancelledAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int number,
+                required int fiscalYear,
+                required String date,
+                required String kind,
+                required int employeeId,
+                Value<int?> cashboxId = const Value.absent(),
+                required String currencyCode,
+                required int amount,
+                Value<int> rate = const Value.absent(),
+                Value<int?> expenseTypeId = const Value.absent(),
+                Value<int?> equipmentId = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String?> description = const Value.absent(),
+                Value<int?> createdBy = const Value.absent(),
+                required String createdAt,
+                Value<String?> cancelledAt = const Value.absent(),
+              }) => CustodyTxnsCompanion.insert(
+                id: id,
+                number: number,
+                fiscalYear: fiscalYear,
+                date: date,
+                kind: kind,
+                employeeId: employeeId,
+                cashboxId: cashboxId,
+                currencyCode: currencyCode,
+                amount: amount,
+                rate: rate,
+                expenseTypeId: expenseTypeId,
+                equipmentId: equipmentId,
+                status: status,
+                description: description,
+                createdBy: createdBy,
+                createdAt: createdAt,
+                cancelledAt: cancelledAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<CustodyTxns, CustodyTxn>(table),
+                  $CustodyTxnsReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback:
+              ({
+                employeeId = false,
+                cashboxId = false,
+                currencyCode = false,
+                expenseTypeId = false,
+              }) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (employeeId) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.employeeId,
+                                    referencedTable: $CustodyTxnsReferences
+                                        ._employeeIdTable(db),
+                                    referencedColumn: $CustodyTxnsReferences
+                                        ._employeeIdTable(db)
+                                        .id,
+                                  )
+                                  as T;
+                        }
+                        if (cashboxId) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.cashboxId,
+                                    referencedTable: $CustodyTxnsReferences
+                                        ._cashboxIdTable(db),
+                                    referencedColumn: $CustodyTxnsReferences
+                                        ._cashboxIdTable(db)
+                                        .id,
+                                  )
+                                  as T;
+                        }
+                        if (currencyCode) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.currencyCode,
+                                    referencedTable: $CustodyTxnsReferences
+                                        ._currencyCodeTable(db),
+                                    referencedColumn: $CustodyTxnsReferences
+                                        ._currencyCodeTable(db)
+                                        .code,
+                                  )
+                                  as T;
+                        }
+                        if (expenseTypeId) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.expenseTypeId,
+                                    referencedTable: $CustodyTxnsReferences
+                                        ._expenseTypeIdTable(db),
+                                    referencedColumn: $CustodyTxnsReferences
+                                        ._expenseTypeIdTable(db)
+                                        .id,
+                                  )
+                                  as T;
+                        }
+
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [];
+                  },
+                );
+              },
+        ),
+      );
+}
+
+typedef $CustodyTxnsProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      CustodyTxns,
+      CustodyTxn,
+      $CustodyTxnsFilterComposer,
+      $CustodyTxnsOrderingComposer,
+      $CustodyTxnsAnnotationComposer,
+      $CustodyTxnsCreateCompanionBuilder,
+      $CustodyTxnsUpdateCompanionBuilder,
+      (CustodyTxn, $CustodyTxnsReferences),
+      CustodyTxn,
+      PrefetchHooks Function({
+        bool employeeId,
+        bool cashboxId,
+        bool currencyCode,
+        bool expenseTypeId,
+      })
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -41978,4 +44135,6 @@ class $AppDatabaseManager {
       $EquipmentExpensesTableManager(_db, _db.equipmentExpenses);
   $EquipmentRentalsTableManager get equipmentRentals =>
       $EquipmentRentalsTableManager(_db, _db.equipmentRentals);
+  $CustodyTxnsTableManager get custodyTxns =>
+      $CustodyTxnsTableManager(_db, _db.custodyTxns);
 }

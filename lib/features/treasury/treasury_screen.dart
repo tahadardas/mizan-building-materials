@@ -8,6 +8,7 @@ import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
 import '../../core/widgets/master_screen.dart';
 import '../../core/widgets/tabs_page.dart';
+import 'custody_tab.dart';
 import 'voucher_dialog.dart';
 
 class TreasuryScreen extends ConsumerWidget {
@@ -18,6 +19,7 @@ class TreasuryScreen extends ConsumerWidget {
     tabs: [
       ('الصناديق والحركة', const _Movements()),
       ('السندات', const _Vouchers()),
+      ('عُهد الموظفين', const CustodyTab()),
       ('إغلاق اليومية', const _Closing()),
       ('بطاقات الصناديق', MasterScreen(_boxCfg)),
     ],

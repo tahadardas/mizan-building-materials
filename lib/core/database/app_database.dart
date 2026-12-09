@@ -13,7 +13,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e, {this.file});
   final File? file;
 
-  static const currentVersion = 1;
+  static const currentVersion = 2;
 
   static Future<AppDatabase> open(File f) async {
     await f.parent.create(recursive: true);
@@ -49,7 +49,17 @@ class AppDatabase extends _$AppDatabase {
         );
         await customStatement("VACUUM INTO '${out.replaceAll("'", "''")}'");
       }
-      // Future migrations: if (from < 2) { ... }
+      if (from < 2) {
+        await customStatement(
+          "CREATE TABLE IF NOT EXISTS custody_txns (id INTEGER PRIMARY KEY AUTOINCREMENT, number INTEGER NOT NULL, fiscal_year INTEGER NOT NULL, date TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('issue','expense','return','reimburse')), employee_id INTEGER NOT NULL REFERENCES employees(id), cashbox_id INTEGER REFERENCES cashboxes(id), currency_code TEXT NOT NULL REFERENCES currencies(code), amount INTEGER NOT NULL CHECK(amount > 0), rate INTEGER NOT NULL DEFAULT 10000000000 CHECK(rate > 0), expense_type_id INTEGER REFERENCES expense_types(id), equipment_id INTEGER, status TEXT NOT NULL DEFAULT 'posted' CHECK(status IN ('posted','cancelled')), description TEXT, created_by INTEGER, created_at TEXT NOT NULL, cancelled_at TEXT, UNIQUE(fiscal_year, number))",
+        );
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS idx_custody_emp ON custody_txns(employee_id, date)',
+        );
+        await customStatement(
+          "INSERT OR IGNORE INTO accounts(code,name,type,is_system) VALUES('1310','عهد الموظفين','asset',1)",
+        );
+      }
     },
     beforeOpen: (d) async {
       await customStatement('PRAGMA foreign_keys = ON');

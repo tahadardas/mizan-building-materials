@@ -1,0 +1,586 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../app/providers.dart';
+import '../../app/theme.dart';
+import '../../core/accounting/accounting_service.dart';
+import '../../core/accounting/custody_service.dart';
+import '../../core/printing/export_service.dart';
+import '../../core/widgets/common.dart';
+import '../../core/widgets/export_bar.dart';
+import '../../core/widgets/fields.dart';
+import '../../core/widgets/form_dialog.dart';
+import '../../core/widgets/grid.dart';
+
+/// العُهد: cash given to employees to buy goods / parts / pay center expenses.
+class CustodyTab extends ConsumerStatefulWidget {
+  const CustodyTab({super.key});
+  @override
+  ConsumerState<CustodyTab> createState() => _CT();
+}
+
+class _CT extends ConsumerState<CustodyTab> {
+  late Future<List<List<DRow>>> f;
+  int? emp;
+  List<DRow> balances = [], moves = [];
+
+  @override
+  void initState() {
+    super.initState();
+    f = _load();
+  }
+
+  Future<List<List<DRow>>> _load() async {
+    final db = ref.read(servicesProvider).db;
+    final b = await db.q(
+      "SELECT e.id,e.name,t.currency_code cur,"
+      "SUM(CASE WHEN t.kind='issue' THEN t.amount ELSE 0 END) issued,"
+      "SUM(CASE WHEN t.kind='expense' THEN t.amount ELSE 0 END) spent,"
+      "SUM(CASE WHEN t.kind='return' THEN t.amount ELSE 0 END) returned,"
+      "SUM(CASE WHEN t.kind='reimburse' THEN t.amount ELSE 0 END) reimbursed,"
+      "SUM(CASE t.kind WHEN 'issue' THEN t.amount WHEN 'reimburse' THEN t.amount ELSE -t.amount END) bal "
+      "FROM custody_txns t JOIN employees e ON e.id=t.employee_id WHERE t.status='posted' GROUP BY e.id,t.currency_code ORDER BY e.name",
+    );
+    final m = await db.q(
+      "SELECT t.*, e.name ename, x.name xname, c.name cbox FROM custody_txns t JOIN employees e ON e.id=t.employee_id LEFT JOIN expense_types x ON x.id=t.expense_type_id LEFT JOIN cashboxes c ON c.id=t.cashbox_id ${emp == null ? '' : 'WHERE t.employee_id=$emp'} ORDER BY t.date DESC,t.id DESC LIMIT 500",
+    );
+    balances = b;
+    moves = m;
+    return [b, m];
+  }
+
+  void reload() => setState(() => f = _load());
+
+  Future<List<Opt>> _emps() async =>
+      (await ref
+              .read(servicesProvider)
+              .db
+              .q('SELECT id,name FROM employees WHERE active=1 ORDER BY name'))
+          .map((r) => Opt(r['id']!, '${r['name']}'))
+          .toList();
+
+  Future<List<Opt>> _boxes() async =>
+      (await ref
+              .read(servicesProvider)
+              .db
+              .q(
+                'SELECT id,name,currency_code c FROM cashboxes WHERE active=1 ORDER BY id',
+              ))
+          .map((r) => Opt(r['id']!, '${r['name']} (${r['c']})', r['c']))
+          .toList();
+
+  /// Issue / return / reimburse share one small form.
+  Future<void> _simple(String kind, {int? preEmp}) async {
+    final sv = ref.read(servicesProvider);
+    final emps = await _emps(), boxes = await _boxes();
+    if (!mounted) return;
+    int? e = preEmp ?? emp, box = boxes.firstOrNull?.id as int?;
+    final amount = TextEditingController(),
+        date = TextEditingController(text: today()),
+        note = TextEditingController();
+    final ok = await formDialog(
+      context,
+      CustodyService.labels[kind]!,
+      (set) => [
+        Picker(
+          label: 'الموظف',
+          options: emps,
+          value: e,
+          onChanged: (o) => set(() => e = o?.id as int?),
+        ),
+        gap(),
+        DD(
+          label: kind == 'issue'
+              ? 'من صندوق'
+              : kind == 'return'
+              ? 'إلى صندوق'
+              : 'من صندوق',
+          options: boxes,
+          value: box,
+          onChanged: (v) => set(() => box = v as int?),
+        ),
+        gap(),
+        TF(amount, 'المبلغ', num: true),
+        gap(),
+        DateF(date, 'التاريخ'),
+        gap(),
+        TF(note, 'ملاحظة (ماذا سيشتري / سبب الحركة)'),
+      ],
+      () async {
+        if (e == null) throw AppException('اختر الموظف');
+        if (box == null) throw AppException('اختر الصندوق');
+        final a = moneyOf(amount);
+        switch (kind) {
+          case 'issue':
+            final cur = boxes.firstWhere((o) => o.id == box).extra as String;
+            final rate = await sv.currency.latestRate(cur);
+            if (rate == null)
+              throw AppException('أدخل سعر صرف $cur أولاً من الإعدادات');
+            await sv.custody.issue(
+              employeeId: e!,
+              cashboxId: box!,
+              amount: a,
+              date: date.text,
+              rate: rate,
+              description: note.text.trim(),
+            );
+          case 'return':
+            await sv.custody.returnCash(
+              employeeId: e!,
+              cashboxId: box!,
+              amount: a,
+              date: date.text,
+              description: note.text.trim(),
+            );
+          default:
+            await sv.custody.reimburse(
+              employeeId: e!,
+              cashboxId: box!,
+              amount: a,
+              date: date.text,
+              description: note.text.trim(),
+            );
+        }
+      },
+    );
+    if (ok) reload();
+  }
+
+  /// The employee comes back: list what he bought/spent, and return the rest.
+  Future<void> _settle({int? preEmp, String? preCur}) async {
+    final sv = ref.read(servicesProvider);
+    final emps = await _emps(), boxes = await _boxes();
+    final types = (await sv.db.q(
+      'SELECT id,name FROM expense_types WHERE active=1 ORDER BY name',
+    )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
+    final equips = [
+      const Opt(0, '— بدون —'),
+      ...(await sv.db.q(
+        'SELECT id,name FROM equipment WHERE active=1 ORDER BY name',
+      )).map((r) => Opt(r['id']!, '${r['name']}')),
+    ];
+    if (types.isEmpty) {
+      if (mounted)
+        toast(context, 'أضف أنواع مصاريف من الإعدادات أولاً', error: true);
+      return;
+    }
+    if (!mounted) return;
+    int? e = preEmp ?? emp;
+    String cur = preCur ?? 'USD';
+    int? retBox;
+    final date = TextEditingController(text: today()),
+        ret = TextEditingController();
+    final lines =
+        <
+          ({
+            TextEditingController amt,
+            TextEditingController note,
+            List<int?> type,
+            List<int> eq,
+          })
+        >[];
+    void addLine() => lines.add((
+      amt: TextEditingController(),
+      note: TextEditingController(),
+      type: [types.first.id as int],
+      eq: [0],
+    ));
+    addLine();
+    final ok = await formDialog(
+      context,
+      'تصفية عهدة موظف',
+      width: 820,
+      (set) {
+        final cb = boxes.where((o) => o.extra == cur).toList();
+        retBox ??= cb.firstOrNull?.id as int?;
+        if (retBox != null && !cb.any((o) => o.id == retBox))
+          retBox = cb.firstOrNull?.id as int?;
+        return [
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: Picker(
+                  label: 'الموظف',
+                  options: emps,
+                  value: e,
+                  onChanged: (o) => set(() => e = o?.id as int?),
+                ),
+              ),
+              gap(),
+              SizedBox(
+                width: 110,
+                child: DD(
+                  label: 'العملة',
+                  options: const [Opt('USD', 'USD'), Opt('SYP', 'SYP')],
+                  value: cur,
+                  onChanged: (v) => set(() => cur = v as String),
+                ),
+              ),
+              gap(),
+              SizedBox(width: 170, child: DateF(date, 'التاريخ')),
+            ],
+          ),
+          gap(),
+          if (e != null)
+            FutureBuilder<int>(
+              future: sv.custody.balance(e!, cur),
+              builder: (_, s) => Text(
+                s.hasData
+                    ? (s.data! >= 0
+                          ? 'عهدة الموظف الحالية: ${fmtMoney(s.data!, cur)} $cur'
+                          : 'مستحق للموظف: ${fmtMoney(-s.data!, cur)} $cur')
+                    : '',
+                style: const TextStyle(
+                  color: C.primary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          gap(),
+          const Text(
+            'ما اشتراه / صرفه الموظف',
+            style: TextStyle(fontWeight: FontWeight.w800),
+          ),
+          gap(6),
+          for (var i = 0; i < lines.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: TF(lines[i].note, 'ماذا اشترى (البيان)'),
+                  ),
+                  gap(),
+                  Expanded(
+                    flex: 2,
+                    child: DD(
+                      label: 'نوع المصروف',
+                      options: types,
+                      value: lines[i].type[0],
+                      onChanged: (v) => set(() => lines[i].type[0] = v as int?),
+                    ),
+                  ),
+                  gap(),
+                  SizedBox(
+                    width: 130,
+                    child: TF(lines[i].amt, 'المبلغ', num: true),
+                  ),
+                  gap(),
+                  SizedBox(
+                    width: 130,
+                    child: DD(
+                      label: 'آلية',
+                      options: equips,
+                      value: lines[i].eq[0],
+                      onChanged: (v) => set(() => lines[i].eq[0] = v as int),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: lines.length == 1
+                        ? null
+                        : () => set(() => lines.removeAt(i)),
+                    icon: const Icon(Icons.close, color: C.danger),
+                  ),
+                ],
+              ),
+            ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              onPressed: () => set(addLine),
+              icon: const Icon(Icons.add),
+              label: const Text('إضافة بند'),
+            ),
+          ),
+          const Divider(),
+          const Text(
+            'المتبقي الذي أعاده الموظف للصندوق (اتركه فارغاً إن لم يُعد شيئاً)',
+            style: TextStyle(fontWeight: FontWeight.w800),
+          ),
+          gap(6),
+          Row(
+            children: [
+              SizedBox(width: 170, child: TF(ret, 'المبلغ المُعاد', num: true)),
+              gap(),
+              Expanded(
+                child: DD(
+                  label: 'إلى صندوق',
+                  options: cb,
+                  value: retBox,
+                  onChanged: (v) => set(() => retBox = v as int?),
+                ),
+              ),
+            ],
+          ),
+        ];
+      },
+      () async {
+        if (e == null) throw AppException('اختر الموظف');
+        final ex = <CustodyExpense>[];
+        for (final l in lines) {
+          final a = moneyOf(l.amt);
+          if (a <= 0) continue;
+          ex.add(
+            CustodyExpense(
+              amount: a,
+              expenseTypeId: l.type[0]!,
+              equipmentId: l.eq[0] == 0 ? null : l.eq[0],
+              description: l.note.text.trim(),
+            ),
+          );
+        }
+        final rate = await sv.currency.latestRate(cur);
+        if (rate == null)
+          throw AppException('أدخل سعر صرف $cur أولاً من الإعدادات');
+        await sv.custody.settle(
+          employeeId: e!,
+          currency: cur,
+          date: date.text,
+          expenses: ex,
+          returnAmount: moneyOf(ret),
+          returnCashboxId: retBox,
+          rate: rate,
+        );
+      },
+      ok: 'تسجيل التصفية',
+    );
+    if (ok) reload();
+  }
+
+  TableDoc? _doc() {
+    if (balances.isEmpty) return null;
+    String m(Object? v, Object? c) => fmtMoney(v as int, c as String?);
+    return TableDoc(
+      title: 'أرصدة عُهد الموظفين',
+      subtitle: 'حتى ${today()}',
+      headers: const [
+        'الموظف',
+        'العملة',
+        'المصروف له',
+        'المُنفق',
+        'المُعاد',
+        'المُعوَّض',
+        'الرصيد',
+      ],
+      numeric: const {2, 3, 4, 5, 6},
+      rows: [
+        for (final r in balances)
+          [
+            '${r['name']}',
+            '${r['cur']}',
+            m(r['issued'], r['cur']),
+            m(r['spent'], r['cur']),
+            m(r['returned'], r['cur']),
+            m(r['reimbursed'], r['cur']),
+            m(r['bal'], r['cur']),
+          ],
+      ],
+      footer: const [
+        'الرصيد الموجب = مبلغ لا يزال بيد الموظف، السالب = مستحق للموظف.',
+      ],
+    );
+  }
+
+  TableDoc? _empDoc() {
+    if (emp == null || moves.isEmpty) return null;
+    return TableDoc(
+      title: 'كشف عهدة: ${moves.first['ename']}',
+      subtitle: 'حتى ${today()}',
+      headers: const [
+        'التاريخ',
+        'الرقم',
+        'الحركة',
+        'البيان',
+        'المبلغ',
+        'العملة',
+      ],
+      numeric: const {4},
+      rows: [
+        for (final r in moves.reversed.where((x) => x['status'] == 'posted'))
+          [
+            '${r['date']}',
+            '${r['fiscal_year']}-${r['number']}',
+            CustodyService.labels['${r['kind']}'] ?? '',
+            '${r['xname'] ?? ''} ${r['description'] ?? ''}'.trim(),
+            fmtMoney(r['amount'] as int, r['currency_code'] as String),
+            '${r['currency_code']}',
+          ],
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = ref.watch(sessionProvider)!;
+    return AsyncBox<List<List<DRow>>>(
+      future: f,
+      builder: (_, d) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (s.can('treasury:add')) ...[
+                FilledButton.icon(
+                  onPressed: () => _simple('issue'),
+                  icon: const Icon(Icons.north_east),
+                  label: const Text('صرف عهدة'),
+                ),
+                FilledButton.icon(
+                  onPressed: () => _settle(),
+                  icon: const Icon(Icons.fact_check_outlined),
+                  label: const Text('تصفية عهدة (مصاريف + إرجاع)'),
+                ),
+                OutlinedButton(
+                  onPressed: () => _simple('return'),
+                  child: const Text('إرجاع مبلغ للصندوق'),
+                ),
+                OutlinedButton(
+                  onPressed: () => _simple('reimburse'),
+                  child: const Text('تعويض الموظف'),
+                ),
+              ],
+              ExportBar(doc: _doc),
+            ],
+          ),
+          gap(6),
+          const Text(
+            'العهدة: مبلغ تسلّمه للموظف ليشتري به للمركز؛ عند عودته تُسجّل مشترياته كمصاريف ويُعاد المتبقي للصندوق.',
+            style: TextStyle(color: C.muted, fontSize: 12),
+          ),
+          gap(),
+          SizedBox(
+            height: 220,
+            child: DataGrid(
+              cols: const [
+                Col('الموظف', 'name', flex: 2),
+                Col('العملة', 'cur'),
+                Col('المصروف له', 'issued', type: CT.money, curKey: 'cur'),
+                Col('المُنفق', 'spent', type: CT.money, curKey: 'cur'),
+                Col('المُعاد', 'returned', type: CT.money, curKey: 'cur'),
+                Col('المُعوَّض', 'reimbursed', type: CT.money, curKey: 'cur'),
+                Col(
+                  'الرصيد (بيد الموظف)',
+                  'bal',
+                  type: CT.money,
+                  curKey: 'cur',
+                ),
+              ],
+              rows: d[0],
+              empty: 'لا توجد عُهد بعد',
+              onOpen: (r) {
+                emp = r['id'] as int;
+                reload();
+              },
+              menu: [
+                MenuAct(
+                  'تصفية عهدة هذا الموظف',
+                  (r) => _settle(
+                    preEmp: r['id'] as int,
+                    preCur: r['cur'] as String,
+                  ),
+                  icon: Icons.fact_check_outlined,
+                ),
+                MenuAct(
+                  'صرف عهدة جديدة له',
+                  (r) => _simple('issue', preEmp: r['id'] as int),
+                  icon: Icons.north_east,
+                ),
+              ],
+            ),
+          ),
+          gap(),
+          Row(
+            children: [
+              Text(
+                emp == null
+                    ? 'آخر الحركات (انقر مرتين على موظف لعرض كشفه)'
+                    : 'كشف عهدة: ${d[1].firstOrNull?['ename'] ?? ''}',
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+              gap(),
+              if (emp != null) ...[
+                TextButton(
+                  onPressed: () {
+                    emp = null;
+                    reload();
+                  },
+                  child: const Text('عرض الكل'),
+                ),
+                ExportBar(doc: _empDoc),
+              ],
+            ],
+          ),
+          gap(6),
+          Expanded(
+            child: DataGrid(
+              cols: [
+                const Col('التاريخ', 'date'),
+                Col(
+                  'الرقم',
+                  'no',
+                  fmt: (r) => '${r['fiscal_year']}-${r['number']}',
+                ),
+                Col('الموظف', 'ename'),
+                Col(
+                  'الحركة',
+                  'kind',
+                  fmt: (r) => CustodyService.labels['${r['kind']}'] ?? '',
+                ),
+                Col(
+                  'المبلغ',
+                  'amount',
+                  type: CT.money,
+                  curKey: 'currency_code',
+                ),
+                const Col('العملة', 'currency_code'),
+                Col(
+                  'البيان',
+                  'description',
+                  flex: 3,
+                  fmt: (r) =>
+                      '${r['xname'] ?? ''} ${r['description'] ?? ''}'.trim(),
+                ),
+                Col(
+                  'الحالة',
+                  'status',
+                  fmt: (r) => r['status'] == 'posted' ? 'مرحّل' : 'ملغى',
+                ),
+              ],
+              rows: d[1],
+              empty: 'لا توجد حركات',
+              menu: [
+                if (s.can('treasury:cancel'))
+                  MenuAct(
+                    'إلغاء الحركة',
+                    (r) async {
+                      if (!await confirm(
+                        context,
+                        'إلغاء هذه الحركة بقيد عكسي؟',
+                      ))
+                        return;
+                      if (!context.mounted) return;
+                      await guard(
+                        context,
+                        () => ref
+                            .read(servicesProvider)
+                            .custody
+                            .cancel(r['id'] as int, 'إلغاء يدوي'),
+                        ok: 'تم الإلغاء',
+                      );
+                      reload();
+                    },
+                    icon: Icons.block,
+                    when: (r) => r['status'] == 'posted',
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

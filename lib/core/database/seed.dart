@@ -8,6 +8,7 @@ Future<void> seedFoundation(AppDatabase db) async {
     ['1100', 'المخزون', 'asset'],
     ['1200', 'ذمم الزبائن', 'asset'],
     ['1300', 'سلف العمال', 'asset'],
+    ['1310', 'عهد الموظفين', 'asset'],
     ['2100', 'ذمم الموردين', 'liability'],
     ['2200', 'مستحقات الأجور', 'liability'],
     ['3100', 'رأس المال', 'equity'],

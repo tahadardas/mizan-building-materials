@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/accounting/accounting_service.dart';
+import '../../core/accounting/aging.dart';
 import '../../core/fixed.dart';
 import '../../core/printing/export_service.dart';
 import '../../core/widgets/common.dart';
@@ -190,6 +191,7 @@ class _SV extends ConsumerState<StatementView> {
       to = TextEditingController(text: today());
   List<DRow> rows = [];
   String name = '';
+  Aging? aging;
   bool loaded = false;
 
   @override
@@ -246,7 +248,20 @@ class _SV extends ConsumerState<StatementView> {
       out.add({...r, 'run': run});
     }
     name = contacts.where((o) => o.id == contact).firstOrNull?.label ?? '';
-    if (mounted) setState(() => rows = out);
+    final ag = await agingFor(
+      sv.db,
+      accId,
+      contact!,
+      cur,
+      to.text,
+      receivable: account == '1200',
+    );
+    if (mounted) {
+      setState(() {
+        rows = out;
+        aging = ag;
+      });
+    }
   }
 
   TableDoc? _doc() {
@@ -266,6 +281,10 @@ class _SV extends ConsumerState<StatementView> {
         'الرصيد',
       ],
       numeric: const {4, 5, 6},
+      footer: [
+        if (aging != null)
+          'أعمار الدين حتى ${to.text}: ${[for (var i = 0; i < 5; i++) '${Aging.labels[i]}: ${m(aging!.values[i])}'].join(' | ')} | الإجمالي المستحق: ${m(aging!.total)}',
+      ],
       rows: [
         for (final r in rows)
           [
@@ -342,6 +361,33 @@ class _SV extends ConsumerState<StatementView> {
             ExportBar(doc: _doc),
           ],
         ),
+        if (aging != null && contact != null) ...[
+          gap(6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text(
+                'أعمار الدين:',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+              for (var i = 0; i < 5; i++)
+                Chip(
+                  label: Text(
+                    '${Aging.labels[i]}: ${fmtMoney(aging!.values[i], cur)}',
+                  ),
+                  backgroundColor: i >= 2 && aging!.values[i] > 0
+                      ? const Color(0xFFFDE2E2)
+                      : null,
+                ),
+              Text(
+                'المستحق: ${fmtMoney(aging!.total, cur)} $cur',
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ],
+          ),
+        ],
         gap(),
         Expanded(
           child: DataGrid(

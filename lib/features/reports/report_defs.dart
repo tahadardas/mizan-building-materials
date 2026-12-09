@@ -1,3 +1,4 @@
+import '../../core/accounting/aging.dart';
 import '../../core/fixed.dart';
 import '../../core/services.dart';
 import '../../core/widgets/common.dart';
@@ -227,6 +228,46 @@ Future<RData> _salesItems(
   );
 }
 
+Future<RData> _agingReport(Services sv, RParams p, bool recv) async {
+  final accId = await sv.accounting.accountId(recv ? '1200' : '2100');
+  final parties = await sv.db.q(
+    "SELECT c.id,c.name,l.currency_code cur FROM journal_lines l JOIN contacts c ON c.id=l.contact_id WHERE l.account_id=? AND c.name LIKE ?${_cur(p, 'l.currency_code')} GROUP BY c.id,l.currency_code ORDER BY c.name",
+    [accId, _like(p)],
+  );
+  final rows = <List<String>>[];
+  final sums = <String, List<int>>{};
+  for (final r in parties) {
+    final a = await agingFor(
+      sv.db,
+      accId,
+      r['id'] as int,
+      '${r['cur']}',
+      p.to,
+      receivable: recv,
+    );
+    if (a.total == 0) continue;
+    final cur = '${r['cur']}';
+    final t = sums.putIfAbsent(cur, () => [0, 0, 0, 0, 0, 0]);
+    for (var i = 0; i < 5; i++) {
+      t[i] += a.values[i];
+    }
+    t[5] += a.total;
+    rows.add([
+      '${r['name']}',
+      cur,
+      for (final v in a.values) _m(v, cur),
+      _m(a.total, cur),
+    ]);
+  }
+  return RData(
+    [recv ? 'الزبون' : 'المورد', 'العملة', ...Aging.labels, 'الإجمالي'],
+    rows,
+    numeric: {2, 3, 4, 5, 6, 7},
+    note:
+        'العمر محسوب من تاريخ كل فاتورة غير مسددة حتى ${p.to}؛ الدفعات تُسدّد أقدم الفواتير أولاً. ${sums.entries.map((e) => 'إجمالي ${e.key}: ${_m(e.value[5], e.key)}').join(' ، ')}',
+  );
+}
+
 final reportDefs = <RDef>[
   RDef(
     'sales_daily',
@@ -274,6 +315,22 @@ final reportDefs = <RDef>[
     'تجارية ومخزنية',
     (sv, p) =>
         _byItem(sv, p, 'purchase', "COALESCE(c.name,'بدون مورد')", 'المورد'),
+  ),
+  RDef(
+    'aging_customers',
+    'أعمار ديون الزبائن',
+    'مالية',
+    (sv, p) => _agingReport(sv, p, true),
+    needs: 'reports:view',
+    filters: {'range', 'cur', 'q'},
+  ),
+  RDef(
+    'aging_suppliers',
+    'أعمار ديون الموردين',
+    'مالية',
+    (sv, p) => _agingReport(sv, p, false),
+    needs: 'reports:view',
+    filters: {'range', 'cur', 'q'},
   ),
   RDef('stock_balances', 'أرصدة المواد', 'تجارية ومخزنية', (sv, p) async {
     final rows = await sv.db.q(
