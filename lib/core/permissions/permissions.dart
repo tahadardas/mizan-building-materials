@@ -1,0 +1,93 @@
+/// Permission catalogue + enforcement. Enforced inside services (not only UI).
+class Perm {
+  static const modules = <String, String>{
+    'products': 'المواد',
+    'inventory': 'المخزون والجرد',
+    'sales': 'المبيعات',
+    'purchases': 'المشتريات',
+    'contacts': 'الزبائن والموردون',
+    'treasury': 'الصندوق',
+    'employees': 'العمال',
+    'payroll': 'الدوام والأجور',
+    'equipment': 'الآليات والنقلات',
+    'reports': 'التقارير',
+    'settings': 'الإعدادات',
+    'users': 'المستخدمون',
+    'backup': 'النسخ الاحتياطي',
+  };
+  static const actions = <String, String>{
+    'view': 'عرض',
+    'add': 'إضافة',
+    'edit': 'تعديل',
+    'cancel': 'إلغاء',
+    'print': 'طباعة',
+    'export': 'تصدير',
+  };
+  static const extras = <String, String>{
+    'cost.view': 'الاطلاع على التكلفة',
+    'profit.view': 'الاطلاع على الأرباح',
+    'stock.negative': 'السماح بالمخزون السالب',
+    'period.close': 'إغلاق الفترات المالية',
+    'reports.financial': 'التقارير المالية',
+  };
+
+  static List<String> all() => [
+        for (final m in modules.keys)
+          for (final a in actions.keys) '$m:$a',
+        ...extras.keys,
+      ];
+
+  static String label(String perm) {
+    if (extras.containsKey(perm)) return extras[perm]!;
+    final s = perm.split(':');
+    return '${modules[s[0]] ?? s[0]} - ${actions[s[1]] ?? s[1]}';
+  }
+
+  static List<String> _mods(List<String> mods, List<String> acts) =>
+      [for (final m in mods) for (final a in acts) '$m:$a'];
+
+  static final defaultRoles = <String, List<String>>{
+    'المدير': all(),
+    'المحاسب': [
+      ..._mods(['products', 'inventory', 'sales', 'purchases', 'contacts', 'treasury', 'reports'],
+          ['view', 'add', 'edit', 'cancel', 'print', 'export']),
+      'cost.view', 'profit.view', 'reports.financial',
+      'employees:view', 'payroll:view', 'equipment:view',
+    ],
+    'البائع': [
+      'products:view', 'inventory:view', 'contacts:view', 'contacts:add',
+      'sales:view', 'sales:add', 'sales:print', 'treasury:view', 'treasury:add',
+    ],
+    'المشرف': [
+      ..._mods(['payroll', 'equipment', 'employees'], ['view', 'add', 'edit', 'print']),
+      'products:view',
+    ],
+  };
+}
+
+class PermissionDenied implements Exception {
+  PermissionDenied(this.perm);
+  final String perm;
+  @override
+  String toString() => 'ليس لديك صلاحية: ${Perm.label(perm)}';
+}
+
+/// The current signed-in user and their permissions.
+class Session {
+  Session({required this.userId, required this.username, required this.fullName, required this.roleId, required Set<String> permissions})
+      : _perms = permissions;
+  final int userId;
+  final String username;
+  final String fullName;
+  final int roleId;
+  final Set<String> _perms;
+
+  Set<String> get permissions => _perms;
+  bool can(String perm) => _perms.contains(perm);
+  void require(String perm) {
+    if (!can(perm)) throw PermissionDenied(perm);
+  }
+
+  bool get canSeeCost => can('cost.view');
+  bool get canSeeProfit => can('profit.view');
+}

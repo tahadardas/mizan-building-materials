@@ -1,0 +1,39 @@
+import 'dart:io';
+import 'accounting/accounting_service.dart';
+import 'accounting/equipment_service.dart';
+import 'accounting/inventory_service.dart';
+import 'accounting/payroll_service.dart';
+import 'accounting/trading_service.dart';
+import 'accounting/treasury_service.dart';
+import 'backup/backup_service.dart';
+import 'currency/currency_service.dart';
+import 'database/app_database.dart';
+import 'permissions/auth_service.dart';
+import 'permissions/permissions.dart';
+
+/// Central wiring of all domain services around one database + current session.
+class Services {
+  Services(this.db, this.dataDir) {
+    accounting = AccountingService(db, () => session);
+    inventory = InventoryService(db, accounting);
+    trading = TradingService(db, accounting, inventory, () => session);
+    treasury = TreasuryService(db, accounting, () => session);
+    payroll = PayrollService(db, accounting, () => session);
+    equipment = EquipmentService(db, accounting, () => session);
+    currency = CurrencyService(db, accounting);
+    auth = AuthService(db);
+    backup = BackupService(db, accounting, dataDir);
+  }
+  final AppDatabase db;
+  final Directory dataDir;
+  Session? session;
+  late final AccountingService accounting;
+  late final InventoryService inventory;
+  late final TradingService trading;
+  late final TreasuryService treasury;
+  late final PayrollService payroll;
+  late final EquipmentService equipment;
+  late final CurrencyService currency;
+  late final AuthService auth;
+  late final BackupService backup;
+}

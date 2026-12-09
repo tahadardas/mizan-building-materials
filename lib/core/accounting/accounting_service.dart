@@ -1,0 +1,165 @@
+import 'dart:convert';
+import '../database/app_database.dart';
+import '../permissions/permissions.dart';
+
+class AppException implements Exception {
+  AppException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// One side of a journal entry. [amount] is a scaled int (1e4) in the
+/// *original* currency; the base value = amount*rate unless [baseOverride].
+class JLine {
+  JLine.dr(this.code, this.amount, {required this.currency, this.rate = 1000000, this.baseOverride, this.contactId, this.cashboxId, this.employeeId, this.equipmentId, this.memo}) : isDebit = true;
+  JLine.cr(this.code, this.amount, {required this.currency, this.rate = 1000000, this.baseOverride, this.contactId, this.cashboxId, this.employeeId, this.equipmentId, this.memo}) : isDebit = false;
+  final String code;
+  final int amount;
+  final bool isDebit;
+  final String currency;
+  final int rate;
+  final int? baseOverride;
+  final int? contactId, cashboxId, employeeId, equipmentId;
+  final String? memo;
+}
+
+class AccountingService {
+  AccountingService(this.db, this.session);
+  final AppDatabase db;
+  final Session? Function() session;
+  final Map<String, int> _acc = {};
+
+  int? get userId => session()?.userId;
+
+  Future<String> setting(String key, [String def = '']) async {
+    final r = await db.q1('SELECT svalue AS value FROM app_settings WHERE skey=?', [key]);
+    return (r?['value'] as String?) ?? def;
+  }
+
+  Future<void> setSetting(String key, String value) async {
+    await db.ins('INSERT INTO app_settings(skey,svalue) VALUES(?,?) ON CONFLICT(skey) DO UPDATE SET svalue=excluded.svalue', [key, value]);
+  }
+
+  Future<String> baseCurrency() async => setting('base_currency', 'USD');
+
+  Future<int> accountId(String code) async {
+    final c = _acc[code];
+    if (c != null) return c;
+    final r = await db.q1('SELECT id FROM accounts WHERE code=?', [code]);
+    if (r == null) throw AppException('حساب غير موجود: $code');
+    return _acc[code] = r['id'] as int;
+  }
+
+  int fiscalYear(String date) => int.parse(date.substring(0, 4));
+
+  /// Next number for a document type in a fiscal year (call inside a transaction).
+  Future<int> nextNumber(String docType, int year) async {
+    await db.ins('INSERT INTO doc_sequences(doc_type,fiscal_year,last_no) VALUES(?,?,0) ON CONFLICT DO NOTHING', [docType, year]);
+    await db.upd('UPDATE doc_sequences SET last_no=last_no+1 WHERE doc_type=? AND fiscal_year=?', [docType, year]);
+    return db.scalarInt('SELECT last_no FROM doc_sequences WHERE doc_type=? AND fiscal_year=?', [docType, year]);
+  }
+
+  Future<void> checkPeriodOpen(String date) async {
+    final closed = await setting('closed_through');
+    if (closed.isNotEmpty && date.compareTo(closed) <= 0) {
+      throw AppException('الفترة المالية مغلقة حتى $closed ولا يمكن الترحيل بتاريخ $date');
+    }
+  }
+
+  Future<void> audit(String action, String entity, Object? id, {Object? oldData, Object? newData}) async {
+    await db.ins('INSERT INTO audit_logs(ts,user_id,act,entity,entity_id,old_data,new_data) VALUES(?,?,?,?,?,?,?)', [
+      DateTime.now().toIso8601String(),
+      userId,
+      action,
+      entity,
+      id?.toString(),
+      oldData == null ? null : jsonEncode(oldData),
+      newData == null ? null : jsonEncode(newData),
+    ]);
+    await setSetting('last_change_at', DateTime.now().toIso8601String());
+  }
+
+  static int _toBase(int orig, int rate) {
+    // orig*rate/1e6 half-up
+    final n = BigInt.from(orig) * BigInt.from(rate);
+    final d = BigInt.from(1000000);
+    return ((n * BigInt.two + d) ~/ (d * BigInt.two)).toInt();
+  }
+
+  /// Post a balanced double-entry journal for a source document.
+  /// Must run inside the caller's transaction. Throws if unbalanced or duplicated.
+  Future<int> post({
+    required String date,
+    required String sourceType,
+    required int sourceId,
+    required String description,
+    required List<JLine> lines,
+    bool checkPeriod = true,
+  }) async {
+    if (checkPeriod) await checkPeriodOpen(date);
+    final dup = await db.q1("SELECT id FROM journal_entries WHERE source_type=? AND source_id=? AND kind='orig'", [sourceType, sourceId]);
+    if (dup != null) throw AppException('تم ترحيل هذا المستند محاسبياً مسبقاً ($sourceType/$sourceId)');
+    var dr = 0, cr = 0;
+    final rows = <(JLine, int)>[];
+    for (final l in lines) {
+      if (l.amount == 0 && (l.baseOverride ?? 0) == 0) continue;
+      final base = l.baseOverride ?? _toBase(l.amount, l.rate);
+      if (l.isDebit) {
+        dr += base;
+      } else {
+        cr += base;
+      }
+      rows.add((l, base));
+    }
+    if (dr != cr) throw AppException('القيد غير متوازن: مدين $dr دائن $cr');
+    if (rows.isEmpty) throw AppException('قيد فارغ');
+    final no = await nextNumber('entry', fiscalYear(date));
+    final eid = await db.ins('INSERT INTO journal_entries(entry_no,date,source_type,source_id,description,created_by,ts) VALUES(?,?,?,?,?,?,?)',
+        [no, date, sourceType, sourceId, description, userId, DateTime.now().toIso8601String()]);
+    for (final (l, base) in rows) {
+      await db.ins(
+          'INSERT INTO journal_lines(entry_id,account_id,debit_base,credit_base,currency_code,debit_orig,credit_orig,rate,contact_id,cashbox_id,employee_id,equipment_id,memo) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+          [eid, await accountId(l.code), l.isDebit ? base : 0, l.isDebit ? 0 : base, l.currency, l.isDebit ? l.amount : 0, l.isDebit ? 0 : l.amount, l.rate, l.contactId, l.cashboxId, l.employeeId, l.equipmentId, l.memo]);
+    }
+    return eid;
+  }
+
+  /// Reverse a posted source document's entry (mirror lines, kind='reversal').
+  Future<void> reverse(String sourceType, int sourceId, String date, String why) async {
+    await checkPeriodOpen(date);
+    final e = await db.q1("SELECT * FROM journal_entries WHERE source_type=? AND source_id=? AND kind='orig'", [sourceType, sourceId]);
+    if (e == null) return;
+    final done = await db.q1("SELECT id FROM journal_entries WHERE source_type=? AND source_id=? AND kind='reversal'", [sourceType, sourceId]);
+    if (done != null) throw AppException('المستند معكوس مسبقاً');
+    final no = await nextNumber('entry', fiscalYear(date));
+    final eid = await db.ins("INSERT INTO journal_entries(entry_no,date,source_type,source_id,kind,description,created_by,ts) VALUES(?,?,?,?,'reversal',?,?,?)",
+        [no, date, sourceType, sourceId, 'عكس: $why', userId, DateTime.now().toIso8601String()]);
+    await db.upd(
+        'INSERT INTO journal_lines(entry_id,account_id,debit_base,credit_base,currency_code,debit_orig,credit_orig,rate,contact_id,cashbox_id,employee_id,equipment_id,memo) '
+        'SELECT ?,account_id,credit_base,debit_base,currency_code,credit_orig,debit_orig,rate,contact_id,cashbox_id,employee_id,equipment_id,memo FROM journal_lines WHERE entry_id=?',
+        [eid, e['id']]);
+  }
+
+  /// Balance (debit-credit) in original currency for an account/party/box.
+  Future<int> partyBalance(String accountCode, int contactId, String currency) async {
+    final r = await db.q1(
+        'SELECT COALESCE(SUM(debit_orig-credit_orig),0) b FROM journal_lines WHERE account_id=? AND contact_id=? AND currency_code=?',
+        [await accountId(accountCode), contactId, currency]);
+    return r!['b'] as int;
+  }
+
+  Future<int> cashboxBalance(int cashboxId) async {
+    final r = await db.q1('SELECT COALESCE(SUM(debit_orig-credit_orig),0) b FROM journal_lines WHERE cashbox_id=?', [cashboxId]);
+    return r!['b'] as int;
+  }
+
+  /// Internal trial balance (base currency). Total debit must equal total credit.
+  Future<List<Row>> trialBalance({String? from, String? to}) => db.q(
+      'SELECT a.code, a.name, a.type, COALESCE(SUM(l.debit_base),0) debit, COALESCE(SUM(l.credit_base),0) credit '
+      'FROM accounts a LEFT JOIN journal_lines l ON l.account_id=a.id '
+      'LEFT JOIN journal_entries e ON e.id=l.entry_id '
+      'WHERE (? IS NULL OR e.date>=?) AND (? IS NULL OR e.date<=?) OR e.id IS NULL '
+      'GROUP BY a.id ORDER BY a.code',
+      [from, from, to, to]);
+}

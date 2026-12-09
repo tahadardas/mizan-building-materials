@@ -1,0 +1,156 @@
+import '../database/app_database.dart';
+import '../fixed.dart';
+import 'accounting_service.dart';
+
+/// Unit conversion + stock movements (moving weighted average cost).
+class InventoryService {
+  InventoryService(this.db, this.acc);
+  final AppDatabase db;
+  final AccountingService acc;
+
+  // ---- UnitConversionService ----
+  Future<({int factor, bool canBuy, bool canSell})> unitInfo(int productId, int unitId) async {
+    final r = await db.q1('SELECT factor,can_buy,can_sell FROM product_units WHERE product_id=? AND unit_id=?', [productId, unitId]);
+    if (r == null) throw AppException('الوحدة غير معرّفة لهذه المادة');
+    final f = r['factor'] as int;
+    if (f <= 0) throw AppException('معامل التحويل يجب أن يكون موجباً');
+    return (factor: f, canBuy: r['can_buy'] == 1, canSell: r['can_sell'] == 1);
+  }
+
+  static int convert(int qty, int factor) => Fx.toBaseQty(qty, factor);
+
+  // ---- balances ----
+  Future<({int qty, int value})> balance(int productId) async {
+    final r = await db.q1('SELECT qty,value_base FROM stock_balances WHERE product_id=?', [productId]);
+    return (qty: (r?['qty'] as int?) ?? 0, value: (r?['value_base'] as int?) ?? 0);
+  }
+
+  Future<int> avgCost(int productId) async {
+    final b = await balance(productId);
+    if (b.qty > 0) return Fx.mulDiv(b.value, Fx.qScale, b.qty);
+    final r = await db.q1("SELECT unit_cost_base FROM inventory_movements WHERE product_id=? AND qty_base>0 ORDER BY id DESC LIMIT 1", [productId]);
+    return (r?['unit_cost_base'] as int?) ?? 0;
+  }
+
+  /// Records a stock movement and updates the balance cache atomically
+  /// (call inside a transaction). Returns the base value of the movement (>=0).
+  /// Inbound: [valueBase] required. Outbound: cost = [costOverrideValue] or average cost.
+  Future<int> move({
+    required int productId,
+    required String date,
+    required String type,
+    required int qtyBase,
+    int? valueBase,
+    int? costOverrideValue,
+    required String sourceType,
+    required int sourceId,
+    String? docNo,
+    String? notes,
+    bool allowNegative = false,
+  }) async {
+    if (qtyBase == 0) throw AppException('كمية صفرية');
+    final b = await balance(productId);
+    int value;
+    if (qtyBase > 0) {
+      value = valueBase ?? 0;
+    } else {
+      final out = -qtyBase;
+      if (costOverrideValue != null) {
+        value = costOverrideValue;
+      } else if (b.qty > 0 && out >= b.qty) {
+        value = b.value; // clears residual rounding
+      } else {
+        value = Fx.mulDiv(await avgCost(productId), out, Fx.qScale);
+      }
+    }
+    final newQty = b.qty + qtyBase;
+    if (newQty < 0) {
+      final allowed = allowNegative || (await acc.setting('allow_negative_stock')) == '1';
+      if (!allowed) {
+        final p = await db.q1('SELECT name FROM products WHERE id=?', [productId]);
+        throw AppException('الرصيد غير كافٍ للمادة ${p?['name']}: المتوفر ${Fx.qty(b.qty)} والمطلوب ${Fx.qty(-qtyBase)}');
+      }
+    }
+    final newValue = qtyBase > 0 ? b.value + value : b.value - value;
+    await db.ins('INSERT INTO stock_balances(product_id,qty,value_base) VALUES(?,?,?) ON CONFLICT(product_id) DO UPDATE SET qty=excluded.qty,value_base=excluded.value_base',
+        [productId, newQty, newValue]);
+    final unitCost = Fx.mulDiv(value, Fx.qScale, qtyBase.abs());
+    await db.ins(
+        'INSERT INTO inventory_movements(product_id,date,type,qty_base,unit_cost_base,value_base,source_type,source_id,doc_no,notes,user_id,ts) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+        [productId, date, type, qtyBase, unitCost, qtyBase > 0 ? value : -value, sourceType, sourceId, docNo, notes, acc.userId, DateTime.now().toIso8601String()]);
+    return value;
+  }
+
+  /// Mirror every movement of a source document (document cancellation).
+  Future<void> reverseSource(String sourceType, int sourceId, String date) async {
+    final ms = await db.q("SELECT * FROM inventory_movements WHERE source_type=? AND source_id=? AND type<>'reversal'", [sourceType, sourceId]);
+    final done = await db.scalarInt("SELECT COUNT(*) FROM inventory_movements WHERE source_type=? AND source_id=? AND type='reversal'", [sourceType, sourceId]);
+    if (done > 0) throw AppException('حركات المخزون معكوسة مسبقاً');
+    for (final m in ms.reversed) {
+      final q = m['qty_base'] as int;
+      final v = (m['value_base'] as int).abs();
+      await move(productId: m['product_id'] as int, date: date, type: 'reversal', qtyBase: -q, valueBase: q < 0 ? v : null, costOverrideValue: q > 0 ? v : null, sourceType: sourceType, sourceId: sourceId, docNo: m['doc_no'] as String?, notes: 'عكس حركة');
+    }
+  }
+
+  /// Integrity check: cached balances must equal the movement ledger.
+  Future<List<Row>> verifyBalances() => db.q(
+      'SELECT p.id, p.name, COALESCE(b.qty,0) cached_qty, COALESCE(m.q,0) ledger_qty, COALESCE(b.value_base,0) cached_value, COALESCE(m.v,0) ledger_value '
+      'FROM products p LEFT JOIN stock_balances b ON b.product_id=p.id '
+      'LEFT JOIN (SELECT product_id, SUM(qty_base) q, SUM(value_base) v FROM inventory_movements GROUP BY product_id) m ON m.product_id=p.id '
+      'WHERE COALESCE(b.qty,0)<>COALESCE(m.q,0) OR COALESCE(b.value_base,0)<>COALESCE(m.v,0)');
+
+  // ---- opening stock ----
+  Future<void> postOpening(int productId, int qtyBase, int totalCostBase, String date) async {
+    final ex = await db.scalarInt("SELECT COUNT(*) FROM inventory_movements WHERE product_id=? AND type='opening'", [productId]);
+    if (ex > 0) throw AppException('الرصيد الافتتاحي مسجل مسبقاً لهذه المادة');
+    await db.transaction(() async {
+      await move(productId: productId, date: date, type: 'opening', qtyBase: qtyBase, valueBase: totalCostBase, sourceType: 'opening', sourceId: productId);
+      final base = await acc.baseCurrency();
+      await acc.post(date: date, sourceType: 'opening_stock', sourceId: productId, description: 'رصيد افتتاحي مخزون', lines: [
+        JLine.dr('1100', totalCostBase, currency: base),
+        JLine.cr('3900', totalCostBase, currency: base),
+      ]);
+    });
+  }
+
+  // ---- stock count (جرد) ----
+  /// items: productId -> actual qty (base). Posts gains/losses at average cost.
+  Future<int> postCount(String date, Map<int, ({int actual, String reason})> items, {String? notes}) async {
+    return db.transaction(() async {
+      await acc.checkPeriodOpen(date);
+      final year = acc.fiscalYear(date);
+      final no = await acc.nextNumber('count', year);
+      final id = await db.ins("INSERT INTO stock_counts(number,fiscal_year,date,status,notes,created_by) VALUES(?,?,?,'posted',?,?)", [no, year, date, notes, acc.userId]);
+      final base = await acc.baseCurrency();
+      var gain = 0, loss = 0;
+      for (final e in items.entries) {
+        final b = await balance(e.key);
+        final diff = e.value.actual - b.qty;
+        var diffValue = 0;
+        if (diff != 0) {
+          if (diff > 0) {
+            diffValue = Fx.mulDiv(await avgCost(e.key), diff, Fx.qScale);
+            await move(productId: e.key, date: date, type: 'count_gain', qtyBase: diff, valueBase: diffValue, sourceType: 'stock_count', sourceId: id, docNo: '$year-$no', notes: e.value.reason);
+            gain += diffValue;
+          } else {
+            diffValue = await move(productId: e.key, date: date, type: e.value.reason == 'تلف أو هدر' ? 'waste' : 'count_loss', qtyBase: diff, sourceType: 'stock_count', sourceId: id, docNo: '$year-$no', notes: e.value.reason, allowNegative: true);
+            loss += diffValue;
+            diffValue = -diffValue;
+          }
+        }
+        await db.ins('INSERT INTO stock_count_items(count_id,product_id,book_qty,actual_qty,diff_qty,diff_value,reason) VALUES(?,?,?,?,?,?,?)', [id, e.key, b.qty, e.value.actual, diff, diffValue, e.value.reason]);
+      }
+      if (gain > 0 || loss > 0) {
+        await acc.post(date: date, sourceType: 'stock_count', sourceId: id, description: 'جرد مخزون رقم $year-$no', lines: [
+          if (gain > 0) JLine.dr('1100', gain, currency: base),
+          if (loss > 0) JLine.dr('5600', loss, currency: base),
+          if (gain > 0) JLine.cr('5600', gain, currency: base),
+          if (loss > 0) JLine.cr('1100', loss, currency: base),
+        ]);
+      }
+      await acc.audit('post', 'stock_count', id, newData: {'items': items.length});
+      return id;
+    });
+  }
+}
