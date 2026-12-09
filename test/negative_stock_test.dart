@@ -495,4 +495,65 @@ void main() {
       expect(r['profit'], d('30'));
     },
   );
+
+  Future<int> ret(int inv0, int item, String q, String price, String date) =>
+      sv.trading.saveAndPost(
+        InvoiceInput(
+          docType: 'sale_return',
+          date: date,
+          currency: 'USD',
+          cashboxId: usdBox,
+          paid: Fx.mulDiv(d(q), d(price), 10000),
+          originalInvoiceId: inv0,
+          items: [
+            ItemInput(
+              productId: sand,
+              unitId: m3,
+              qty: d(q),
+              unitPrice: d(price),
+              originalItemId: item,
+            ),
+          ],
+        ),
+      );
+
+  test('A08 B04: return of customer 1 covers customer 2 negative layer', () async {
+    await buy(sand, m3, '10', '5');
+    await allowNeg();
+    final i1 = await sell(sand, m3, '10', '9', date: '2026-02-02');
+    await sell(sand, m3, '5', '9', date: '2026-02-03');
+    expect(await stock(sand), -d('5'));
+    final item = await id('SELECT id FROM invoice_items WHERE invoice_id=?', [i1]);
+    await ret(i1, item, '5', '9', '2026-02-04');
+    expect(await stock(sand), 0);
+    expect(await sv.negative.openQty(sand), 0);
+    expect(await sv_(sand), 0);
+    await integrity();
+  });
+
+  test('A10 B04: cancelling a return restores the layer', () async {
+    await buy(sand, m3, '10', '5');
+    await allowNeg();
+    await sell(sand, m3, '10', '9', date: '2026-02-02');
+    final i2 = await sell(sand, m3, '5', '9', date: '2026-02-03');
+    final item = await id('SELECT id FROM invoice_items WHERE invoice_id=?', [i2]);
+    final r = await ret(i2, item, '3', '9', '2026-02-04');
+    expect(await sv.negative.openQty(sand), d('2'));
+    await sv.trading.cancel(r, 'test');
+    expect(await sv.negative.openQty(sand), d('5'));
+    expect(await stock(sand), -d('5'));
+    await integrity();
+  });
+
+  test('A11 B05: count gain covers a negative layer', () async {
+    await buy(sand, m3, '10', '5');
+    await allowNeg();
+    await sell(sand, m3, '15', '9', date: '2026-02-02');
+    await sv.inventory.postCount('2026-02-03', {
+      sand: (actual: 0, reason: 'جرد'),
+    });
+    expect(await stock(sand), 0);
+    expect(await sv.negative.openQty(sand), 0);
+    await integrity();
+  });
 }

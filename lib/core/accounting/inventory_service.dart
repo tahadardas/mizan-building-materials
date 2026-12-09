@@ -2,6 +2,7 @@ import '../database/app_database.dart';
 import '../permissions/permissions.dart';
 import '../fixed.dart';
 import 'accounting_service.dart';
+import 'goods_receipt_service.dart';
 
 /// Unit conversion + stock movements (moving weighted average cost).
 /// Thrown when stock would go negative for a product that has no reliable
@@ -19,6 +20,10 @@ class InventoryService {
   InventoryService(this.db, this.acc);
   final AppDatabase db;
   final AccountingService acc;
+
+  /// Central inbound path (wired by Services): count gains settle negative
+  /// layers through it instead of entering stock directly.
+  GoodsReceiptService? receipts;
 
   // ---- UnitConversionService ----
   Future<({int factor, bool canBuy, bool canSell, bool confirmed, bool active})>
@@ -122,7 +127,9 @@ class InventoryService {
       }
     }
     final newQty = b.qty + qtyBase;
-    if (qtyBase < 0 && newQty < 0 && !allowNeg) {
+    // a reversal restores the state before the original movement (which may
+    // legitimately have been negative, e.g. cancelling a return)
+    if (qtyBase < 0 && newQty < 0 && !allowNeg && type != 'reversal') {
       final p = await db.q1('SELECT name FROM products WHERE id=?', [
         productId,
       ]);
@@ -433,17 +440,35 @@ class InventoryService {
         if (diff != 0) {
           if (diff > 0) {
             diffValue = Fx.mulDiv(await avgCost(e.key), diff, Fx.qScale);
-            await move(
-              productId: e.key,
-              date: date,
-              type: 'count_gain',
-              qtyBase: diff,
-              valueBase: diffValue,
-              sourceType: 'stock_count',
-              sourceId: id,
-              docNo: '$year-$no',
-              notes: e.value.reason,
-            );
+            final note = b.qty < 0
+                ? 'رصيد دفتري سالب: راجع مشتريات/نقلات غير مسجلة. ${e.value.reason}'
+                : e.value.reason;
+            if (receipts != null) {
+              await receipts!.receive(
+                productId: e.key,
+                date: date,
+                type: 'count_gain',
+                qtyBase: diff,
+                valueBase: diffValue,
+                sourceType: 'stock_count',
+                sourceId: id,
+                itemId: e.key,
+                docNo: '$year-$no',
+                notes: note,
+              );
+            } else {
+              await move(
+                productId: e.key,
+                date: date,
+                type: 'count_gain',
+                qtyBase: diff,
+                valueBase: diffValue,
+                sourceType: 'stock_count',
+                sourceId: id,
+                docNo: '$year-$no',
+                notes: note,
+              );
+            }
             gain += diffValue;
           } else {
             diffValue = await move(

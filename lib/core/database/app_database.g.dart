@@ -27241,6 +27241,450 @@ class CostAdjustmentsCompanion extends UpdateCompanion<CostAdjustment> {
   }
 }
 
+class LayerReturns extends Table with TableInfo<LayerReturns, LayerReturn> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  LayerReturns(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'PRIMARY KEY AUTOINCREMENT',
+  );
+  static const VerificationMeta _layerIdMeta = const VerificationMeta(
+    'layerId',
+  );
+  late final GeneratedColumn<int> layerId = GeneratedColumn<int>(
+    'layer_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL REFERENCES negative_stock_layers(id)',
+  );
+  static const VerificationMeta _returnInvoiceIdMeta = const VerificationMeta(
+    'returnInvoiceId',
+  );
+  late final GeneratedColumn<int> returnInvoiceId = GeneratedColumn<int>(
+    'return_invoice_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL REFERENCES invoices(id)',
+  );
+  static const VerificationMeta _qtyMeta = const VerificationMeta('qty');
+  late final GeneratedColumn<int> qty = GeneratedColumn<int>(
+    'qty',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _costMeta = const VerificationMeta('cost');
+  late final GeneratedColumn<int> cost = GeneratedColumn<int>(
+    'cost',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints:
+        'NOT NULL DEFAULT \'active\' CHECK (status IN (\'active\', \'cancelled\'))',
+    defaultValue: const CustomExpression('\'active\''),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  late final GeneratedColumn<String> createdAt = GeneratedColumn<String>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    layerId,
+    returnInvoiceId,
+    qty,
+    cost,
+    status,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'layer_returns';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<LayerReturn> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('layer_id')) {
+      context.handle(
+        _layerIdMeta,
+        layerId.isAcceptableOrUnknown(data['layer_id']!, _layerIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_layerIdMeta);
+    }
+    if (data.containsKey('return_invoice_id')) {
+      context.handle(
+        _returnInvoiceIdMeta,
+        returnInvoiceId.isAcceptableOrUnknown(
+          data['return_invoice_id']!,
+          _returnInvoiceIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_returnInvoiceIdMeta);
+    }
+    if (data.containsKey('qty')) {
+      context.handle(
+        _qtyMeta,
+        qty.isAcceptableOrUnknown(data['qty']!, _qtyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_qtyMeta);
+    }
+    if (data.containsKey('cost')) {
+      context.handle(
+        _costMeta,
+        cost.isAcceptableOrUnknown(data['cost']!, _costMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_costMeta);
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  LayerReturn map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LayerReturn(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      layerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}layer_id'],
+      )!,
+      returnInvoiceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}return_invoice_id'],
+      )!,
+      qty: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}qty'],
+      )!,
+      cost: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}cost'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  LayerReturns createAlias(String alias) {
+    return LayerReturns(attachedDatabase, alias);
+  }
+
+  @override
+  bool get dontWriteConstraints => true;
+}
+
+class LayerReturn extends DataClass implements Insertable<LayerReturn> {
+  final int id;
+  final int layerId;
+  final int returnInvoiceId;
+  final int qty;
+  final int cost;
+  final String status;
+  final String createdAt;
+  const LayerReturn({
+    required this.id,
+    required this.layerId,
+    required this.returnInvoiceId,
+    required this.qty,
+    required this.cost,
+    required this.status,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['layer_id'] = Variable<int>(layerId);
+    map['return_invoice_id'] = Variable<int>(returnInvoiceId);
+    map['qty'] = Variable<int>(qty);
+    map['cost'] = Variable<int>(cost);
+    map['status'] = Variable<String>(status);
+    map['created_at'] = Variable<String>(createdAt);
+    return map;
+  }
+
+  LayerReturnsCompanion toCompanion(bool nullToAbsent) {
+    return LayerReturnsCompanion(
+      id: Value(id),
+      layerId: Value(layerId),
+      returnInvoiceId: Value(returnInvoiceId),
+      qty: Value(qty),
+      cost: Value(cost),
+      status: Value(status),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory LayerReturn.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LayerReturn(
+      id: serializer.fromJson<int>(json['id']),
+      layerId: serializer.fromJson<int>(json['layer_id']),
+      returnInvoiceId: serializer.fromJson<int>(json['return_invoice_id']),
+      qty: serializer.fromJson<int>(json['qty']),
+      cost: serializer.fromJson<int>(json['cost']),
+      status: serializer.fromJson<String>(json['status']),
+      createdAt: serializer.fromJson<String>(json['created_at']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'layer_id': serializer.toJson<int>(layerId),
+      'return_invoice_id': serializer.toJson<int>(returnInvoiceId),
+      'qty': serializer.toJson<int>(qty),
+      'cost': serializer.toJson<int>(cost),
+      'status': serializer.toJson<String>(status),
+      'created_at': serializer.toJson<String>(createdAt),
+    };
+  }
+
+  LayerReturn copyWith({
+    int? id,
+    int? layerId,
+    int? returnInvoiceId,
+    int? qty,
+    int? cost,
+    String? status,
+    String? createdAt,
+  }) => LayerReturn(
+    id: id ?? this.id,
+    layerId: layerId ?? this.layerId,
+    returnInvoiceId: returnInvoiceId ?? this.returnInvoiceId,
+    qty: qty ?? this.qty,
+    cost: cost ?? this.cost,
+    status: status ?? this.status,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  LayerReturn copyWithCompanion(LayerReturnsCompanion data) {
+    return LayerReturn(
+      id: data.id.present ? data.id.value : this.id,
+      layerId: data.layerId.present ? data.layerId.value : this.layerId,
+      returnInvoiceId: data.returnInvoiceId.present
+          ? data.returnInvoiceId.value
+          : this.returnInvoiceId,
+      qty: data.qty.present ? data.qty.value : this.qty,
+      cost: data.cost.present ? data.cost.value : this.cost,
+      status: data.status.present ? data.status.value : this.status,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LayerReturn(')
+          ..write('id: $id, ')
+          ..write('layerId: $layerId, ')
+          ..write('returnInvoiceId: $returnInvoiceId, ')
+          ..write('qty: $qty, ')
+          ..write('cost: $cost, ')
+          ..write('status: $status, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, layerId, returnInvoiceId, qty, cost, status, createdAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LayerReturn &&
+          other.id == this.id &&
+          other.layerId == this.layerId &&
+          other.returnInvoiceId == this.returnInvoiceId &&
+          other.qty == this.qty &&
+          other.cost == this.cost &&
+          other.status == this.status &&
+          other.createdAt == this.createdAt);
+}
+
+class LayerReturnsCompanion extends UpdateCompanion<LayerReturn> {
+  final Value<int> id;
+  final Value<int> layerId;
+  final Value<int> returnInvoiceId;
+  final Value<int> qty;
+  final Value<int> cost;
+  final Value<String> status;
+  final Value<String> createdAt;
+  const LayerReturnsCompanion({
+    this.id = const Value.absent(),
+    this.layerId = const Value.absent(),
+    this.returnInvoiceId = const Value.absent(),
+    this.qty = const Value.absent(),
+    this.cost = const Value.absent(),
+    this.status = const Value.absent(),
+    this.createdAt = const Value.absent(),
+  });
+  LayerReturnsCompanion.insert({
+    this.id = const Value.absent(),
+    required int layerId,
+    required int returnInvoiceId,
+    required int qty,
+    required int cost,
+    this.status = const Value.absent(),
+    required String createdAt,
+  }) : layerId = Value(layerId),
+       returnInvoiceId = Value(returnInvoiceId),
+       qty = Value(qty),
+       cost = Value(cost),
+       createdAt = Value(createdAt);
+  static Insertable<LayerReturn> custom({
+    Expression<int>? id,
+    Expression<int>? layerId,
+    Expression<int>? returnInvoiceId,
+    Expression<int>? qty,
+    Expression<int>? cost,
+    Expression<String>? status,
+    Expression<String>? createdAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (layerId != null) 'layer_id': layerId,
+      if (returnInvoiceId != null) 'return_invoice_id': returnInvoiceId,
+      if (qty != null) 'qty': qty,
+      if (cost != null) 'cost': cost,
+      if (status != null) 'status': status,
+      if (createdAt != null) 'created_at': createdAt,
+    });
+  }
+
+  LayerReturnsCompanion copyWith({
+    Value<int>? id,
+    Value<int>? layerId,
+    Value<int>? returnInvoiceId,
+    Value<int>? qty,
+    Value<int>? cost,
+    Value<String>? status,
+    Value<String>? createdAt,
+  }) {
+    return LayerReturnsCompanion(
+      id: id ?? this.id,
+      layerId: layerId ?? this.layerId,
+      returnInvoiceId: returnInvoiceId ?? this.returnInvoiceId,
+      qty: qty ?? this.qty,
+      cost: cost ?? this.cost,
+      status: status ?? this.status,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (layerId.present) {
+      map['layer_id'] = Variable<int>(layerId.value);
+    }
+    if (returnInvoiceId.present) {
+      map['return_invoice_id'] = Variable<int>(returnInvoiceId.value);
+    }
+    if (qty.present) {
+      map['qty'] = Variable<int>(qty.value);
+    }
+    if (cost.present) {
+      map['cost'] = Variable<int>(cost.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<String>(createdAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LayerReturnsCompanion(')
+          ..write('id: $id, ')
+          ..write('layerId: $layerId, ')
+          ..write('returnInvoiceId: $returnInvoiceId, ')
+          ..write('qty: $qty, ')
+          ..write('cost: $cost, ')
+          ..write('status: $status, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -27375,6 +27819,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_ca_date',
     'CREATE INDEX idx_ca_date ON cost_adjustments (date)',
   );
+  late final LayerReturns layerReturns = LayerReturns(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -27445,6 +27890,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     costAdjustments,
     idxCaItem,
     idxCaDate,
+    layerReturns,
   ];
 }
 
@@ -38092,6 +38538,24 @@ final class $InvoicesReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<LayerReturns, List<LayerReturn>>
+  _layerReturnsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.layerReturns,
+    aliasName: 'invoices__id__layer_returns__return_invoice_id',
+  );
+
+  $LayerReturnsProcessedTableManager get layerReturnsRefs {
+    final manager = $LayerReturnsTableManager(
+      $_db,
+      $_db.layerReturns,
+    ).filter((f) => f.returnInvoiceId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_layerReturnsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $InvoicesFilterComposer extends Composer<_$AppDatabase, Invoices> {
@@ -38428,6 +38892,31 @@ class $InvoicesFilterComposer extends Composer<_$AppDatabase, Invoices> {
           }) => $ReceiptBillingsFilterComposer(
             $db: $db,
             $table: $db.receiptBillings,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> layerReturnsRefs(
+    Expression<bool> Function($LayerReturnsFilterComposer f) f,
+  ) {
+    final $LayerReturnsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.layerReturns,
+      getReferencedColumn: (t) => t.returnInvoiceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $LayerReturnsFilterComposer(
+            $db: $db,
+            $table: $db.layerReturns,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -39019,6 +39508,31 @@ class $InvoicesAnnotationComposer extends Composer<_$AppDatabase, Invoices> {
     );
     return f(composer);
   }
+
+  Expression<T> layerReturnsRefs<T extends Object>(
+    Expression<T> Function($LayerReturnsAnnotationComposer a) f,
+  ) {
+    final $LayerReturnsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.layerReturns,
+      getReferencedColumn: (t) => t.returnInvoiceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $LayerReturnsAnnotationComposer(
+            $db: $db,
+            $table: $db.layerReturns,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $InvoicesTableManager
@@ -39043,6 +39557,7 @@ class $InvoicesTableManager
             bool invoiceItemsRefs,
             bool negativeStockLayersRefs,
             bool receiptBillingsRefs,
+            bool layerReturnsRefs,
           })
         > {
   $InvoicesTableManager(_$AppDatabase db, Invoices table)
@@ -39218,6 +39733,7 @@ class $InvoicesTableManager
                 invoiceItemsRefs = false,
                 negativeStockLayersRefs = false,
                 receiptBillingsRefs = false,
+                layerReturnsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
@@ -39225,6 +39741,7 @@ class $InvoicesTableManager
                     if (invoiceItemsRefs) db.invoiceItems,
                     if (negativeStockLayersRefs) db.negativeStockLayers,
                     if (receiptBillingsRefs) db.receiptBillings,
+                    if (layerReturnsRefs) db.layerReturns,
                   ],
                   addJoins:
                       <
@@ -39369,6 +39886,25 @@ class $InvoicesTableManager
                           referencedColumn: 'invoice_id',
                           typedResults: items,
                         ),
+                      if (layerReturnsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          Invoice,
+                          Invoices,
+                          LayerReturn,
+                          LayerReturns
+                        >(
+                          currentTable: table,
+                          referencedTable: $InvoicesReferences
+                              ._layerReturnsRefsTable(db),
+                          managerFromTypedResult: (p0) => $InvoicesReferences(
+                            db,
+                            table,
+                            p0,
+                          ).layerReturnsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'return_invoice_id',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -39398,6 +39934,7 @@ typedef $InvoicesProcessedTableManager =
         bool invoiceItemsRefs,
         bool negativeStockLayersRefs,
         bool receiptBillingsRefs,
+        bool layerReturnsRefs,
       })
     >;
 typedef $InvoiceItemsCreateCompanionBuilder =
@@ -50462,6 +50999,24 @@ final class $NegativeStockLayersReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<LayerReturns, List<LayerReturn>>
+  _layerReturnsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.layerReturns,
+    aliasName: 'negative_stock_layers__id__layer_returns__layer_id',
+  );
+
+  $LayerReturnsProcessedTableManager get layerReturnsRefs {
+    final manager = $LayerReturnsTableManager(
+      $_db,
+      $_db.layerReturns,
+    ).filter((f) => f.layerId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_layerReturnsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $NegativeStockLayersFilterComposer
@@ -50618,6 +51173,31 @@ class $NegativeStockLayersFilterComposer
           }) => $NegativeStockSettlementsFilterComposer(
             $db: $db,
             $table: $db.negativeStockSettlements,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> layerReturnsRefs(
+    Expression<bool> Function($LayerReturnsFilterComposer f) f,
+  ) {
+    final $LayerReturnsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.layerReturns,
+      getReferencedColumn: (t) => t.layerId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $LayerReturnsFilterComposer(
+            $db: $db,
+            $table: $db.layerReturns,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -50920,6 +51500,31 @@ class $NegativeStockLayersAnnotationComposer
         );
     return f(composer);
   }
+
+  Expression<T> layerReturnsRefs<T extends Object>(
+    Expression<T> Function($LayerReturnsAnnotationComposer a) f,
+  ) {
+    final $LayerReturnsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.layerReturns,
+      getReferencedColumn: (t) => t.layerId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $LayerReturnsAnnotationComposer(
+            $db: $db,
+            $table: $db.layerReturns,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $NegativeStockLayersTableManager
@@ -50940,6 +51545,7 @@ class $NegativeStockLayersTableManager
             bool sourceInvoiceId,
             bool sourceInvoiceItemId,
             bool negativeStockSettlementsRefs,
+            bool layerReturnsRefs,
           })
         > {
   $NegativeStockLayersTableManager(_$AppDatabase db, NegativeStockLayers table)
@@ -51035,12 +51641,14 @@ class $NegativeStockLayersTableManager
                 sourceInvoiceId = false,
                 sourceInvoiceItemId = false,
                 negativeStockSettlementsRefs = false,
+                layerReturnsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
                   explicitlyWatchedTables: [
                     if (negativeStockSettlementsRefs)
                       db.negativeStockSettlements,
+                    if (layerReturnsRefs) db.layerReturns,
                   ],
                   addJoins:
                       <
@@ -51128,6 +51736,26 @@ class $NegativeStockLayersTableManager
                           referencedColumn: 'layer_id',
                           typedResults: items,
                         ),
+                      if (layerReturnsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          NegativeStockLayer,
+                          NegativeStockLayers,
+                          LayerReturn,
+                          LayerReturns
+                        >(
+                          currentTable: table,
+                          referencedTable: $NegativeStockLayersReferences
+                              ._layerReturnsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $NegativeStockLayersReferences(
+                                db,
+                                table,
+                                p0,
+                              ).layerReturnsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'layer_id',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -51153,6 +51781,7 @@ typedef $NegativeStockLayersProcessedTableManager =
         bool sourceInvoiceId,
         bool sourceInvoiceItemId,
         bool negativeStockSettlementsRefs,
+        bool layerReturnsRefs,
       })
     >;
 typedef $NegativeStockSettlementsCreateCompanionBuilder =
@@ -53356,6 +53985,442 @@ typedef $CostAdjustmentsProcessedTableManager =
       CostAdjustment,
       PrefetchHooks Function({bool productId, bool invoiceItemId})
     >;
+typedef $LayerReturnsCreateCompanionBuilder =
+    LayerReturnsCompanion Function({
+      Value<int> id,
+      required int layerId,
+      required int returnInvoiceId,
+      required int qty,
+      required int cost,
+      Value<String> status,
+      required String createdAt,
+    });
+typedef $LayerReturnsUpdateCompanionBuilder =
+    LayerReturnsCompanion Function({
+      Value<int> id,
+      Value<int> layerId,
+      Value<int> returnInvoiceId,
+      Value<int> qty,
+      Value<int> cost,
+      Value<String> status,
+      Value<String> createdAt,
+    });
+
+final class $LayerReturnsReferences
+    extends BaseReferences<_$AppDatabase, LayerReturns, LayerReturn> {
+  $LayerReturnsReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static NegativeStockLayers _layerIdTable(_$AppDatabase db) => db
+      .negativeStockLayers
+      .createAlias('layer_returns__layer_id__negative_stock_layers__id');
+
+  $NegativeStockLayersProcessedTableManager get layerId {
+    final $_column = $_itemColumn<int>('layer_id')!;
+
+    final manager = $NegativeStockLayersTableManager(
+      $_db,
+      $_db.negativeStockLayers,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_layerIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static Invoices _returnInvoiceIdTable(_$AppDatabase db) =>
+      db.invoices.createAlias('layer_returns__return_invoice_id__invoices__id');
+
+  $InvoicesProcessedTableManager get returnInvoiceId {
+    final $_column = $_itemColumn<int>('return_invoice_id')!;
+
+    final manager = $InvoicesTableManager(
+      $_db,
+      $_db.invoices,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_returnInvoiceIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $LayerReturnsFilterComposer
+    extends Composer<_$AppDatabase, LayerReturns> {
+  $LayerReturnsFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get qty => $composableBuilder(
+    column: $table.qty,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get cost => $composableBuilder(
+    column: $table.cost,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $NegativeStockLayersFilterComposer get layerId {
+    final $NegativeStockLayersFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.layerId,
+      referencedTable: $db.negativeStockLayers,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $NegativeStockLayersFilterComposer(
+            $db: $db,
+            $table: $db.negativeStockLayers,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $InvoicesFilterComposer get returnInvoiceId {
+    final $InvoicesFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.returnInvoiceId,
+      referencedTable: $db.invoices,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoicesFilterComposer(
+            $db: $db,
+            $table: $db.invoices,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $LayerReturnsOrderingComposer
+    extends Composer<_$AppDatabase, LayerReturns> {
+  $LayerReturnsOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get qty => $composableBuilder(
+    column: $table.qty,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get cost => $composableBuilder(
+    column: $table.cost,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $NegativeStockLayersOrderingComposer get layerId {
+    final $NegativeStockLayersOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.layerId,
+      referencedTable: $db.negativeStockLayers,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $NegativeStockLayersOrderingComposer(
+            $db: $db,
+            $table: $db.negativeStockLayers,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $InvoicesOrderingComposer get returnInvoiceId {
+    final $InvoicesOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.returnInvoiceId,
+      referencedTable: $db.invoices,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoicesOrderingComposer(
+            $db: $db,
+            $table: $db.invoices,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $LayerReturnsAnnotationComposer
+    extends Composer<_$AppDatabase, LayerReturns> {
+  $LayerReturnsAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get qty =>
+      $composableBuilder(column: $table.qty, builder: (column) => column);
+
+  GeneratedColumn<int> get cost =>
+      $composableBuilder(column: $table.cost, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  $NegativeStockLayersAnnotationComposer get layerId {
+    final $NegativeStockLayersAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.layerId,
+      referencedTable: $db.negativeStockLayers,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $NegativeStockLayersAnnotationComposer(
+            $db: $db,
+            $table: $db.negativeStockLayers,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $InvoicesAnnotationComposer get returnInvoiceId {
+    final $InvoicesAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.returnInvoiceId,
+      referencedTable: $db.invoices,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoicesAnnotationComposer(
+            $db: $db,
+            $table: $db.invoices,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $LayerReturnsTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          LayerReturns,
+          LayerReturn,
+          $LayerReturnsFilterComposer,
+          $LayerReturnsOrderingComposer,
+          $LayerReturnsAnnotationComposer,
+          $LayerReturnsCreateCompanionBuilder,
+          $LayerReturnsUpdateCompanionBuilder,
+          (LayerReturn, $LayerReturnsReferences),
+          LayerReturn,
+          PrefetchHooks Function({bool layerId, bool returnInvoiceId})
+        > {
+  $LayerReturnsTableManager(_$AppDatabase db, LayerReturns table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $LayerReturnsFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $LayerReturnsOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $LayerReturnsAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> layerId = const Value.absent(),
+                Value<int> returnInvoiceId = const Value.absent(),
+                Value<int> qty = const Value.absent(),
+                Value<int> cost = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String> createdAt = const Value.absent(),
+              }) => LayerReturnsCompanion(
+                id: id,
+                layerId: layerId,
+                returnInvoiceId: returnInvoiceId,
+                qty: qty,
+                cost: cost,
+                status: status,
+                createdAt: createdAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int layerId,
+                required int returnInvoiceId,
+                required int qty,
+                required int cost,
+                Value<String> status = const Value.absent(),
+                required String createdAt,
+              }) => LayerReturnsCompanion.insert(
+                id: id,
+                layerId: layerId,
+                returnInvoiceId: returnInvoiceId,
+                qty: qty,
+                cost: cost,
+                status: status,
+                createdAt: createdAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<LayerReturns, LayerReturn>(table),
+                  $LayerReturnsReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({layerId = false, returnInvoiceId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (layerId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.layerId,
+                                referencedTable: $LayerReturnsReferences
+                                    ._layerIdTable(db),
+                                referencedColumn: $LayerReturnsReferences
+                                    ._layerIdTable(db)
+                                    .id,
+                              )
+                              as T;
+                    }
+                    if (returnInvoiceId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.returnInvoiceId,
+                                referencedTable: $LayerReturnsReferences
+                                    ._returnInvoiceIdTable(db),
+                                referencedColumn: $LayerReturnsReferences
+                                    ._returnInvoiceIdTable(db)
+                                    .id,
+                              )
+                              as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $LayerReturnsProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      LayerReturns,
+      LayerReturn,
+      $LayerReturnsFilterComposer,
+      $LayerReturnsOrderingComposer,
+      $LayerReturnsAnnotationComposer,
+      $LayerReturnsCreateCompanionBuilder,
+      $LayerReturnsUpdateCompanionBuilder,
+      (LayerReturn, $LayerReturnsReferences),
+      LayerReturn,
+      PrefetchHooks Function({bool layerId, bool returnInvoiceId})
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -53445,4 +54510,6 @@ class $AppDatabaseManager {
       $ReceiptBillingsTableManager(_db, _db.receiptBillings);
   $CostAdjustmentsTableManager get costAdjustments =>
       $CostAdjustmentsTableManager(_db, _db.costAdjustments);
+  $LayerReturnsTableManager get layerReturns =>
+      $LayerReturnsTableManager(_db, _db.layerReturns);
 }

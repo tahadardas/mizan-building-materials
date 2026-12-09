@@ -881,26 +881,46 @@ class TradingService {
     for (final it in items) {
       final oi = await _origItem(it, o['id'] as int);
       final qb = it['qty_base'] as int;
-      final c = await neg.returnCost(
+      final rc = await neg.returnCost(
         oi,
         qb,
         invoiceId: id,
         itemId2: it['id'] as int,
       );
+      final c = rc.c;
       await db.upd('UPDATE invoice_items SET cost_value=? WHERE id=?', [
         c,
         it['id'],
       ]);
-      await inv.move(
-        productId: it['product_id'] as int,
-        date: date,
-        type: 'sale_return',
-        qtyBase: qb,
-        valueBase: c,
-        sourceType: 'invoice',
-        sourceId: id,
-        docNo: 'مب-$no',
-      );
+      final pid = it['product_id'] as int;
+      if (rc.r1 > 0) {
+        // units that only existed as this item's own negative layer
+        await inv.move(
+          productId: pid,
+          date: date,
+          type: 'sale_return',
+          qtyBase: rc.r1,
+          valueBase: rc.c1,
+          sourceType: 'invoice',
+          sourceId: id,
+          docNo: 'مب-$no',
+        );
+      }
+      if (rc.r2 > 0) {
+        // real goods coming back: through the central inbound path so any other
+        // open negative layer of the product is covered
+        await goods.receive(
+          productId: pid,
+          date: date,
+          type: 'sale_return',
+          qtyBase: rc.r2,
+          valueBase: rc.c2,
+          sourceType: 'invoice',
+          sourceId: id,
+          itemId: it['id'] as int,
+          docNo: 'مب-$no',
+        );
+      }
       await db.upd('UPDATE invoice_items SET unit_cost_base=? WHERE id=?', [
         oi['unit_cost_base'],
         it['id'],
@@ -959,22 +979,23 @@ class TradingService {
     for (final it in items) {
       final oi = await _origItem(it, o['id'] as int);
       final qb = it['qty_base'] as int;
-      final c = await neg.returnCost(
+      final rc = await neg.returnCost(
         oi,
         qb,
         invoiceId: id,
         itemId2: it['id'] as int,
       );
       await db.upd('UPDATE invoice_items SET cost_value=? WHERE id=?', [
-        c,
+        rc.c,
         it['id'],
       ]);
+      // stock leaves at the CURRENT weighted-average cost; the difference to
+      // the amount refunded by the supplier goes to 5600 below
       final used = await inv.move(
         productId: it['product_id'] as int,
         date: date,
         type: 'purchase_return',
         qtyBase: -qb,
-        costOverrideValue: c,
         sourceType: 'invoice',
         sourceId: id,
         docNo: 'مش-$no',
@@ -1048,6 +1069,7 @@ class TradingService {
         if (h['doc_type'] == 'purchase')
           await neg.guardReceiptCancel('invoice', id);
         if (h['doc_type'] == 'sale') await neg.onSaleCancel(id);
+        if (h['doc_type'] == 'sale_return') await neg.onReturnCancel(id);
         await inv.reverseSource('invoice', id, today);
         await acc.reverse(
           'invoice',
@@ -1068,18 +1090,14 @@ class TradingService {
           [id],
         )) {
           final tid = t['id'] as int;
-          final n = await db.scalarInt(
-            "SELECT COUNT(DISTINCT source_id) FROM inventory_movements WHERE source_type='trip' AND source_id%1000000=? AND type='purchase'",
-            [tid],
-          );
           await inv.move(
             productId: t['product_id'] as int,
             date: DateTime.now().toIso8601String().substring(0, 10),
             type: 'purchase',
             qtyBase: t['qty_actual'] as int,
             valueBase: 0,
-            sourceType: 'trip',
-            sourceId: tid + 1000000 * n,
+            sourceType: 'trip_rerec',
+            sourceId: id,
             docNo: 'نقلة-$tid',
             notes: 'إعادة استلام بعد إلغاء فاتورة الشراء',
           );

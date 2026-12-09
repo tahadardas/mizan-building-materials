@@ -171,7 +171,7 @@ class NegativeStockService {
   /// (1) open layer remainder at its provisional unit cost, (2) the rest at the
   /// remaining effective cost of the item. The last return takes the exact
   /// remainder, so total returned cost never exceeds the actual cost.
-  Future<int> returnCost(
+  Future<({int c, int r1, int c1, int r2, int c2})> returnCost(
     DRow oi,
     int qb, {
     required int invoiceId,
@@ -217,9 +217,41 @@ class NegativeStockService {
           layer['id'],
         ],
       );
+      await db.ins(
+        'INSERT INTO layer_returns(layer_id,return_invoice_id,qty,cost,created_at) VALUES(?,?,?,?,?)',
+        [layer['id'], invoiceId, r1, c1, DateTime.now().toIso8601String()],
+      );
     }
     final c = c1 + c2;
-    return c < 0 ? 0 : c;
+    return (c: c < 0 ? 0 : c, r1: r1, c1: c1, r2: r2, c2: c2);
+  }
+
+  /// Cancelling a return gives back what it took from the item's own layer.
+  /// Refused when units it received already covered other sales (their cost
+  /// settlement depends on it).
+  Future<void> onReturnCancel(int returnInvoiceId) async {
+    await guardReceiptCancel('invoice', returnInvoiceId);
+    for (final r in await db.q(
+      "SELECT * FROM layer_returns WHERE return_invoice_id=? AND status='active'",
+      [returnInvoiceId],
+    )) {
+      final l = (await db.q1('SELECT * FROM negative_stock_layers WHERE id=?', [
+        r['layer_id'],
+      ]))!;
+      final rem = (l['remaining_negative_qty'] as int) + (r['qty'] as int);
+      await db.upd(
+        'UPDATE negative_stock_layers SET remaining_negative_qty=?, remaining_provisional_cost=remaining_provisional_cost+?, status=? WHERE id=?',
+        [
+          rem,
+          r['cost'],
+          rem == l['original_negative_qty'] ? 'open' : 'partial',
+          l['id'],
+        ],
+      );
+      await db.upd("UPDATE layer_returns SET status='cancelled' WHERE id=?", [
+        r['id'],
+      ]);
+    }
   }
 
   /// A sale being cancelled: allowed only while its layers are untouched.

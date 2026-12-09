@@ -235,6 +235,7 @@ class AppDatabase extends _$AppDatabase {
     'CREATE TABLE IF NOT EXISTS cost_adjustments (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL REFERENCES products(id), invoice_item_id INTEGER REFERENCES invoice_items(id), date TEXT NOT NULL, amount INTEGER NOT NULL, source_type TEXT NOT NULL, source_id INTEGER NOT NULL, journal_entry_id INTEGER, reason TEXT, created_at TEXT NOT NULL)',
     'CREATE INDEX IF NOT EXISTS idx_ca_item ON cost_adjustments(invoice_item_id)',
     'CREATE INDEX IF NOT EXISTS idx_ca_date ON cost_adjustments(date)',
+    "CREATE TABLE IF NOT EXISTS layer_returns (id INTEGER PRIMARY KEY AUTOINCREMENT, layer_id INTEGER NOT NULL REFERENCES negative_stock_layers(id), return_invoice_id INTEGER NOT NULL REFERENCES invoices(id), qty INTEGER NOT NULL, cost INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','cancelled')), created_at TEXT NOT NULL)",
   ];
 
   /// V4: negative-stock layers/settlements, cost_adjustment movement type,

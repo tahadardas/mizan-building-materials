@@ -25,6 +25,7 @@ class Services {
     inventory = InventoryService(db, accounting);
     negative = NegativeStockService(db, accounting, inventory);
     goods = GoodsReceiptService(db, accounting, inventory, negative);
+    inventory.receipts = goods;
     profit = ProfitService(db);
     integrity = IntegrityService(db, accounting, inventory);
     trading = TradingService(
