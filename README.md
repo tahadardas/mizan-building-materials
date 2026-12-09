@@ -7,10 +7,10 @@ flutter pub get
 dart run build_runner build --delete-conflicting-outputs
 flutter test
 flutter build windows --release
-"%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" installer\mizan.iss   # ينتج dist\Mizan-Setup-1.0.0.exe
+"%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" installer\mizan.iss   # ينتج dist\Mizan-Setup-1.0.1.exe
 ```
 ## البيانات والنسخ الاحتياطي
-- قاعدة البيانات: `%APPDATA%\...\data\mizan.db` (مجلد دعم التطبيق) ولا يمسها التثبيت أو الحذف.
+- المثبّت يختار تلقائياً القرص الثابت الأكبر مساحة غير قرص النظام (C) ويثبّت في `X:\Mizan`، وإن لم يوجد غيره يثبّت على C. قاعدة البيانات في `<مجلد التثبيت>\Mizan\mizan.db` والنسخ الاحتياطية في `...\Mizanackups`، ولا يحذفها إلغاء التثبيت. عند أول تشغيل تُنسخ قاعدة بيانات الإصدار السابق من `%APPDATA%` إن وُجدت.
 - نسخ تلقائي عند التشغيل وعند الإغلاق، ونسخ يدوي من الإعدادات ← النسخ الاحتياطي.
 - الاستعادة: الإعدادات ← النسخ الاحتياطي ← قائمة النسخة ← «استعادة». يؤخذ نسخ أمان للوضع الحالي ثم يُعاد تشغيل البرنامج.
 ## دليل مختصر

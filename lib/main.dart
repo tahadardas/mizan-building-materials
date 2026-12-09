@@ -13,9 +13,12 @@ import 'core/services.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final base = await getApplicationSupportDirectory();
-  final dir = Directory(p.join(base.path, 'data'));
+  // Data lives next to the program: <install folder>\Mizan\mizan.db
+  final dir = Directory(
+    p.join(File(Platform.resolvedExecutable).parent.path, 'Mizan'),
+  );
   await dir.create(recursive: true);
+  await _migrateOldData(dir);
   final db = await AppDatabase.open(File(p.join(dir.path, 'mizan.db')));
   final sv = Services(db, dir);
   final first = (await sv.accounting.setting('first_run_done', '0')) != '1';
@@ -28,6 +31,23 @@ Future<void> main() async {
       child: MizanApp(firstRun: first),
     ),
   );
+}
+
+/// Versions before 1.0.1 kept the database under %APPDATA%; copy it once.
+Future<void> _migrateOldData(Directory dir) async {
+  try {
+    final target = File(p.join(dir.path, 'mizan.db'));
+    if (await target.exists()) return;
+    final old = Directory(
+      p.join((await getApplicationSupportDirectory()).path, 'data'),
+    );
+    final src = File(p.join(old.path, 'mizan.db'));
+    if (!await src.exists()) return;
+    for (final ext in ['', '-wal', '-shm']) {
+      final f = File('${src.path}$ext');
+      if (await f.exists()) await f.copy('${target.path}$ext');
+    }
+  } catch (_) {}
 }
 
 class MizanApp extends ConsumerStatefulWidget {
