@@ -454,21 +454,29 @@ final reportDefs = <RDef>[
     'ربحية المواد',
     'تجارية ومخزنية',
     (sv, p) async {
-      final rows = await sv.db.q(
-        "SELECT pr.name,SUM(i.qty_base) q,SUM(i.line_total*v.rate/10000000000) rev,SUM(i.qty_base*i.unit_cost_base/10000) cost FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN products pr ON pr.id=i.product_id WHERE v.doc_type='sale' AND v.status='posted' AND v.date BETWEEN ? AND ? AND pr.name LIKE ? GROUP BY pr.id ORDER BY (rev-cost) DESC",
-        [p.from, p.to, _like(p)],
+      final rows = await sv.profit.byProduct(
+        from: p.from,
+        to: p.to,
+        like: _like(p),
       );
       int t(String k) => rows.fold<int>(0, (a, r) => a + (r[k] as int));
       return RData(
-        ['المادة', 'الكمية', 'المبيعات', 'التكلفة', 'الربح', 'الهامش %'],
+        [
+          'المادة',
+          'الكمية',
+          'صافي المبيعات',
+          'صافي التكلفة',
+          'الربح',
+          'الهامش %',
+        ],
         [
           for (final r in rows)
             [
-              '${r['name']}',
+              '${r['name']}${r['provisional'] == true ? ' *' : ''}',
               _q(r['q']),
               _m(r['rev']),
               _m(r['cost']),
-              _m((r['rev'] as int) - (r['cost'] as int)),
+              _m(r['profit']),
               (r['rev'] as int) == 0
                   ? '0'
                   : Fx.fmt(
@@ -491,7 +499,8 @@ final reportDefs = <RDef>[
           _m(t('rev') - t('cost')),
           '',
         ],
-        note: 'بالعملة المحاسبية',
+        note:
+            'بالعملة المحاسبية. صافي المبيعات = المبيعات − الخصومات − المرتجعات. (*) تكلفة غير نهائية: مادة مباعة بالسالب بانتظار شراء يسوّي تكلفتها.',
       );
     },
     needs: 'profit.view',
@@ -671,20 +680,42 @@ final reportDefs2 = <RDef>[
     'مالية',
     (sv, p) async {
       final rows = await sv.accounting.trialBalance(from: p.from, to: p.to);
-      final d = rows.fold<int>(0, (a, r) => a + (r['debit'] as int)),
-          c = rows.fold<int>(0, (a, r) => a + (r['credit'] as int));
+      int sum(String k) => rows.fold<int>(0, (a, r) => a + (r[k] as int));
+      final cd = sum('closing_debit'), cc = sum('closing_credit');
       return RData(
-        ['الرمز', 'الحساب', 'مدين', 'دائن'],
+        [
+          'الرمز',
+          'الحساب',
+          'افتتاحي مدين',
+          'افتتاحي دائن',
+          'حركة مدين',
+          'حركة دائن',
+          'ختامي مدين',
+          'ختامي دائن',
+        ],
         [
           for (final r in rows)
-            ['${r['code']}', '${r['name']}', _m(r['debit']), _m(r['credit'])],
+            [
+              '${r['code']}',
+              '${r['name']}',
+              _m(r['opening_debit']),
+              _m(r['opening_credit']),
+              _m(r['debit']),
+              _m(r['credit']),
+              _m(r['closing_debit']),
+              _m(r['closing_credit']),
+            ],
         ],
-        numeric: {2, 3},
+        numeric: {2, 3, 4, 5, 6, 7},
         totals: [
           '',
-          d == c ? 'الإجمالي (متوازن ✓)' : 'الإجمالي (غير متوازن!)',
-          _m(d),
-          _m(c),
+          cd == cc ? 'الإجمالي (متوازن ✓)' : 'الإجمالي (غير متوازن!)',
+          _m(sum('opening_debit')),
+          _m(sum('opening_credit')),
+          _m(sum('debit')),
+          _m(sum('credit')),
+          _m(cd),
+          _m(cc),
         ],
         note: 'بالعملة المحاسبية',
       );

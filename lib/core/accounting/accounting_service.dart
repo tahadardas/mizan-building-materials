@@ -385,12 +385,34 @@ class AccountingService {
   }
 
   /// Internal trial balance (base currency). Total debit must equal total credit.
-  Future<List<DRow>> trialBalance({String? from, String? to}) => db.q(
-    'SELECT a.code, a.name, a.type, COALESCE(SUM(l.debit_base),0) debit, COALESCE(SUM(l.credit_base),0) credit '
-    'FROM accounts a LEFT JOIN journal_lines l ON l.account_id=a.id '
-    'LEFT JOIN journal_entries e ON e.id=l.entry_id '
-    'WHERE (? IS NULL OR e.date>=?) AND (? IS NULL OR e.date<=?) OR e.id IS NULL '
-    'GROUP BY a.id ORDER BY a.code',
-    [from, from, to, to],
-  );
+  /// Trial balance with opening balance, period movement and closing balance
+  /// (base currency). Accounts that only carry a balance from before [from]
+  /// still appear. `debit`/`credit` = period movement.
+  Future<List<DRow>> trialBalance({String? from, String? to}) async {
+    final rows = await db.q(
+      'SELECT a.code, a.name, a.type, '
+      'COALESCE(SUM(CASE WHEN ? IS NOT NULL AND e.date<? THEN l.debit_base-l.credit_base ELSE 0 END),0) opening, '
+      'COALESCE(SUM(CASE WHEN (? IS NULL OR e.date>=?) AND (? IS NULL OR e.date<=?) THEN l.debit_base ELSE 0 END),0) debit, '
+      'COALESCE(SUM(CASE WHEN (? IS NULL OR e.date>=?) AND (? IS NULL OR e.date<=?) THEN l.credit_base ELSE 0 END),0) credit '
+      'FROM accounts a LEFT JOIN journal_lines l ON l.account_id=a.id '
+      'LEFT JOIN journal_entries e ON e.id=l.entry_id '
+      'GROUP BY a.id ORDER BY a.code',
+      [from, from, from, from, to, to, from, from, to, to],
+    );
+    final out = <DRow>[];
+    for (final r in rows) {
+      final open = r['opening'] as int;
+      final dr = r['debit'] as int, cr = r['credit'] as int;
+      if (open == 0 && dr == 0 && cr == 0) continue;
+      final close = open + dr - cr;
+      out.add({
+        ...r,
+        'opening_debit': open > 0 ? open : 0,
+        'opening_credit': open < 0 ? -open : 0,
+        'closing_debit': close > 0 ? close : 0,
+        'closing_credit': close < 0 ? -close : 0,
+      });
+    }
+    return out;
+  }
 }

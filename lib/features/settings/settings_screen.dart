@@ -353,36 +353,12 @@ class _SS extends ConsumerState<_System> {
   Future<void> _check() async {
     final sv = ref.read(servicesProvider);
     final out = <String>[];
-    final tb = await sv.accounting.trialBalance();
-    final d = tb.fold<int>(0, (a, r) => a + (r['debit'] as int)),
-        c = tb.fold<int>(0, (a, r) => a + (r['credit'] as int));
-    out.add(
-      d == c
-          ? '✓ ميزان المراجعة متوازن'
-          : '✗ ميزان المراجعة غير متوازن: مدين $d دائن $c',
-    );
-    final inv = await sv.inventory.verifyBalances();
-    out.add(
-      inv.isEmpty
-          ? '✓ أرصدة المخزون مطابقة لسجل الحركات'
-          : '✗ ${inv.length} مواد غير مطابقة: ${inv.map((r) => r['name']).join('، ')}',
-    );
-    final cash = await sv.db.q(
-      "SELECT c.name,c.opening_balance FROM cashboxes c",
-    );
-    out.add('✓ عدد الصناديق: ${cash.length}');
-    final orphan = await sv.db.scalarInt(
-      "SELECT COUNT(*) FROM invoices v WHERE v.status='posted' AND NOT EXISTS (SELECT 1 FROM journal_entries e WHERE e.source_type='invoice' AND e.source_id=v.id AND e.kind='orig')",
-    );
-    out.add(
-      orphan == 0
-          ? '✓ كل الفواتير المرحلة لها قيود محاسبية'
-          : '✗ $orphan فواتير مرحلة بلا قيد',
-    );
-    final integrity = await sv.db.q('PRAGMA integrity_check');
-    out.add(
-      '${integrity.first.values.first == 'ok' ? '✓' : '✗'} سلامة قاعدة البيانات: ${integrity.first.values.first}',
-    );
+    for (final r in await sv.integrity.run()) {
+      out.add('${r.ok ? '✓' : '✗'} ${r.title}');
+      for (final d in r.details) {
+        out.add('    • $d');
+      }
+    }
     setState(() => checks = out);
   }
 

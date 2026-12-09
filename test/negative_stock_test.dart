@@ -84,6 +84,11 @@ Future<void> integrity() async {
       expect(r['value_base'] as int, greaterThanOrEqualTo(0));
   }
   await expectBalanced();
+  final bad = (await sv.integrity.run())
+      .where((x) => !x.ok)
+      .map((x) => '${x.title}: ${x.details}')
+      .toList();
+  expect(bad, isEmpty);
 }
 
 void main() {
@@ -431,4 +436,62 @@ void main() {
     expect(await db.scalarInt('SELECT COUNT(*) FROM negative_stock_layers'), 0);
     await integrity();
   });
+
+  test(
+    'N25 product profit uses the corrected cost, discounts and returns',
+    () async {
+      await buy(sand, m3, '10', '5');
+      await allowNeg();
+      final inv = await sell(sand, m3, '15', '9');
+      var r = (await sv.profit.byProduct(
+        from: '2026-01-01',
+        to: '2026-12-31',
+        productId: sand,
+      )).first;
+      expect(r['rev'], d('135'));
+      expect(r['cost'], d('75'));
+      expect(r['provisional'], true);
+      await buy(sand, m3, '5', '8', date: '2026-02-03');
+      r = (await sv.profit.byProduct(
+        from: '2026-01-01',
+        to: '2026-12-31',
+        productId: sand,
+      )).first;
+      expect(r['cost'], d('90'));
+      expect(r['profit'], d('45'));
+      expect(r['provisional'], false);
+      final item =
+          (await db.q1('SELECT id FROM invoice_items WHERE invoice_id=?', [
+                inv,
+              ]))!['id']
+              as int;
+      await sv.trading.saveAndPost(
+        InvoiceInput(
+          docType: 'sale_return',
+          date: '2026-02-04',
+          currency: 'USD',
+          cashboxId: usdBox,
+          paid: d('45'),
+          originalInvoiceId: inv,
+          items: [
+            ItemInput(
+              productId: sand,
+              unitId: m3,
+              qty: d('5'),
+              unitPrice: d('9'),
+              originalItemId: item,
+            ),
+          ],
+        ),
+      );
+      r = (await sv.profit.byProduct(
+        from: '2026-01-01',
+        to: '2026-12-31',
+        productId: sand,
+      )).first;
+      expect(r['rev'], d('90'));
+      expect(r['cost'], d('60'));
+      expect(r['profit'], d('30'));
+    },
+  );
 }

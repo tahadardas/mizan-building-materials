@@ -533,10 +533,15 @@ class _S extends ConsumerState<ProductCard>
         ),
       );
     return AsyncBox<DRow?>(
-      future: ref.read(servicesProvider).db.q1(
-        "SELECT COALESCE(SUM(i.qty_base),0) q, COALESCE(SUM(i.line_total*v.rate/10000000000),0) rev, COALESCE(SUM(i.qty_base*i.unit_cost_base/10000),0) cost FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id WHERE i.product_id=? AND v.doc_type='sale' AND v.status='posted'",
-        [widget.id],
-      ),
+      future: ref
+          .read(servicesProvider)
+          .profit
+          .byProduct(from: '0000-01-01', to: '9999-12-31', productId: widget.id)
+          .then(
+            (l) => l.isEmpty
+                ? {'q': 0, 'rev': 0, 'cost': 0, 'provisional': false}
+                : l.first,
+          ),
       builder: (_, r) {
         final rev = r!['rev'] as int, cost = r['cost'] as int;
         return Padding(
@@ -546,7 +551,12 @@ class _S extends ConsumerState<ProductCard>
             children: [
               Text('الكمية المباعة: ${Fx.qty(r['q'] as int)}'),
               Text('المبيعات (عملة محاسبية): ${Fx.money(rev)}'),
-              Text('تكلفة المباع: ${Fx.money(cost)}'),
+              Text('تكلفة المباع (صافي المرتجعات): ${Fx.money(cost)}'),
+              if (r['provisional'] == true)
+                const Text(
+                  'تنبيه: جزء من التكلفة مؤقت (بيع بالسالب) وسيصحَّح عند وصول شراء جديد.',
+                  style: TextStyle(color: C.danger),
+                ),
               Text(
                 'الربح الإجمالي: ${Fx.money(rev - cost)}',
                 style: const TextStyle(

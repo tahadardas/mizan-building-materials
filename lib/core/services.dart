@@ -3,6 +3,8 @@ import 'accounting/accounting_service.dart';
 import 'accounting/custody_service.dart';
 import 'accounting/equipment_service.dart';
 import 'accounting/inventory_service.dart';
+import 'accounting/integrity_service.dart';
+import 'accounting/profit_service.dart';
 import 'accounting/negative_stock_service.dart';
 import 'accounting/payroll_service.dart';
 import 'accounting/product_service.dart';
@@ -21,6 +23,8 @@ class Services {
     accounting = AccountingService(db, () => session);
     inventory = InventoryService(db, accounting);
     negative = NegativeStockService(db, accounting, inventory);
+    profit = ProfitService(db);
+    integrity = IntegrityService(db, accounting, inventory);
     trading = TradingService(
       db,
       accounting,
@@ -50,6 +54,8 @@ class Services {
   late final AccountingService accounting;
   late final InventoryService inventory;
   late final NegativeStockService negative;
+  late final IntegrityService integrity;
+  late final ProfitService profit;
   late final TradingService trading;
   late final TreasuryService treasury;
   late final PayrollService payroll;
