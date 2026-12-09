@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/accounting/inventory_service.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
@@ -147,6 +148,43 @@ class _S extends ConsumerState<InvoiceDialog> {
   }
 
   List<Opt> carriers = [];
+
+  /// Authorized estimated unit costs (base unit, accounting currency) typed
+  /// when selling a product that has no prior cost.
+  final Map<int, int> est = {};
+
+  Future<int?> _askEstimate(NeedEstimatedCost e) {
+    final c = TextEditingController();
+    return showDialog<int>(
+      context: context,
+      builder: (dc) => AlertDialog(
+        title: Text('تكلفة تقديرية: ${e.productName}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'لا توجد تكلفة سابقة لهذه المادة. أدخل تكلفة الوحدة الأساسية بالعملة المحاسبية؛ تُستخدم مؤقتاً وتُسوّى تلقائياً عند أول شراء.',
+            ),
+            gap(),
+            TF(c, 'التكلفة التقديرية للوحدة', num: true, autofocus: true),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dc),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final v = moneyOf(c);
+              if (v > 0) Navigator.pop(dc, v);
+            },
+            child: const Text('اعتماد'),
+          ),
+        ],
+      ),
+    );
+  }
 
   /// Loads an existing document into the form (edit a draft, correct a posted
   /// one, or copy as a new document).
@@ -386,6 +424,7 @@ class _S extends ConsumerState<InvoiceDialog> {
             qty: qtyOf(l.qty),
             unitPrice: moneyOf(l.price),
             originalItemId: l.originalItemId,
+            estUnitCost: est[l.productId],
           ),
       ],
     );
