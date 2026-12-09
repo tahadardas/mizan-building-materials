@@ -158,8 +158,9 @@ class InventoryService {
   Future<void> reverseSource(
     String sourceType,
     int sourceId,
-    String date,
-  ) async {
+    String date, {
+    bool skipLaterCheck = false,
+  }) async {
     final ms = await db.q(
       "SELECT * FROM inventory_movements WHERE source_type=? AND source_id=? AND type<>'reversal'",
       [sourceType, sourceId],
@@ -170,7 +171,7 @@ class InventoryService {
     );
     if (done > 0) throw AppException('حركات المخزون معكوسة مسبقاً');
     for (final m in ms) {
-      if ((m['qty_base'] as int) > 0) {
+      if (!skipLaterCheck && (m['qty_base'] as int) > 0) {
         final later = await db.scalarInt(
           "SELECT COUNT(*) FROM inventory_movements WHERE product_id=? AND id>? AND qty_base<0 AND type<>'reversal'",
           [m['product_id'], m['id']],

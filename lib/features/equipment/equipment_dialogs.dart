@@ -98,7 +98,13 @@ Future<bool> showTripDialog(BuildContext context) async {
         children: [
           Expanded(child: TF(count, 'عدد النقلات', num: true)),
           gap(),
-          Expanded(child: TF(qty, 'الكمية الفعلية', num: true)),
+          Expanded(
+            child: TF(
+              qty,
+              'الكمية الفعلية (بوحدة المخزون الأساسية)',
+              num: true,
+            ),
+          ),
         ],
       ),
       Row(
@@ -119,7 +125,8 @@ Future<bool> showTripDialog(BuildContext context) async {
       TF(driver, 'السائق'),
       if (kind == 'inbound')
         DD(
-          label: 'فاتورة الشراء المرتبطة (لا تُدخل المخزون مرة ثانية)',
+          label:
+              'فاتورة الشراء المرتبطة (اتركها فارغة لإدخال الكمية للمخزون الآن)',
           options: buys,
           value: pInv,
           allowNone: true,

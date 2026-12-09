@@ -19598,6 +19598,18 @@ class EquipmentTrips extends Table
     requiredDuringInsert: false,
     $customConstraints: '',
   );
+  static const VerificationMeta _stockStateMeta = const VerificationMeta(
+    'stockState',
+  );
+  late final GeneratedColumn<String> stockState = GeneratedColumn<String>(
+    'stock_state',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT \'none\'',
+    defaultValue: const CustomExpression('\'none\''),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -19615,6 +19627,7 @@ class EquipmentTrips extends Table
     saleInvoiceId,
     notes,
     createdBy,
+    stockState,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -19733,6 +19746,12 @@ class EquipmentTrips extends Table
         createdBy.isAcceptableOrUnknown(data['created_by']!, _createdByMeta),
       );
     }
+    if (data.containsKey('stock_state')) {
+      context.handle(
+        _stockStateMeta,
+        stockState.isAcceptableOrUnknown(data['stock_state']!, _stockStateMeta),
+      );
+    }
     return context;
   }
 
@@ -19802,6 +19821,10 @@ class EquipmentTrips extends Table
         DriftSqlType.int,
         data['${effectivePrefix}created_by'],
       ),
+      stockState: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}stock_state'],
+      )!,
     );
   }
 
@@ -19830,6 +19853,7 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
   final int? saleInvoiceId;
   final String? notes;
   final int? createdBy;
+  final String stockState;
   const EquipmentTrip({
     required this.id,
     required this.equipmentId,
@@ -19846,6 +19870,7 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
     this.saleInvoiceId,
     this.notes,
     this.createdBy,
+    required this.stockState,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -19881,6 +19906,7 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
     if (!nullToAbsent || createdBy != null) {
       map['created_by'] = Variable<int>(createdBy);
     }
+    map['stock_state'] = Variable<String>(stockState);
     return map;
   }
 
@@ -19917,6 +19943,7 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
       createdBy: createdBy == null && nullToAbsent
           ? const Value.absent()
           : Value(createdBy),
+      stockState: Value(stockState),
     );
   }
 
@@ -19941,6 +19968,7 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
       saleInvoiceId: serializer.fromJson<int?>(json['sale_invoice_id']),
       notes: serializer.fromJson<String?>(json['notes']),
       createdBy: serializer.fromJson<int?>(json['created_by']),
+      stockState: serializer.fromJson<String>(json['stock_state']),
     );
   }
   @override
@@ -19962,6 +19990,7 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
       'sale_invoice_id': serializer.toJson<int?>(saleInvoiceId),
       'notes': serializer.toJson<String?>(notes),
       'created_by': serializer.toJson<int?>(createdBy),
+      'stock_state': serializer.toJson<String>(stockState),
     };
   }
 
@@ -19981,6 +20010,7 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
     Value<int?> saleInvoiceId = const Value.absent(),
     Value<String?> notes = const Value.absent(),
     Value<int?> createdBy = const Value.absent(),
+    String? stockState,
   }) => EquipmentTrip(
     id: id ?? this.id,
     equipmentId: equipmentId ?? this.equipmentId,
@@ -20001,6 +20031,7 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
         : this.saleInvoiceId,
     notes: notes.present ? notes.value : this.notes,
     createdBy: createdBy.present ? createdBy.value : this.createdBy,
+    stockState: stockState ?? this.stockState,
   );
   EquipmentTrip copyWithCompanion(EquipmentTripsCompanion data) {
     return EquipmentTrip(
@@ -20029,6 +20060,9 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
           : this.saleInvoiceId,
       notes: data.notes.present ? data.notes.value : this.notes,
       createdBy: data.createdBy.present ? data.createdBy.value : this.createdBy,
+      stockState: data.stockState.present
+          ? data.stockState.value
+          : this.stockState,
     );
   }
 
@@ -20049,7 +20083,8 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
           ..write('purchaseInvoiceId: $purchaseInvoiceId, ')
           ..write('saleInvoiceId: $saleInvoiceId, ')
           ..write('notes: $notes, ')
-          ..write('createdBy: $createdBy')
+          ..write('createdBy: $createdBy, ')
+          ..write('stockState: $stockState')
           ..write(')'))
         .toString();
   }
@@ -20071,6 +20106,7 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
     saleInvoiceId,
     notes,
     createdBy,
+    stockState,
   );
   @override
   bool operator ==(Object other) =>
@@ -20090,7 +20126,8 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
           other.purchaseInvoiceId == this.purchaseInvoiceId &&
           other.saleInvoiceId == this.saleInvoiceId &&
           other.notes == this.notes &&
-          other.createdBy == this.createdBy);
+          other.createdBy == this.createdBy &&
+          other.stockState == this.stockState);
 }
 
 class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
@@ -20109,6 +20146,7 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
   final Value<int?> saleInvoiceId;
   final Value<String?> notes;
   final Value<int?> createdBy;
+  final Value<String> stockState;
   const EquipmentTripsCompanion({
     this.id = const Value.absent(),
     this.equipmentId = const Value.absent(),
@@ -20125,6 +20163,7 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
     this.saleInvoiceId = const Value.absent(),
     this.notes = const Value.absent(),
     this.createdBy = const Value.absent(),
+    this.stockState = const Value.absent(),
   });
   EquipmentTripsCompanion.insert({
     this.id = const Value.absent(),
@@ -20142,6 +20181,7 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
     this.saleInvoiceId = const Value.absent(),
     this.notes = const Value.absent(),
     this.createdBy = const Value.absent(),
+    this.stockState = const Value.absent(),
   }) : equipmentId = Value(equipmentId),
        date = Value(date),
        kind = Value(kind);
@@ -20161,6 +20201,7 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
     Expression<int>? saleInvoiceId,
     Expression<String>? notes,
     Expression<int>? createdBy,
+    Expression<String>? stockState,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -20178,6 +20219,7 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
       if (saleInvoiceId != null) 'sale_invoice_id': saleInvoiceId,
       if (notes != null) 'notes': notes,
       if (createdBy != null) 'created_by': createdBy,
+      if (stockState != null) 'stock_state': stockState,
     });
   }
 
@@ -20197,6 +20239,7 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
     Value<int?>? saleInvoiceId,
     Value<String?>? notes,
     Value<int?>? createdBy,
+    Value<String>? stockState,
   }) {
     return EquipmentTripsCompanion(
       id: id ?? this.id,
@@ -20214,6 +20257,7 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
       saleInvoiceId: saleInvoiceId ?? this.saleInvoiceId,
       notes: notes ?? this.notes,
       createdBy: createdBy ?? this.createdBy,
+      stockState: stockState ?? this.stockState,
     );
   }
 
@@ -20265,6 +20309,9 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
     if (createdBy.present) {
       map['created_by'] = Variable<int>(createdBy.value);
     }
+    if (stockState.present) {
+      map['stock_state'] = Variable<String>(stockState.value);
+    }
     return map;
   }
 
@@ -20285,7 +20332,8 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
           ..write('purchaseInvoiceId: $purchaseInvoiceId, ')
           ..write('saleInvoiceId: $saleInvoiceId, ')
           ..write('notes: $notes, ')
-          ..write('createdBy: $createdBy')
+          ..write('createdBy: $createdBy, ')
+          ..write('stockState: $stockState')
           ..write(')'))
         .toString();
   }
@@ -42169,6 +42217,7 @@ typedef $EquipmentTripsCreateCompanionBuilder =
       Value<int?> saleInvoiceId,
       Value<String?> notes,
       Value<int?> createdBy,
+      Value<String> stockState,
     });
 typedef $EquipmentTripsUpdateCompanionBuilder =
     EquipmentTripsCompanion Function({
@@ -42187,6 +42236,7 @@ typedef $EquipmentTripsUpdateCompanionBuilder =
       Value<int?> saleInvoiceId,
       Value<String?> notes,
       Value<int?> createdBy,
+      Value<String> stockState,
     });
 
 final class $EquipmentTripsReferences
@@ -42335,6 +42385,11 @@ class $EquipmentTripsFilterComposer
 
   ColumnFilters<int> get createdBy => $composableBuilder(
     column: $table.createdBy,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get stockState => $composableBuilder(
+    column: $table.stockState,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -42513,6 +42568,11 @@ class $EquipmentTripsOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get stockState => $composableBuilder(
+    column: $table.stockState,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $EquipmentOrderingComposer get equipmentId {
     final $EquipmentOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -42669,6 +42729,11 @@ class $EquipmentTripsAnnotationComposer
 
   GeneratedColumn<int> get createdBy =>
       $composableBuilder(column: $table.createdBy, builder: (column) => column);
+
+  GeneratedColumn<String> get stockState => $composableBuilder(
+    column: $table.stockState,
+    builder: (column) => column,
+  );
 
   $EquipmentAnnotationComposer get equipmentId {
     final $EquipmentAnnotationComposer composer = $composerBuilder(
@@ -42835,6 +42900,7 @@ class $EquipmentTripsTableManager
                 Value<int?> saleInvoiceId = const Value.absent(),
                 Value<String?> notes = const Value.absent(),
                 Value<int?> createdBy = const Value.absent(),
+                Value<String> stockState = const Value.absent(),
               }) => EquipmentTripsCompanion(
                 id: id,
                 equipmentId: equipmentId,
@@ -42851,6 +42917,7 @@ class $EquipmentTripsTableManager
                 saleInvoiceId: saleInvoiceId,
                 notes: notes,
                 createdBy: createdBy,
+                stockState: stockState,
               ),
           createCompanionCallback:
               ({
@@ -42869,6 +42936,7 @@ class $EquipmentTripsTableManager
                 Value<int?> saleInvoiceId = const Value.absent(),
                 Value<String?> notes = const Value.absent(),
                 Value<int?> createdBy = const Value.absent(),
+                Value<String> stockState = const Value.absent(),
               }) => EquipmentTripsCompanion.insert(
                 id: id,
                 equipmentId: equipmentId,
@@ -42885,6 +42953,7 @@ class $EquipmentTripsTableManager
                 saleInvoiceId: saleInvoiceId,
                 notes: notes,
                 createdBy: createdBy,
+                stockState: stockState,
               ),
           withReferenceMapper: (p0) => p0
               .map(

@@ -2,11 +2,13 @@ import '../database/app_database.dart';
 import '../fixed.dart';
 import '../permissions/permissions.dart';
 import 'accounting_service.dart';
+import 'inventory_service.dart';
 
 class EquipmentService {
-  EquipmentService(this.db, this.acc, this.session);
+  EquipmentService(this.db, this.acc, this.inv, this.session);
   final AppDatabase db;
   final AccountingService acc;
+  final InventoryService inv;
   final Session? Function() session;
 
   Future<int> logHours(
@@ -25,8 +27,11 @@ class EquipmentService {
     return id;
   }
 
-  /// A trip never touches stock. Inbound trips linked to a purchase invoice
-  /// only carry cost information; stock enters solely via the invoice.
+  /// An inbound trip with a product and quantity that is NOT linked to a
+  /// purchase invoice receives the quantity into stock immediately (provisional,
+  /// zero cost). When a purchase invoice later takes the trip, the invoice
+  /// supplies the real stock and the provisional receipt is reversed, so
+  /// nothing is counted twice. Trips linked to an invoice never touch stock.
   Future<int> addTrip({
     required int equipmentId,
     required String date,
@@ -59,8 +64,25 @@ class EquipmentService {
       if (p == null || p['doc_type'] != 'sale' || p['status'] == 'cancelled')
         throw AppException('فاتورة البيع المرتبطة غير صالحة');
     }
-    if (tripCost > 0 && currency == null)
+    if (tripCost > 0 && currency == null) {
       throw AppException('حدد عملة تكلفة النقلة');
+    }
+    if (trips < 1) throw AppException('عدد النقلات يجب أن يكون 1 أو أكثر');
+    if (qtyActual < 0 || tripCost < 0) {
+      throw AppException('لا يُسمح بقيم سالبة');
+    }
+    final receive =
+        kind == 'inbound' &&
+        purchaseInvoiceId == null &&
+        productId != null &&
+        qtyActual > 0;
+    if (receive) {
+      final p = await db.q1('SELECT active,name FROM products WHERE id=?', [
+        productId,
+      ]);
+      if (p == null || p['active'] != 1)
+        throw AppException('المادة غير موجودة أو موقوفة');
+    }
     return db.transaction(() async {
       final id = await db.ins(
         'INSERT INTO equipment_trips(equipment_id,date,kind,quarry,product_id,trips_count,qty_actual,trip_cost,currency_code,driver,purchase_invoice_id,sale_invoice_id,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -81,6 +103,24 @@ class EquipmentService {
           acc.userId,
         ],
       );
+      if (receive) {
+        await acc.checkPeriodOpen(date);
+        await inv.move(
+          productId: productId,
+          date: date,
+          type: 'purchase',
+          qtyBase: qtyActual,
+          valueBase: 0,
+          sourceType: 'trip',
+          sourceId: id,
+          docNo: 'نقلة-$id',
+          notes: 'استلام مبدئي من المقلع بدون تكلفة حتى ربطه بفاتورة شراء',
+        );
+        await db.upd(
+          "UPDATE equipment_trips SET stock_state='received' WHERE id=?",
+          [id],
+        );
+      }
       await acc.audit('create', 'equipment_trip', id);
       return id;
     });

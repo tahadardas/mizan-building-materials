@@ -260,6 +260,43 @@ void main() {
     );
   });
 
+  test(
+    'v1.1: quarry trip adds stock; invoice replaces it without double count',
+    () async {
+      final tr = await id("SELECT id FROM equipment WHERE name='التريلا'");
+      final tid = await sv.equipment.addTrip(
+        equipmentId: tr,
+        date: '2026-02-01',
+        kind: 'inbound',
+        productId: sand,
+        trips: 2,
+        qtyActual: d('20'),
+        tripCost: d('10'),
+        currency: 'USD',
+      );
+      expect(await stock(sand), d('20'));
+      final p = purchase(sand, m3, '20', '5', paid: '100');
+      final inv = await sv.trading.saveAndPost(
+        InvoiceInput(
+          docType: 'purchase',
+          date: '2026-02-02',
+          currency: 'USD',
+          paid: d('100'),
+          cashboxId: usdBox,
+          items: p.items,
+          freightMode: 'own',
+          freightAmount: d('20'),
+          freightEquipmentId: tr,
+          tripIds: [tid],
+        ),
+      );
+      expect(await stock(sand), d('20'));
+      await sv.trading.cancel(inv, 'test');
+      expect(await stock(sand), d('20')); // goods are still at the center
+      expect(await sv.inventory.verifyBalances(), isEmpty);
+    },
+  );
+
   test('1,5: cash purchase of 100 m3 raises stock, lowers cash', () async {
     await sv.trading.saveAndPost(purchase(sand, m3, '100', '8', paid: '800'));
     expect(await stock(sand), d('100'));

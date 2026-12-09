@@ -102,6 +102,11 @@ class AppDatabase extends _$AppDatabase {
           'currency_code',
           'TEXT REFERENCES currencies(code)',
         );
+        await addCol(
+          'equipment_trips',
+          'stock_state',
+          "TEXT NOT NULL DEFAULT 'none'",
+        );
         await addCol('employees', 'off_days', "TEXT NOT NULL DEFAULT '5'");
         await customStatement(
           'CREATE UNIQUE INDEX IF NOT EXISTS idx_rent_reqkey ON equipment_rentals(request_key) WHERE request_key IS NOT NULL',

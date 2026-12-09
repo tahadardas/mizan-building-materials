@@ -679,6 +679,22 @@ class TradingService {
         [Fx.mulDiv(shares[k], Fx.qScale, qb), fAlloc[k], shares[k], it['id']],
       );
     }
+    // Trips already received into stock are replaced by this invoice's stock.
+    for (final t in await db.q(
+      "SELECT id FROM equipment_trips WHERE purchase_invoice_id=? AND stock_state='received'",
+      [id],
+    )) {
+      await inv.reverseSource(
+        'trip',
+        t['id'] as int,
+        date,
+        skipLaterCheck: true,
+      );
+      await db.upd(
+        "UPDATE equipment_trips SET stock_state='replaced' WHERE id=?",
+        [t['id']],
+      );
+    }
     await acc.post(
       date: date,
       sourceType: 'invoice',
@@ -951,6 +967,35 @@ class TradingService {
           today,
           'إلغاء فاتورة ${h['fiscal_year']}-${h['number']}',
         );
+      }
+      // Trips whose goods were replaced by this invoice are physically at the
+      // center: receive them back into stock (provisional again).
+      if (st == 'posted') {
+        for (final t in await db.q(
+          "SELECT * FROM equipment_trips WHERE purchase_invoice_id=? AND stock_state='replaced'",
+          [id],
+        )) {
+          final tid = t['id'] as int;
+          final n = await db.scalarInt(
+            "SELECT COUNT(DISTINCT source_id) FROM inventory_movements WHERE source_type='trip' AND source_id%1000000=? AND type='purchase'",
+            [tid],
+          );
+          await inv.move(
+            productId: t['product_id'] as int,
+            date: DateTime.now().toIso8601String().substring(0, 10),
+            type: 'purchase',
+            qtyBase: t['qty_actual'] as int,
+            valueBase: 0,
+            sourceType: 'trip',
+            sourceId: tid + 1000000 * n,
+            docNo: 'نقلة-$tid',
+            notes: 'إعادة استلام بعد إلغاء فاتورة الشراء',
+          );
+          await db.upd(
+            "UPDATE equipment_trips SET stock_state='received' WHERE id=?",
+            [tid],
+          );
+        }
       }
       await db.upd(
         'UPDATE equipment_trips SET purchase_invoice_id=NULL WHERE purchase_invoice_id=?',
