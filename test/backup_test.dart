@@ -14,7 +14,7 @@ void main() {
         final f = File('${dir.path}/mizan.db');
         final d0 = await AppDatabase.open(f);
         await d0.upd(
-          "INSERT INTO settings(key,value) VALUES('marker','orig') ON CONFLICT(key) DO UPDATE SET value='orig'",
+          "INSERT OR REPLACE INTO app_settings(skey,svalue) VALUES('marker','orig')",
         );
         await d0.close();
         final bad = File('${dir.path}/bad.db')
@@ -26,17 +26,17 @@ void main() {
         final d1 = await AppDatabase.open(f);
         expect(
           (await d1.q1(
-            "SELECT value v FROM settings WHERE key='marker'",
+            "SELECT svalue v FROM app_settings WHERE skey='marker'",
           ))!['v'],
           'orig',
         );
         await d1.q("VACUUM INTO '${dir.path}/good.db'");
-        await d1.upd("UPDATE settings SET value='changed' WHERE key='marker'");
+        await d1.upd("UPDATE app_settings SET svalue='changed' WHERE skey='marker'");
         await BackupService.restoreFile(f, '${dir.path}/good.db', d1.close);
         final d2 = await AppDatabase.open(f);
         expect(
           (await d2.q1(
-            "SELECT value v FROM settings WHERE key='marker'",
+            "SELECT svalue v FROM app_settings WHERE skey='marker'",
           ))!['v'],
           'orig',
         );
