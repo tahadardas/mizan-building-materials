@@ -62,6 +62,13 @@ class PayrollService {
     session().need('payroll:add');
     if (!['full', 'half', 'absent'].contains(status))
       throw AppException('حالة دوام غير صحيحة');
+    if (overtime < 0 || late < 0 || short < 0) {
+      throw AppException('ساعات الدوام لا يمكن أن تكون سالبة');
+    }
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
+      throw AppException('تاريخ غير صالح');
+    }
+    await acc.checkPeriodOpen(date);
     if (await _locked(employeeId, date))
       throw AppException('لا يمكن تعديل الدوام: الفترة محتسبة في كشف أجور');
     final e = await db.q1(
@@ -69,6 +76,10 @@ class PayrollService {
       [employeeId],
     );
     if (e == null || e['active'] != 1) throw AppException('العامل غير فعال');
+    final hire = e['hire_date'] as String?;
+    if (hire != null && hire.isNotEmpty && date.compareTo(hire) < 0) {
+      throw AppException('التاريخ قبل تاريخ مباشرة العامل');
+    }
     if (status == 'absent') {
       overtime = 0;
       late = 0;
@@ -143,6 +154,10 @@ class PayrollService {
     required int rate,
   }) async {
     session().need('payroll:add');
+    if (bonus < 0 || otherDeduction < 0 || advanceDeduct < 0) {
+      throw AppException('لا يُسمح بمبالغ سالبة');
+    }
+    if (rate <= 0) throw AppException('سعر الصرف يجب أن يكون موجباً');
     return db.transaction(() async {
       final dup = await db.scalarInt(
         "SELECT COUNT(*) FROM payroll_entries WHERE employee_id=? AND status='posted' AND start_date<=? AND end_date>=?",
@@ -156,6 +171,10 @@ class PayrollService {
         employeeId,
       ]))!;
       final cur = e['currency_code'] as String;
+      if (e['active'] != 1) throw AppException('العامل غير فعال');
+      if (cur == await acc.baseCurrency() && rate != Fx.rScale) {
+        throw AppException('سعر صرف العملة المحاسبية يساوي 1');
+      }
       final c = await calculate(employeeId, start, end);
       final earned = c.earnedBefore(bonus, otherDeduction);
       if (earned < 0) throw AppException('الخصومات أكبر من المستحقات');

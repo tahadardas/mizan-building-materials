@@ -194,7 +194,7 @@ class _S extends ConsumerState<InvoiceDialog> {
       return;
     }
     final us = await db.q(
-      'SELECT pu.unit_id, u.name, pu.can_buy, pu.can_sell, p.base_unit_id FROM product_units pu JOIN units u ON u.id=pu.unit_id JOIN products p ON p.id=pu.product_id WHERE pu.product_id=? AND ${widget.docType == 'sale' ? 'pu.can_sell=1' : 'pu.can_buy=1'} ORDER BY pu.id',
+      'SELECT pu.unit_id, u.name, pu.can_buy, pu.can_sell, p.base_unit_id FROM product_units pu JOIN units u ON u.id=pu.unit_id JOIN products p ON p.id=pu.product_id WHERE pu.product_id=? AND pu.active=1 AND pu.factor_confirmed=1 AND ${widget.docType == 'sale' ? 'pu.can_sell=1' : 'pu.can_buy=1'} ORDER BY pu.id',
       [l.productId],
     );
     l.units = us.map((r) => Opt(r['unit_id']!, '${r['name']}')).toList();

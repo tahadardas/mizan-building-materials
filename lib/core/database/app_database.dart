@@ -22,6 +22,7 @@ class AppDatabase extends _$AppDatabase {
       setup: (raw) {
         raw.execute('PRAGMA journal_mode = WAL;');
         raw.execute('PRAGMA synchronous = NORMAL;');
+        raw.execute('PRAGMA busy_timeout = 5000;');
       },
     );
     return AppDatabase(exec, file: f);

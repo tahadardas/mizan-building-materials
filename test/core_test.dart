@@ -129,6 +129,73 @@ void main() {
   setUp(setup);
   tearDown(() => db.close());
 
+  test('v1.1: same requestKey with different data is refused', () async {
+    await sv.trading.saveAndPost(
+      purchase(sand, m3, '10', '5', paid: '50', key: 'k1'),
+    );
+    final again = await sv.trading.saveAndPost(
+      purchase(sand, m3, '10', '5', paid: '50', key: 'k1'),
+    );
+    expect(await id("SELECT COUNT(*) FROM invoices WHERE request_key='k1'"), 1);
+    expect(again, isPositive);
+    expect(
+      () => sv.trading.saveAndPost(
+        purchase(sand, m3, '11', '5', paid: '55', key: 'k1'),
+      ),
+      throwsA(isA<AppException>()),
+    );
+  });
+
+  test('v1.1: unapproved conversion factor blocks the document', () async {
+    await db.upd(
+      'UPDATE product_units SET factor_confirmed=0 WHERE product_id=? AND unit_id=?',
+      [cement, bag],
+    );
+    expect(
+      () =>
+          sv.trading.saveAndPost(purchase(cement, bag, '10', '5', paid: '50')),
+      throwsA(isA<AppException>()),
+    );
+  });
+
+  test(
+    'v1.1: no session means every guarded action is denied (fail-closed)',
+    () async {
+      sv.session = null;
+      expect(
+        () => sv.trading.saveAndPost(purchase(sand, m3, '1', '5', paid: '5')),
+        throwsA(isA<PermissionDenied>()),
+      );
+      expect(
+        () => sv.treasury.create(
+          VoucherInput(
+            type: 'expense',
+            date: '2026-02-01',
+            cashboxId: usdBox,
+            amount: d('1'),
+          ),
+        ),
+        throwsA(isA<PermissionDenied>()),
+      );
+    },
+  );
+
+  test('v1.1: sale cannot drive stock negative', () async {
+    expect(
+      () => sv.trading.saveAndPost(
+        sale([
+          ItemInput(
+            productId: sand,
+            unitId: m3,
+            qty: d('1'),
+            unitPrice: d('9'),
+          ),
+        ], paid: '9'),
+      ),
+      throwsA(isA<AppException>()),
+    );
+  });
+
   test('1,5: cash purchase of 100 m3 raises stock, lowers cash', () async {
     await sv.trading.saveAndPost(purchase(sand, m3, '100', '8', paid: '800'));
     expect(await stock(sand), d('100'));
