@@ -545,21 +545,20 @@ class TradingService {
     }
   }
 
-  /// Splits [total] proportionally to [weights]; last gets the remainder.
+  /// Deterministic proportional split (Largest Remainder): the parts sum to
+  /// [total] exactly and none is negative for a non-negative total. When every
+  /// weight is zero the amount is split evenly (explicit, never "all to the
+  /// last line").
   static List<int> shareOut(int total, List<int> weights) {
-    final sum = weights.fold<int>(0, (a, b) => a + b);
-    final out = <int>[];
-    var used = 0;
-    for (var k = 0; k < weights.length; k++) {
-      if (k == weights.length - 1) {
-        out.add(total - used);
-      } else {
-        final v = sum == 0 ? 0 : Fx.mulDiv(total, weights[k], sum);
-        out.add(v);
-        used += v;
-      }
+    if (weights.any((w) => w < 0)) {
+      throw AppException('أوزان التوزيع لا تكون سالبة');
     }
-    return out;
+    if (weights.isEmpty) return [];
+    final allZero = weights.every((w) => w == 0);
+    return Fx.largestRemainder(
+      total,
+      allZero ? List.filled(weights.length, 1) : weights,
+    );
   }
 
   Future<void> _post(int id) async {

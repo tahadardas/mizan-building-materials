@@ -128,4 +128,40 @@ void main() {
       await expectBalanced();
     },
   );
+
+  test('D01 B12: absence on the weekly holiday never deducts', () async {
+    final emp = await weekly('120');
+    await fullDays(emp, [
+      '2026-03-07',
+      '2026-03-08',
+      '2026-03-09',
+      '2026-03-10',
+      '2026-03-11',
+      '2026-03-12',
+    ]);
+    await sv.payroll.setAttendance(emp, '2026-03-13', 'absent');
+    final c = await sv.payroll.calculate(emp, '2026-03-07', '2026-03-13');
+    expect(c.base, d('120'));
+    expect(c.absenceDeduction, 0);
+    expect(c.absentDays, 0);
+    expect(c.overtime, 0);
+  });
+
+  test('D02 B12: work on the holiday is overtime, not a regular day', () async {
+    final emp = await weekly('120');
+    await fullDays(emp, [
+      '2026-03-07',
+      '2026-03-08',
+      '2026-03-09',
+      '2026-03-10',
+      '2026-03-11',
+      '2026-03-12',
+    ]);
+    await sv.payroll.setAttendance(emp, '2026-03-13', 'full');
+    final c = await sv.payroll.calculate(emp, '2026-03-07', '2026-03-13');
+    expect(c.fullDays, 6);
+    expect(c.base, d('120'));
+    expect(c.overtime, d('8')); // hours_per_day = 8
+    expect(c.overtimePay, d('20')); // 8h x 2.5
+  });
 }

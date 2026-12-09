@@ -155,8 +155,20 @@ class PayrollService {
         if (!have.contains(d)) d,
     ];
     var f = 0, h = 0, ab = 0, ot = 0, sh = 0;
+    final schedSet = sched.toSet();
     for (final r in recs) {
       final st = r['status'];
+      if (!schedSet.contains(r['date'])) {
+        // weekly holiday (or before hire): never a regular day, never an
+        // absence/deduction. Work on a holiday is paid as overtime hours.
+        final wdIso = DateTime.parse(r['date'] as String).weekday;
+        if (off.contains(wdIso)) {
+          if (st == 'full') ot += hpd;
+          if (st == 'half') ot += hpd ~/ 2;
+          ot += r['overtime_hours'] as int;
+        }
+        continue;
+      }
       if (st == 'full') f++;
       if (st == 'half') h++;
       if (st == 'absent') ab++;
@@ -179,8 +191,8 @@ class PayrollService {
     if (sh > maxShort) sh = maxShort;
     if (days < 1) throw AppException('فترة غير صحيحة');
     final adv = await db.scalarInt(
-      'SELECT COALESCE(SUM(debit_orig-credit_orig),0) FROM journal_lines WHERE account_id=? AND employee_id=? AND currency_code=?',
-      [await acc.accountId('1300'), employeeId, e['currency_code']],
+      'SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) FROM journal_lines l JOIN journal_entries je ON je.id=l.entry_id WHERE l.account_id=? AND l.employee_id=? AND l.currency_code=? AND je.date<=?',
+      [await acc.accountId('1300'), employeeId, e['currency_code'], end],
     );
     return PayrollCalc(
       fullDays: f,

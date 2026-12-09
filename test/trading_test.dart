@@ -209,4 +209,22 @@ void main() {
       throwsA(isA<AppException>()),
     );
   });
+
+  test('C09/C10 B11: shareOut is exact, non-negative and deterministic', () {
+    for (final (total, w) in [
+      (100, [1, 1, 1]),
+      (1, [5, 0, 0]),
+      (7, [0, 0, 0]),
+      (10, [3, 3, 3, 1]),
+      (0, [4, 6]),
+      (999999, [123, 456, 789, 1]),
+    ]) {
+      final r = TradingService.shareOut(total, w);
+      expect(r.fold<int>(0, (a, b) => a + b), total, reason: '$total $w');
+      expect(r.every((x) => x >= 0), isTrue, reason: '$total $w');
+      expect(TradingService.shareOut(total, w), r);
+    }
+    // a zero-weight line never receives anything while others have weight
+    expect(TradingService.shareOut(100, [0, 5, 5])[0], 0);
+  });
 }
