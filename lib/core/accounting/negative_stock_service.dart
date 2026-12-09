@@ -122,11 +122,22 @@ class NegativeStockService {
         'UPDATE negative_stock_layers SET remaining_negative_qty=?, remaining_provisional_cost=?, status=? WHERE id=?',
         [newRem, remProv - prov, newRem == 0 ? 'settled' : 'partial', l['id']],
       );
-      // analytic profitability: the sold item now carries its actual cost
-      if (l['source_invoice_item_id'] != null) {
-        await db.upd(
-          'UPDATE invoice_items SET cost_value=cost_value+? WHERE id=?',
-          [diff, l['source_invoice_item_id']],
+      // The sold item keeps its ORIGINAL cost; the settlement is a separate
+      // dated cost adjustment (period profit sees it when recognised, the
+      // adjusted invoice profit adds it to the item).
+      if (diff != 0) {
+        await db.ins(
+          'INSERT INTO cost_adjustments(product_id,invoice_item_id,date,amount,source_type,source_id,reason,created_at) VALUES(?,?,?,?,?,?,?,?)',
+          [
+            productId,
+            l['source_invoice_item_id'],
+            date,
+            diff,
+            'neg_settle',
+            sid,
+            'تسوية تكلفة مخزون سالب',
+            DateTime.now().toIso8601String(),
+          ],
         );
       }
     }
@@ -180,6 +191,10 @@ class NegativeStockService {
     final itemId = oi['id'] as int;
     final oq = oi['qty_base'] as int;
     var cv = oi['cost_value'] as int? ?? 0;
+    cv += await db.scalarInt(
+      'SELECT COALESCE(SUM(amount),0) FROM cost_adjustments WHERE invoice_item_id=?',
+      [itemId],
+    );
     if (cv <= 0) cv = Fx.mulDiv(oi['unit_cost_base'] as int, oq, Fx.qScale);
     final prior = await db.q1(
       "SELECT COALESCE(SUM(ii.qty_base),0) q, COALESCE(SUM(ii.cost_value),0) c FROM invoice_items ii JOIN invoices v ON v.id=ii.invoice_id WHERE ii.original_item_id=? AND v.doc_type IN ('sale_return','purchase_return') AND (v.status='posted' OR (v.id=? AND ii.id<?))",

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/core/accounting/accounting_service.dart';
+import 'package:mizan/core/database/app_database.dart';
 import 'package:mizan/core/accounting/inventory_service.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/core/fixed.dart';
@@ -318,54 +319,58 @@ void main() {
     await integrity();
   });
 
-  test(
-    'N14/N15 sale return after settlement uses the corrected cost',
-    () async {
-      await buy(sand, m3, '10', '5');
-      await allowNeg();
-      final inv = await sell(sand, m3, '15', '9');
-      await buy(
-        sand,
-        m3,
-        '5',
-        '8',
-        date: '2026-02-03',
-      ); // actual total cost of the sale = 90
-      final item =
-          (await db.q1('SELECT id FROM invoice_items WHERE invoice_id=?', [
-                inv,
-              ]))!['id']
-              as int;
-      expect(
-        (await db.q1('SELECT cost_value c FROM invoice_items WHERE id=?', [
-          item,
-        ]))!['c'],
-        d('90'),
-      );
-      await sv.trading.saveAndPost(
-        InvoiceInput(
-          docType: 'sale_return',
-          date: '2026-02-04',
-          currency: 'USD',
-          cashboxId: usdBox,
-          paid: d('45'),
-          originalInvoiceId: inv,
-          items: [
-            ItemInput(
-              productId: sand,
-              unitId: m3,
-              qty: d('5'),
-              unitPrice: d('9'),
-              originalItemId: item,
-            ),
-          ],
-        ),
-      );
-      expect(await stock(sand), d('5'));
-      expect(await sv_(sand), d('30')); // 5/15 of 90
-      await integrity();
-    },
-  );
+  test('N14/N15 sale return after settlement uses the corrected cost', () async {
+    await buy(sand, m3, '10', '5');
+    await allowNeg();
+    final inv = await sell(sand, m3, '15', '9');
+    await buy(
+      sand,
+      m3,
+      '5',
+      '8',
+      date: '2026-02-03',
+    ); // actual total cost of the sale = 90
+    final item =
+        (await db.q1('SELECT id FROM invoice_items WHERE invoice_id=?', [
+              inv,
+            ]))!['id']
+            as int;
+    expect(
+      (await db.q1(
+        'SELECT cost_value+(SELECT COALESCE(SUM(amount),0) FROM cost_adjustments WHERE invoice_item_id=?) c FROM invoice_items WHERE id=?',
+        [item, item],
+      ))!['c'],
+      d('90'),
+    ); // original 75 kept + separate 15 adjustment
+    expect(
+      (await db.q1('SELECT cost_value c FROM invoice_items WHERE id=?', [
+        item,
+      ]))!['c'],
+      d('75'),
+    );
+    await sv.trading.saveAndPost(
+      InvoiceInput(
+        docType: 'sale_return',
+        date: '2026-02-04',
+        currency: 'USD',
+        cashboxId: usdBox,
+        paid: d('45'),
+        originalInvoiceId: inv,
+        items: [
+          ItemInput(
+            productId: sand,
+            unitId: m3,
+            qty: d('5'),
+            unitPrice: d('9'),
+            originalItemId: item,
+          ),
+        ],
+      ),
+    );
+    expect(await stock(sand), d('5'));
+    expect(await sv_(sand), d('30')); // 5/15 of 90
+    await integrity();
+  });
 
   test('N16 ton of cement settles a negative in bags', () async {
     await buy(cement, bag, '20', '5');
@@ -561,6 +566,24 @@ void main() {
     });
     expect(await stock(sand), 0);
     expect(await sv.negative.openQty(sand), 0);
+    await integrity();
+  });
+
+  test('C03/C04 B08: later settlement does not change the closed month; analytic profit does', () async {
+    await buy(sand, m3, '10', '5', date: '2026-12-01');
+    await allowNeg();
+    await sell(sand, m3, '15', '9', date: '2026-12-10');
+    await buy(sand, m3, '5', '9', date: '2027-01-05'); // prov 25 -> actual 45
+    Future<DRow> r(String f, String t, bool adj) async =>
+        (await sv.profit.byProduct(from: f, to: t, productId: sand, adjusted: adj)).first;
+    final dec = await r('2026-12-01', '2026-12-31', false);
+    expect(dec['rev'], d('135'));
+    expect(dec['cost'], d('75'));
+    final jan = await r('2027-01-01', '2027-01-31', false);
+    expect(jan['cost'], d('20'));
+    expect(jan['rev'], 0);
+    final decAdj = await r('2026-12-01', '2027-03-31', true);
+    expect(decAdj['cost'], d('95'));
     await integrity();
   });
 }

@@ -10,11 +10,16 @@ class ProfitService {
   ProfitService(this.db);
   final AppDatabase db;
 
+  /// [adjusted] = false: Accounting Period Profit — original cost on the sale
+  /// date plus every cost adjustment recognised inside [from,to].
+  /// [adjusted] = true: Adjusted Invoice Profit — sales of the period carrying
+  /// all their cost adjustments up to [to]. The two views are never mixed.
   Future<List<DRow>> byProduct({
     required String from,
     required String to,
     int? productId,
     String like = '%',
+    bool adjusted = false,
   }) async {
     const sel =
         'SELECT i.product_id pid, pr.name name, v.doc_type dt, v.rate rate, '
@@ -23,6 +28,8 @@ class ProfitService {
         "WHERE v.doc_type IN ('sale','sale_return') AND v.status IN ('posted','cancelled') "
         'AND (? IS NULL OR i.product_id=?) AND pr.name LIKE ? ';
     final acc = <int, Map<String, Object>>{};
+    Map<String, Object> slot(int pid, Object name) =>
+        acc.putIfAbsent(pid, () => {'name': name, 'q': 0, 'rev': 0, 'cost': 0});
     Future<void> leg(List<DRow> rs, int sign) async {
       for (final r in rs) {
         final isReturn = r['dt'] == 'sale_return';
@@ -32,17 +39,15 @@ class ProfitService {
         var cost = r['cv'] as int;
         if (cost == 0)
           cost = Fx.mulDiv(r['uc'] as int, r['qb'] as int, Fx.qScale);
-        final m = acc.putIfAbsent(
-          r['pid'] as int,
-          () => {'name': r['name']!, 'q': 0, 'rev': 0, 'cost': 0},
-        );
+        final m = slot(r['pid'] as int, r['name']!);
         m['q'] = (m['q'] as int) + s * (r['qb'] as int);
         m['rev'] = (m['rev'] as int) + s * rev;
         m['cost'] = (m['cost'] as int) + s * cost;
       }
     }
 
-    // original leg (document date), then reversal leg (cancellation date)
+    // original leg (document date), then reversal leg (accounting date of the
+    // reversing journal entry, not the cancellation timestamp)
     await leg(
       await db.q('${sel}AND v.date BETWEEN ? AND ?', [
         productId,
@@ -55,11 +60,25 @@ class ProfitService {
     );
     await leg(
       await db.q(
-        "${sel}AND v.status='cancelled' AND substr(v.cancelled_at,1,10) BETWEEN ? AND ?",
+        "${sel}AND v.status='cancelled' AND COALESCE((SELECT date FROM journal_entries WHERE source_type='invoice' AND source_id=v.id AND kind='reversal'),substr(v.cancelled_at,1,10)) BETWEEN ? AND ?",
         [productId, productId, like, from, to],
       ),
       -1,
     );
+    // cost adjustments (kept apart from the original item cost)
+    final adj = adjusted
+        ? await db.q(
+            "SELECT ca.product_id pid, pr.name name, COALESCE(SUM(ca.amount),0) a FROM cost_adjustments ca JOIN invoice_items i ON i.id=ca.invoice_item_id JOIN invoices v ON v.id=i.invoice_id JOIN products pr ON pr.id=ca.product_id WHERE v.doc_type='sale' AND v.status='posted' AND v.date BETWEEN ? AND ? AND ca.date<=? AND (? IS NULL OR ca.product_id=?) AND pr.name LIKE ? GROUP BY ca.product_id",
+            [from, to, to, productId, productId, like],
+          )
+        : await db.q(
+            'SELECT ca.product_id pid, pr.name name, COALESCE(SUM(ca.amount),0) a FROM cost_adjustments ca JOIN products pr ON pr.id=ca.product_id WHERE ca.date BETWEEN ? AND ? AND (? IS NULL OR ca.product_id=?) AND pr.name LIKE ? GROUP BY ca.product_id',
+            [from, to, productId, productId, like],
+          );
+    for (final r in adj) {
+      final m = slot(r['pid'] as int, r['name']!);
+      m['cost'] = (m['cost'] as int) + (r['a'] as int);
+    }
     final prov = await db.q(
       "SELECT DISTINCT product_id FROM negative_stock_layers WHERE status IN ('open','partial')",
     );
