@@ -1,0 +1,66 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../app/providers.dart';
+import '../../app/theme.dart';
+
+/// Page of tabs; honours a requested initial tab from the navigation state.
+class TabsPage extends ConsumerStatefulWidget {
+  const TabsPage({super.key, required this.section, required this.tabs});
+  final int section;
+  final List<(String, Widget)> tabs;
+  @override
+  ConsumerState<TabsPage> createState() => _S();
+}
+
+class _S extends ConsumerState<TabsPage> with TickerProviderStateMixin {
+  late TabController _c;
+  int _nonce = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = TabController(length: widget.tabs.length, vsync: this);
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final nav = ref.watch(navProvider);
+    if (nav.section == widget.section && nav.nonce != _nonce) {
+      _nonce = nav.nonce;
+      if (nav.tab < widget.tabs.length) _c.index = nav.tab;
+    }
+    return Column(
+      children: [
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TabBar(
+            controller: _c,
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            labelColor: C.primary,
+            indicatorColor: C.secondary,
+            labelStyle: const TextStyle(
+              fontWeight: FontWeight.w700,
+              fontFamily: 'Cairo',
+            ),
+            tabs: [for (final t in widget.tabs) Tab(text: t.$1, height: 40)],
+          ),
+        ),
+        const Divider(),
+        Expanded(
+          child: TabBarView(
+            controller: _c,
+            physics: const NeverScrollableScrollPhysics(),
+            children: [for (final t in widget.tabs) t.$2],
+          ),
+        ),
+      ],
+    );
+  }
+}

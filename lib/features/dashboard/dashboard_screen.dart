@@ -1,0 +1,267 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../app/providers.dart';
+import '../../app/theme.dart';
+import '../../core/fixed.dart';
+import '../../core/widgets/common.dart';
+import '../../core/widgets/fields.dart';
+import '../../core/widgets/grid.dart';
+
+class DashboardScreen extends ConsumerWidget {
+  const DashboardScreen({super.key});
+
+  Future<Map<String, Object>> _load(WidgetRef ref) async {
+    final sv = ref.read(servicesProvider);
+    final db = sv.db;
+    final t = today();
+    final base = await sv.accounting.baseCurrency();
+    String per(List<DRow> rows, [String key = 'v']) => rows.isEmpty
+        ? '0'
+        : rows
+              .map(
+                (r) =>
+                    '${fmtMoney(r[key] as int, r['cur'] as String)} ${r['cur']}',
+              )
+              .join('  |  ');
+    final sales = await db.q(
+      "SELECT currency_code cur, SUM(total) v FROM invoices WHERE doc_type='sale' AND status='posted' AND date=? GROUP BY currency_code",
+      [t],
+    );
+    final purch = await db.q(
+      "SELECT currency_code cur, SUM(total) v FROM invoices WHERE doc_type='purchase' AND status='posted' AND date=? GROUP BY currency_code",
+      [t],
+    );
+    final boxes = await db.q(
+      "SELECT c.name,c.currency_code cur,COALESCE((SELECT SUM(debit_orig-credit_orig) FROM journal_lines WHERE cashbox_id=c.id),0) v FROM cashboxes c WHERE c.active=1 ORDER BY c.id",
+    );
+    final recv = await db.q(
+      "SELECT currency_code cur, SUM(debit_orig-credit_orig) v FROM journal_lines WHERE account_id=(SELECT id FROM accounts WHERE code='1200') GROUP BY currency_code HAVING v<>0",
+    );
+    final pay = await db.q(
+      "SELECT currency_code cur, SUM(credit_orig-debit_orig) v FROM journal_lines WHERE account_id=(SELECT id FROM accounts WHERE code='2100') GROUP BY currency_code HAVING v<>0",
+    );
+    final present = await db.scalarInt(
+      "SELECT COUNT(*) FROM attendance WHERE date=? AND status<>'absent'",
+      [t],
+    );
+    final emps = await db.scalarInt(
+      'SELECT COUNT(*) FROM employees WHERE active=1',
+    );
+    final low = await db.q(
+      "SELECT p.name,u.name unit,COALESCE(b.qty,0) qty,p.min_stock FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 AND COALESCE(b.qty,0)<=p.min_stock AND (p.min_stock>0 OR COALESCE(b.qty,0)<=0) ORDER BY qty LIMIT 50",
+    );
+    final stock = await db.q(
+      "SELECT p.name,u.name unit,COALESCE(b.qty,0) qty FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 ORDER BY p.code",
+    );
+    int profit = 0;
+    final ms = monthStart();
+    final pr = await db.q(
+      "SELECT a.code, COALESCE(SUM(l.credit_base-l.debit_base),0) v FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE e.date>=? AND a.type IN ('revenue','expense') GROUP BY a.code",
+      [ms],
+    );
+    for (final r in pr) {
+      profit += r['v'] as int;
+    }
+    return {
+      'base': base,
+      'sales': per(sales),
+      'purch': per(purch),
+      'boxes': boxes,
+      'recv': per(recv),
+      'pay': per(pay),
+      'present': present,
+      'emps': emps,
+      'low': low,
+      'stock': stock,
+      'profit': profit,
+    };
+  }
+
+  Widget _tile(String title, String value, IconData icon, {Color? color}) =>
+      Expanded(
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  backgroundColor: (color ?? C.secondary).withValues(
+                    alpha: .12,
+                  ),
+                  child: Icon(icon, color: color ?? C.secondary),
+                ),
+                gap(12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(color: C.muted, fontSize: 12),
+                      ),
+                      Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: Text(
+                            value,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(tickProvider);
+    final s = ref.watch(sessionProvider)!;
+    return AsyncBox<Map<String, Object>>(
+      future: _load(ref),
+      builder: (_, d) {
+        final boxes = d['boxes'] as List<DRow>;
+        return SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              pageTitle('لوحة القيادة - ${today()}'),
+              Row(
+                children: [
+                  _tile(
+                    'مبيعات اليوم',
+                    d['sales'] as String,
+                    Icons.point_of_sale,
+                    color: C.success,
+                  ),
+                  gap(),
+                  _tile(
+                    'مشتريات اليوم',
+                    d['purch'] as String,
+                    Icons.shopping_cart_outlined,
+                  ),
+                ],
+              ),
+              gap(),
+              Row(
+                children: [
+                  for (final b in boxes) ...[
+                    _tile(
+                      b['name'] as String,
+                      '${fmtMoney(b['v'] as int, b['cur'] as String)} ${b['cur']}',
+                      Icons.account_balance_wallet_outlined,
+                      color: C.primary,
+                    ),
+                    gap(),
+                  ],
+                  _tile(
+                    'العمال الحاضرون',
+                    '${d['present']} من ${d['emps']}',
+                    Icons.engineering_outlined,
+                  ),
+                ],
+              ),
+              gap(),
+              Row(
+                children: [
+                  _tile(
+                    'الديون لنا',
+                    d['recv'] as String,
+                    Icons.call_received,
+                    color: C.success,
+                  ),
+                  gap(),
+                  _tile(
+                    'الديون علينا',
+                    d['pay'] as String,
+                    Icons.call_made,
+                    color: C.danger,
+                  ),
+                  if (s.canSeeProfit) ...[
+                    gap(),
+                    _tile(
+                      'أرباح الشهر (${d['base']})',
+                      Fx.money(d['profit'] as int),
+                      Icons.trending_up,
+                      color: C.success,
+                    ),
+                  ],
+                ],
+              ),
+              gap(12),
+              SizedBox(
+                height: 330,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'أرصدة المواد',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          gap(6),
+                          Expanded(
+                            child: DataGrid(
+                              dense: true,
+                              cols: const [
+                                Col('المادة', 'name', flex: 2),
+                                Col('الوحدة', 'unit'),
+                                Col('الرصيد', 'qty', type: CT.qty),
+                              ],
+                              rows: d['stock'] as List<DRow>,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    gap(12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'تنبيهات نقص المواد',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: C.danger,
+                            ),
+                          ),
+                          gap(6),
+                          Expanded(
+                            child: DataGrid(
+                              dense: true,
+                              empty: 'لا توجد نواقص',
+                              cols: const [
+                                Col('المادة', 'name', flex: 2),
+                                Col('الوحدة', 'unit'),
+                                Col('الرصيد', 'qty', type: CT.qty),
+                                Col('الحد الأدنى', 'min_stock', type: CT.qty),
+                              ],
+                              rows: d['low'] as List<DRow>,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

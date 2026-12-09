@@ -1,0 +1,514 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../app/providers.dart';
+import '../../app/theme.dart';
+import '../../core/accounting/accounting_service.dart';
+import '../../core/currency/currency_service.dart';
+import '../../core/fixed.dart';
+import '../../core/widgets/common.dart';
+import '../../core/widgets/fields.dart';
+import '../../core/widgets/form_dialog.dart';
+import '../../core/widgets/grid.dart';
+import '../../core/widgets/master_screen.dart';
+import '../../core/widgets/tabs_page.dart';
+import 'users_backup.dart';
+
+class SettingsScreen extends ConsumerWidget {
+  const SettingsScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(sessionProvider)!;
+    return TabsPage(
+      section: Sec.settings,
+      tabs: [
+        ('بيانات المركز', const _Center()),
+        ('العملات وأسعار الصرف', const _Currencies()),
+        ('أنواع المصاريف', MasterScreen(_exp)),
+        ('الخدمات', MasterScreen(_svc)),
+        if (s.can('users:view')) ('المستخدمون والصلاحيات', const UsersTab()),
+        if (s.can('backup:view')) ('النسخ الاحتياطي', const BackupTab()),
+        ('الفترات وسلامة النظام', const _System()),
+        if (s.can('settings:view')) ('سجل التدقيق', const _Audit()),
+      ],
+    );
+  }
+}
+
+const _exp = MasterConfig(
+  title: 'نوع مصروف',
+  table: 'expense_types',
+  module: 'settings',
+  cols: [
+    Col('النوع', 'name', flex: 3),
+    Col('التصنيف', 'category', fmt: _cat),
+    Col('فعال', 'active', type: CT.bool_),
+  ],
+  fields: [
+    FieldSpec('name', 'اسم النوع', required: true),
+    FieldSpec(
+      'category',
+      'التصنيف المحاسبي',
+      type: FT.select,
+      options: [
+        Opt('general', 'مصاريف عامة'),
+        Opt('labor', 'مصاريف عمال'),
+        Opt('equipment', 'مصاريف آليات'),
+      ],
+      required: true,
+      def: 'general',
+    ),
+  ],
+);
+const _svc = MasterConfig(
+  title: 'خدمة',
+  table: 'service_items',
+  module: 'settings',
+  cols: [
+    Col('الخدمة', 'name', flex: 3),
+    Col(
+      'السعر الافتراضي',
+      'default_price',
+      type: CT.money,
+      curKey: 'currency_code',
+    ),
+    Col('العملة', 'currency_code'),
+    Col('فعالة', 'active', type: CT.bool_),
+  ],
+  fields: [
+    FieldSpec('name', 'اسم الخدمة', required: true),
+    FieldSpec('default_price', 'السعر الافتراضي', type: FT.money),
+    FieldSpec(
+      'currency_code',
+      'العملة',
+      type: FT.select,
+      optionsSql: 'SELECT code v, code l FROM currencies WHERE active=1',
+    ),
+  ],
+);
+String _cat(DRow r) =>
+    const {
+      'general': 'عامة',
+      'labor': 'عمال',
+      'equipment': 'آليات',
+    }['${r['category']}'] ??
+    '';
+
+class _Center extends ConsumerStatefulWidget {
+  const _Center();
+  @override
+  ConsumerState<_Center> createState() => _CS();
+}
+
+class _CS extends ConsumerState<_Center> {
+  final name = TextEditingController(),
+      phone = TextEditingController(),
+      addr = TextEditingController();
+  bool neg = false, loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final a = ref.read(servicesProvider).accounting;
+    () async {
+      name.text = await a.setting('center_name');
+      phone.text = await a.setting('center_phone');
+      addr.text = await a.setting('center_address');
+      neg = await a.setting('allow_negative_stock') == '1';
+      if (mounted) setState(() => loaded = true);
+    }();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!loaded) return const SizedBox();
+    final sv = ref.read(servicesProvider);
+    return Align(
+      alignment: AlignmentDirectional.topStart,
+      child: SizedBox(
+        width: 520,
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TF(name, 'اسم المركز'),
+                gap(),
+                TF(phone, 'الهاتف'),
+                gap(),
+                TF(addr, 'العنوان'),
+                gap(),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'السماح بالمخزون السالب (تحذير: يُفسد دقة التكلفة)',
+                  ),
+                  value: neg,
+                  onChanged: sv.session!.can('stock.negative')
+                      ? (v) => setState(() => neg = v)
+                      : null,
+                ),
+                gap(),
+                FilledButton(
+                  onPressed: () => guard(context, () async {
+                    sv.session?.require('settings:edit');
+                    await sv.accounting.setSetting(
+                      'center_name',
+                      name.text.trim(),
+                    );
+                    await sv.accounting.setSetting(
+                      'center_phone',
+                      phone.text.trim(),
+                    );
+                    await sv.accounting.setSetting(
+                      'center_address',
+                      addr.text.trim(),
+                    );
+                    if (sv.session!.can('stock.negative'))
+                      await sv.accounting.setSetting(
+                        'allow_negative_stock',
+                        neg ? '1' : '0',
+                      );
+                    await sv.accounting.audit('update', 'settings', 'center');
+                  }, ok: 'تم الحفظ'),
+                  child: const Text('حفظ'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Currencies extends ConsumerStatefulWidget {
+  const _Currencies();
+  @override
+  ConsumerState<_Currencies> createState() => _CuS();
+}
+
+class _CuS extends ConsumerState<_Currencies> {
+  late Future<List<DRow>> f;
+
+  @override
+  void initState() {
+    super.initState();
+    f = _load();
+  }
+
+  Future<List<DRow>> _load() => ref
+      .read(servicesProvider)
+      .db
+      .q('SELECT * FROM exchange_rates ORDER BY date DESC,id DESC LIMIT 200');
+
+  Future<void> _add() async {
+    final sv = ref.read(servicesProvider);
+    final base = await sv.accounting.baseCurrency();
+    final curs = (await sv.db.q(
+      'SELECT code FROM currencies WHERE active=1 AND code<>?',
+      [base],
+    )).map((r) => Opt(r['code']!, '${r['code']}')).toList();
+    String cur = curs.firstOrNull?.id as String? ?? 'SYP';
+    final v = TextEditingController(), d = TextEditingController(text: today());
+    if (!mounted) return;
+    final ok = await formDialog(
+      context,
+      'تحديث سعر الصرف',
+      (set) => [
+        DD(
+          label: 'العملة',
+          options: curs,
+          value: cur,
+          onChanged: (x) => set(() => cur = x as String),
+        ),
+        TF(
+          v,
+          CurrencyService.quoteLabel(cur, base).replaceAll('؟', '').trim(),
+          num: true,
+        ),
+        DateF(d, 'التاريخ'),
+        const Text(
+          'الأسعار تُدخل يدوياً وتُستخدم كافتراضي للمستندات الجديدة، ولا تغيّر المستندات السابقة.',
+          style: TextStyle(color: C.muted, fontSize: 12),
+        ),
+      ],
+      () async {
+        sv.session?.require('settings:edit');
+        await sv.currency.setRate(
+          cur,
+          CurrencyService.rateFromQuote(cur, base, Fx.parse(v.text, Fx.mScale)),
+          d.text,
+        );
+      },
+    );
+    if (ok) setState(() => f = _load());
+  }
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(
+        child: MasterScreen(
+          const MasterConfig(
+            title: 'عملة',
+            table: 'currencies',
+            module: 'settings',
+            keyCol: 'code',
+            orderBy: 'code',
+            searchCols: ['code', 'name'],
+            cols: [
+              Col('الرمز', 'code'),
+              Col('الاسم', 'name', flex: 2),
+              Col('العلامة', 'symbol'),
+              Col('الخانات العشرية', 'decimals', type: CT.int_),
+              Col('محاسبية', 'is_base', type: CT.bool_),
+            ],
+            fields: [
+              FieldSpec('code', 'رمز العملة', required: true, lockOnEdit: true),
+              FieldSpec('name', 'الاسم', required: true),
+              FieldSpec('symbol', 'العلامة', required: true),
+              FieldSpec('decimals', 'الخانات العشرية', type: FT.int_, def: 2),
+            ],
+          ),
+        ),
+      ),
+      gap(12),
+      Expanded(
+        child: Column(
+          children: [
+            pageTitle(
+              'أسعار الصرف',
+              actions: [
+                FilledButton.icon(
+                  onPressed: _add,
+                  icon: const Icon(Icons.add),
+                  label: const Text('سعر جديد'),
+                ),
+              ],
+            ),
+            Expanded(
+              child: AsyncBox<List<DRow>>(
+                future: f,
+                builder: (_, rows) => DataGrid(
+                  cols: [
+                    const Col('التاريخ', 'date'),
+                    const Col('العملة', 'currency_code'),
+                    Col(
+                      'السعر (بالعملة المحاسبية)',
+                      'rate_to_base',
+                      fmt: (r) => Fx.fmt(
+                        r['rate_to_base'] as int,
+                        Fx.rScale,
+                        trim: true,
+                      ),
+                    ),
+                  ],
+                  rows: rows,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
+class _System extends ConsumerStatefulWidget {
+  const _System();
+  @override
+  ConsumerState<_System> createState() => _SS();
+}
+
+class _SS extends ConsumerState<_System> {
+  String closed = '';
+  List<String> checks = [];
+  final date = TextEditingController(text: today());
+
+  @override
+  void initState() {
+    super.initState();
+    ref
+        .read(servicesProvider)
+        .accounting
+        .setting('closed_through')
+        .then((v) => mounted ? setState(() => closed = v) : null);
+  }
+
+  Future<void> _check() async {
+    final sv = ref.read(servicesProvider);
+    final out = <String>[];
+    final tb = await sv.accounting.trialBalance();
+    final d = tb.fold<int>(0, (a, r) => a + (r['debit'] as int)),
+        c = tb.fold<int>(0, (a, r) => a + (r['credit'] as int));
+    out.add(
+      d == c
+          ? '✓ ميزان المراجعة متوازن'
+          : '✗ ميزان المراجعة غير متوازن: مدين $d دائن $c',
+    );
+    final inv = await sv.inventory.verifyBalances();
+    out.add(
+      inv.isEmpty
+          ? '✓ أرصدة المخزون مطابقة لسجل الحركات'
+          : '✗ ${inv.length} مواد غير مطابقة: ${inv.map((r) => r['name']).join('، ')}',
+    );
+    final cash = await sv.db.q(
+      "SELECT c.name,c.opening_balance FROM cashboxes c",
+    );
+    out.add('✓ عدد الصناديق: ${cash.length}');
+    final orphan = await sv.db.scalarInt(
+      "SELECT COUNT(*) FROM invoices v WHERE v.status='posted' AND NOT EXISTS (SELECT 1 FROM journal_entries e WHERE e.source_type='invoice' AND e.source_id=v.id AND e.kind='orig')",
+    );
+    out.add(
+      orphan == 0
+          ? '✓ كل الفواتير المرحلة لها قيود محاسبية'
+          : '✗ $orphan فواتير مرحلة بلا قيد',
+    );
+    final integrity = await sv.db.q('PRAGMA integrity_check');
+    out.add(
+      '${integrity.first.values.first == 'ok' ? '✓' : '✗'} سلامة قاعدة البيانات: ${integrity.first.values.first}',
+    );
+    setState(() => checks = out);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sv = ref.read(servicesProvider);
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'إغلاق الفترات المالية',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: C.primary,
+                    ),
+                  ),
+                  Text(
+                    closed.isEmpty
+                        ? 'لا توجد فترة مغلقة'
+                        : 'مغلق حتى: $closed (لا يُسمح بالترحيل بتواريخ ضمن الفترة المغلقة؛ التاريخ يبقى محفوظاً ولا يُحذف)',
+                  ),
+                  gap(),
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 170,
+                        child: DateF(date, 'إغلاق حتى تاريخ'),
+                      ),
+                      gap(),
+                      FilledButton(
+                        onPressed: () async {
+                          if (!await confirm(
+                            context,
+                            'إغلاق كل الفترات حتى ${date.text}؟ لن يمكن الترحيل بتواريخ ضمنها.',
+                          ))
+                            return;
+                          if (!context.mounted) return;
+                          await guard(context, () async {
+                            sv.session?.require('period.close');
+                            if (closed.isNotEmpty &&
+                                date.text.compareTo(closed) < 0)
+                              throw AppException(
+                                'لا يمكن إعادة فتح فترة مغلقة من هنا',
+                              );
+                            await sv.accounting.setSetting(
+                              'closed_through',
+                              date.text,
+                            );
+                            await sv.accounting.audit(
+                              'close_period',
+                              'settings',
+                              date.text,
+                            );
+                            setState(() => closed = date.text);
+                          }, ok: 'تم إغلاق الفترة');
+                        },
+                        child: const Text('إغلاق الفترة'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          gap(),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Text(
+                        'فحص سلامة النظام',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: C.primary,
+                        ),
+                      ),
+                      gap(),
+                      OutlinedButton(
+                        onPressed: _check,
+                        child: const Text('تشغيل الفحص'),
+                      ),
+                    ],
+                  ),
+                  gap(),
+                  for (final c in checks)
+                    Text(
+                      c,
+                      style: TextStyle(
+                        color: c.startsWith('✓') ? C.success : C.danger,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          gap(),
+          const Text(
+            'سياسة تعديل المستندات: المستند المرحل لا يُعدَّل ولا يُحذف؛ يُلغى بقيد عكسي موثق ثم يُنشأ مستند جديد. التكلفة تُثبَّت عند الترحيل (متوسط مرجح متحرك) ولا يُعاد احتسابها للماضي.',
+            style: TextStyle(color: C.muted),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Audit extends ConsumerWidget {
+  const _Audit();
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => AsyncBox<List<DRow>>(
+    future: ref
+        .read(servicesProvider)
+        .db
+        .q(
+          'SELECT a.*, u.username FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 500',
+        ),
+    builder: (_, rows) => DataGrid(
+      cols: const [
+        Col('الوقت', 'ts', flex: 2),
+        Col('المستخدم', 'username'),
+        Col('العملية', 'act'),
+        Col('الكيان', 'entity'),
+        Col('المعرّف', 'entity_id'),
+        Col('البيانات الجديدة', 'new_data', flex: 3),
+        Col('البيانات السابقة', 'old_data', flex: 3),
+      ],
+      rows: rows,
+    ),
+  );
+}

@@ -1,0 +1,193 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../features/dashboard/dashboard_screen.dart';
+import '../features/employees/workers_screen.dart';
+import '../features/equipment/equipment_screen.dart';
+import '../features/contacts/accounts_screen.dart';
+import '../features/products/products_screen.dart';
+import '../features/purchases/invoices_screen.dart';
+import '../features/reports/reports_screen.dart';
+import '../features/settings/settings_screen.dart';
+import '../features/treasury/treasury_screen.dart';
+import '../features/treasury/voucher_dialog.dart';
+import '../features/sales/invoice_dialog.dart';
+import '../features/employees/attendance_dialogs.dart';
+import '../features/equipment/equipment_dialogs.dart';
+import 'providers.dart';
+import 'theme.dart';
+
+class Shell extends ConsumerWidget {
+  const Shell({super.key});
+
+  static const items = <(String, IconData, String?)>[
+    ('الرئيسية', Icons.dashboard_outlined, null),
+    ('المواد', Icons.inventory_2_outlined, 'products:view'),
+    ('المبيعات', Icons.point_of_sale, 'sales:view'),
+    ('المشتريات', Icons.shopping_cart_outlined, 'purchases:view'),
+    ('الحسابات', Icons.groups_outlined, 'contacts:view'),
+    ('الصندوق', Icons.account_balance_wallet_outlined, 'treasury:view'),
+    ('العمال', Icons.engineering_outlined, 'employees:view'),
+    ('الآليات', Icons.local_shipping_outlined, 'equipment:view'),
+    ('التقارير', Icons.assessment_outlined, 'reports:view'),
+    ('الإعدادات', Icons.settings_outlined, null),
+  ];
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(sessionProvider)!;
+    final nav = ref.watch(navProvider);
+    void go(int sec, [int tab = 0]) =>
+        ref.read(navProvider.notifier).go(sec, tab);
+    void sale() => showInvoiceDialog(context, 'sale');
+    void purchase() => showInvoiceDialog(context, 'purchase');
+    void receipt() => showVoucherDialog(context, 'receipt');
+    void payment() => showVoucherDialog(context, 'payment');
+
+    final screens = <Widget>[
+      const DashboardScreen(),
+      const ProductsScreen(),
+      const InvoicesScreen(docType: 'sale'),
+      const InvoicesScreen(docType: 'purchase'),
+      const AccountsScreen(),
+      const TreasuryScreen(),
+      const WorkersScreen(),
+      const EquipmentScreen(),
+      const ReportsScreen(),
+      const SettingsScreen(),
+    ];
+
+    final quick = <(String, IconData, VoidCallback)>[
+      ('بيع', Icons.point_of_sale, sale),
+      ('شراء', Icons.shopping_cart_checkout, purchase),
+      ('قبض', Icons.south_west, receipt),
+      ('صرف', Icons.north_east, payment),
+      ('دوام', Icons.fact_check_outlined, () => showAttendanceDialog(context)),
+      ('نقلة', Icons.local_shipping, () => showTripDialog(context)),
+      ('تأجير تركس', Icons.construction, () => showRentalDialog(context)),
+    ];
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.f1): () => go(Sec.sales),
+        const SingleActivator(LogicalKeyboardKey.f2): () => go(Sec.purchases),
+        const SingleActivator(LogicalKeyboardKey.f3): receipt,
+        const SingleActivator(LogicalKeyboardKey.f4): payment,
+        const SingleActivator(LogicalKeyboardKey.f5): () => go(Sec.products, 3),
+        const SingleActivator(LogicalKeyboardKey.f6): () => go(Sec.accounts, 1),
+        const SingleActivator(LogicalKeyboardKey.f7): () => go(Sec.workers, 1),
+        const SingleActivator(LogicalKeyboardKey.f8): () =>
+            go(Sec.equipment, 1),
+        const SingleActivator(LogicalKeyboardKey.f9): () => go(Sec.treasury),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          body: Column(
+            children: [
+              Container(
+                height: 52,
+                color: C.primary,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  children: [
+                    const Icon(Icons.balance, color: Colors.white),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'ميزان',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(width: 24),
+                    for (final q in quick)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        child: TextButton.icon(
+                          onPressed: q.$3,
+                          icon: Icon(q.$2, size: 18, color: Colors.white),
+                          label: Text(
+                            q.$1,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                            ),
+                          ),
+                          style: TextButton.styleFrom(
+                            backgroundColor: Colors.white12,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                          ),
+                        ),
+                      ),
+                    const Spacer(),
+                    Text(
+                      s.fullName,
+                      style: const TextStyle(color: Colors.white70),
+                    ),
+                    IconButton(
+                      tooltip: 'تسجيل الخروج',
+                      onPressed: () =>
+                          ref.read(sessionProvider.notifier).set(null),
+                      icon: const Icon(Icons.logout, color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 168,
+                      child: Material(
+                        color: C.surface,
+                        child: ListView(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          children: [
+                            for (var i = 0; i < items.length; i++)
+                              if (items[i].$3 == null || s.can(items[i].$3!))
+                                ListTile(
+                                  dense: true,
+                                  selected: nav.section == i,
+                                  selectedTileColor: C.secondary.withValues(
+                                    alpha: .12,
+                                  ),
+                                  selectedColor: C.primary,
+                                  leading: Icon(items[i].$2, size: 20),
+                                  title: Text(
+                                    items[i].$1,
+                                    style: TextStyle(
+                                      fontWeight: nav.section == i
+                                          ? FontWeight.w800
+                                          : FontWeight.w500,
+                                    ),
+                                  ),
+                                  onTap: () => go(i),
+                                ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const VerticalDivider(),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: KeyedSubtree(
+                          key: ValueKey(nav.section),
+                          child: screens[nav.section],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

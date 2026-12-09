@@ -1,0 +1,868 @@
+import '../../core/fixed.dart';
+import '../../core/services.dart';
+import '../../core/widgets/common.dart';
+
+class RParams {
+  RParams({
+    required this.from,
+    required this.to,
+    this.cur = '',
+    this.q = '',
+    this.productId = 0,
+  });
+  String from, to, cur, q;
+  int productId;
+}
+
+class RData {
+  RData(
+    this.headers,
+    this.rows, {
+    this.numeric = const {},
+    this.totals,
+    this.note = '',
+  });
+  final List<String> headers;
+  final List<List<String>> rows;
+  final Set<int> numeric;
+  final List<String>? totals;
+  final String note;
+}
+
+typedef RBuild = Future<RData> Function(Services sv, RParams p);
+
+class RDef {
+  const RDef(
+    this.id,
+    this.title,
+    this.group,
+    this.build, {
+    this.needs = 'reports:view',
+    this.filters = const {'range', 'cur', 'q'},
+  });
+  final String id, title, group, needs;
+  final RBuild build;
+  final Set<String> filters;
+}
+
+String _m(Object? v, [Object? cur]) =>
+    fmtMoney((v as int?) ?? 0, cur as String?);
+String _q(Object? v) => Fx.qty((v as int?) ?? 0);
+String _like(RParams p) => '%${p.q.trim()}%';
+String _cur(RParams p, String col) =>
+    p.cur.isEmpty ? '' : " AND $col='${p.cur.replaceAll("'", '')}'";
+
+Future<RData> _salesByPeriod(
+  Services sv,
+  RParams p,
+  String type,
+  int len,
+) async {
+  final rows = await sv.db.q(
+    "SELECT SUBSTR(date,1,$len) per, currency_code cur, COUNT(*) n, SUM(total) total, SUM(paid) paid, SUM(remaining) rem, CAST(ROUND(SUM(total*1.0*rate/10000000000)) AS INTEGER) base FROM invoices WHERE doc_type=? AND status='posted' AND date BETWEEN ? AND ?${_cur(p, 'currency_code')} GROUP BY per,cur ORDER BY per DESC,cur",
+    [type, p.from, p.to],
+  );
+  final base = await sv.accounting.baseCurrency();
+  return RData(
+    [
+      'الفترة',
+      'العملة',
+      'عدد الفواتير',
+      'الإجمالي',
+      'المدفوع',
+      'المتبقي',
+      'بالعملة المحاسبية ($base)',
+    ],
+    [
+      for (final r in rows)
+        [
+          '${r['per']}',
+          '${r['cur']}',
+          '${r['n']}',
+          _m(r['total'], r['cur']),
+          _m(r['paid'], r['cur']),
+          _m(r['rem'], r['cur']),
+          _m(r['base']),
+        ],
+    ],
+    numeric: {2, 3, 4, 5, 6},
+    totals: [
+      'الإجمالي المحاسبي',
+      '',
+      '${rows.fold<int>(0, (a, r) => a + (r['n'] as int))}',
+      '',
+      '',
+      '',
+      _m(rows.fold<int>(0, (a, r) => a + (r['base'] as int))),
+    ],
+  );
+}
+
+Future<RData> _byItem(
+  Services sv,
+  RParams p,
+  String type,
+  String groupSql,
+  String nameHeader,
+) async {
+  final rows = await sv.db.q(
+    "SELECT $groupSql gname, v.currency_code cur, SUM(i.qty_base) q, SUM(i.line_total) amt, CAST(ROUND(SUM(i.line_total*1.0*v.rate/10000000000)) AS INTEGER) base FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN products p ON p.id=i.product_id LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.doc_type=? AND v.status='posted' AND v.date BETWEEN ? AND ? AND $groupSql LIKE ?${_cur(p, 'v.currency_code')} GROUP BY gname,cur ORDER BY base DESC",
+    [type, p.from, p.to, _like(p)],
+  );
+  return RData(
+    [
+      nameHeader,
+      'العملة',
+      'الكمية (وحدة أساسية)',
+      'المبلغ',
+      'بالعملة المحاسبية',
+    ],
+    [
+      for (final r in rows)
+        [
+          '${r['gname']}',
+          '${r['cur']}',
+          _q(r['q']),
+          _m(r['amt'], r['cur']),
+          _m(r['base']),
+        ],
+    ],
+    numeric: {2, 3, 4},
+    totals: [
+      'الإجمالي',
+      '',
+      '',
+      '',
+      _m(rows.fold<int>(0, (a, r) => a + (r['base'] as int))),
+    ],
+  );
+}
+
+Future<RData> _partyBalances(
+  Services sv,
+  RParams p,
+  String acct,
+  bool recv,
+) async {
+  final rows = await sv.db.q(
+    "SELECT c.name,l.currency_code cur,SUM(l.debit_orig-l.credit_orig) b FROM journal_lines l JOIN accounts a ON a.id=l.account_id JOIN contacts c ON c.id=l.contact_id JOIN journal_entries e ON e.id=l.entry_id WHERE a.code=? AND e.date<=? AND c.name LIKE ?${_cur(p, 'l.currency_code')} GROUP BY c.id,cur HAVING b<>0 ORDER BY c.name",
+    [acct, p.to, _like(p)],
+  );
+  return RData(
+    [recv ? 'الزبون' : 'المورد', 'العملة', 'الرصيد'],
+    [
+      for (final r in rows)
+        [
+          '${r['name']}',
+          '${r['cur']}',
+          _m(((r['b'] as int) * (recv ? 1 : -1)), r['cur']),
+        ],
+    ],
+    numeric: {2},
+    note: 'الأرصدة بالعملة الأصلية لكل طرف حتى ${p.to}',
+  );
+}
+
+Future<RData> _salesItems(
+  Services sv,
+  RParams p, [
+  String type = 'sale',
+]) async {
+  final rows = await sv.db.q(
+    "SELECT v.date, v.fiscal_year||'-'||v.number no, COALESCE(c.name,'${type == 'sale' ? 'نقدي' : 'بدون مورد'}') cust, pr.name pname, u.name uname, i.qty, i.unit_price, i.line_total, v.currency_code cur FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN products pr ON pr.id=i.product_id JOIN units u ON u.id=i.unit_id LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.doc_type='$type' AND v.status='posted' AND v.date BETWEEN ? AND ?${p.productId > 0 ? ' AND i.product_id=${p.productId}' : ''}${_cur(p, 'v.currency_code')} ORDER BY v.date DESC, v.id DESC, i.id",
+    [p.from, p.to],
+  );
+  final qtyBy = <String, int>{}, amtBy = <String, int>{};
+  for (final r in rows) {
+    final k = '${r['pname']} (${r['uname']})';
+    qtyBy[k] = (qtyBy[k] ?? 0) + (r['qty'] as int);
+    final a = '${r['cur']}';
+    amtBy[a] = (amtBy[a] ?? 0) + (r['line_total'] as int);
+  }
+  final single = qtyBy.length == 1;
+  final oneCur = amtBy.length == 1;
+  return RData(
+    [
+      'التاريخ',
+      'رقم الفاتورة',
+      'الزبون',
+      'المادة',
+      'الوحدة',
+      'الكمية',
+      'السعر',
+      'المبلغ',
+      'العملة',
+    ],
+    [
+      for (final r in rows)
+        [
+          '${r['date']}',
+          '${r['no']}',
+          '${r['cust']}',
+          '${r['pname']}',
+          '${r['uname']}',
+          _q(r['qty']),
+          _m(r['unit_price'], r['cur']),
+          _m(r['line_total'], r['cur']),
+          '${r['cur']}',
+        ],
+    ],
+    numeric: {5, 6, 7},
+    totals: rows.isEmpty
+        ? null
+        : [
+            'المجموع',
+            '${rows.length} بند',
+            '',
+            '',
+            '',
+            single ? _q(qtyBy.values.first) : '',
+            '',
+            oneCur ? _m(amtBy.values.first, amtBy.keys.first) : '',
+            oneCur ? amtBy.keys.first : '',
+          ],
+    note: rows.isEmpty
+        ? ''
+        : 'مجاميع الكميات: ${qtyBy.entries.map((e) => '${e.key}: ${_q(e.value)}').join(' ، ')}   |   مجاميع المبالغ: ${amtBy.entries.map((e) => _m(e.value, e.key) + ' ' + e.key).join(' ، ')}',
+  );
+}
+
+final reportDefs = <RDef>[
+  RDef(
+    'sales_daily',
+    'المبيعات اليومية',
+    'تجارية ومخزنية',
+    _salesItems,
+    filters: {'range', 'cur', 'product'},
+  ),
+  RDef(
+    'sales_monthly',
+    'المبيعات الشهرية',
+    'تجارية ومخزنية',
+    (sv, p) => _salesByPeriod(sv, p, 'sale', 7),
+    filters: {'range', 'cur'},
+  ),
+  RDef(
+    'purch_daily',
+    'المشتريات اليومية',
+    'تجارية ومخزنية',
+    (sv, p) => _salesItems(sv, p, 'purchase'),
+    filters: {'range', 'cur', 'product'},
+  ),
+  RDef(
+    'purch_monthly',
+    'المشتريات الشهرية',
+    'تجارية ومخزنية',
+    (sv, p) => _salesByPeriod(sv, p, 'purchase', 7),
+    filters: {'range', 'cur'},
+  ),
+  RDef(
+    'sales_product',
+    'المبيعات حسب المادة',
+    'تجارية ومخزنية',
+    (sv, p) => _byItem(sv, p, 'sale', 'p.name', 'المادة'),
+  ),
+  RDef(
+    'sales_customer',
+    'المبيعات حسب الزبون',
+    'تجارية ومخزنية',
+    (sv, p) => _byItem(sv, p, 'sale', "COALESCE(c.name,'نقدي')", 'الزبون'),
+  ),
+  RDef(
+    'purch_supplier',
+    'المشتريات حسب المورد',
+    'تجارية ومخزنية',
+    (sv, p) =>
+        _byItem(sv, p, 'purchase', "COALESCE(c.name,'بدون مورد')", 'المورد'),
+  ),
+  RDef('stock_balances', 'أرصدة المواد', 'تجارية ومخزنية', (sv, p) async {
+    final rows = await sv.db.q(
+      "SELECT p.code,p.name,u.name unit,COALESCE(b.qty,0) q,p.min_stock mn FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 AND p.name LIKE ? ORDER BY p.code",
+      [_like(p)],
+    );
+    return RData(
+      ['الرمز', 'المادة', 'الوحدة', 'الرصيد', 'الحد الأدنى', 'الحالة'],
+      [
+        for (final r in rows)
+          [
+            '${r['code']}',
+            '${r['name']}',
+            '${r['unit']}',
+            _q(r['q']),
+            _q(r['mn']),
+            (r['q'] as int) <= (r['mn'] as int) ? 'نقص' : 'جيد',
+          ],
+      ],
+      numeric: {3, 4},
+      note: 'الأرصدة الحالية',
+    );
+  }, filters: {'q'}),
+  RDef('product_moves', 'حركة مادة', 'تجارية ومخزنية', (sv, p) async {
+    final rows = await sv.db.q(
+      "SELECT m.date,p.name,m.type,m.qty_base,m.doc_no,m.notes FROM inventory_movements m JOIN products p ON p.id=m.product_id WHERE p.name LIKE ? AND m.date BETWEEN ? AND ? ORDER BY m.date,m.id",
+      [_like(p), p.from, p.to],
+    );
+    return RData(
+      ['التاريخ', 'المادة', 'النوع', 'الكمية', 'المستند', 'ملاحظات'],
+      [
+        for (final r in rows)
+          [
+            '${r['date']}',
+            '${r['name']}',
+            _mt('${r['type']}'),
+            _q(r['qty_base']),
+            '${r['doc_no'] ?? ''}',
+            '${r['notes'] ?? ''}',
+          ],
+      ],
+      numeric: {3},
+      note: 'اكتب اسم المادة في خانة البحث',
+    );
+  }, filters: {'range', 'q'}),
+  RDef('stock_counts', 'جرد المخزون', 'تجارية ومخزنية', (sv, p) async {
+    final rows = await sv.db.q(
+      "SELECT c.date,c.fiscal_year||'-'||c.number no,pr.name,i.book_qty,i.actual_qty,i.diff_qty,i.diff_value,i.reason FROM stock_count_items i JOIN stock_counts c ON c.id=i.count_id JOIN products pr ON pr.id=i.product_id WHERE c.date BETWEEN ? AND ? AND pr.name LIKE ? ORDER BY c.date DESC,c.id DESC",
+      [p.from, p.to, _like(p)],
+    );
+    return RData(
+      [
+        'التاريخ',
+        'رقم الجرد',
+        'المادة',
+        'الدفتري',
+        'الفعلي',
+        'الفرق',
+        'قيمة الفرق',
+        'السبب',
+      ],
+      [
+        for (final r in rows)
+          [
+            '${r['date']}',
+            '${r['no']}',
+            '${r['name']}',
+            _q(r['book_qty']),
+            _q(r['actual_qty']),
+            _q(r['diff_qty']),
+            _m(r['diff_value']),
+            '${r['reason'] ?? ''}',
+          ],
+      ],
+      numeric: {3, 4, 5, 6},
+    );
+  }, filters: {'range', 'q'}),
+  RDef(
+    'stock_value',
+    'قيمة المخزون',
+    'تجارية ومخزنية',
+    (sv, p) async {
+      final rows = await sv.db.q(
+        "SELECT pr.name,b.qty,b.value_base v FROM stock_balances b JOIN products pr ON pr.id=b.product_id WHERE b.qty<>0 AND pr.name LIKE ? ORDER BY pr.name",
+        [_like(p)],
+      );
+      final base = await sv.accounting.baseCurrency();
+      return RData(
+        ['المادة', 'الرصيد', 'متوسط التكلفة', 'القيمة ($base)'],
+        [
+          for (final r in rows)
+            [
+              '${r['name']}',
+              _q(r['qty']),
+              (r['qty'] as int) > 0
+                  ? Fx.money(
+                      Fx.mulDiv(r['v'] as int, Fx.qScale, r['qty'] as int),
+                      decimals: 4,
+                    )
+                  : '0',
+              _m(r['v']),
+            ],
+        ],
+        numeric: {1, 2, 3},
+        totals: [
+          'الإجمالي',
+          '',
+          '',
+          _m(rows.fold<int>(0, (a, r) => a + (r['v'] as int))),
+        ],
+      );
+    },
+    needs: 'cost.view',
+    filters: {'q'},
+  ),
+  RDef(
+    'product_profit',
+    'ربحية المواد',
+    'تجارية ومخزنية',
+    (sv, p) async {
+      final rows = await sv.db.q(
+        "SELECT pr.name,SUM(i.qty_base) q,SUM(i.line_total*v.rate/10000000000) rev,SUM(i.qty_base*i.unit_cost_base/10000) cost FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN products pr ON pr.id=i.product_id WHERE v.doc_type='sale' AND v.status='posted' AND v.date BETWEEN ? AND ? AND pr.name LIKE ? GROUP BY pr.id ORDER BY (rev-cost) DESC",
+        [p.from, p.to, _like(p)],
+      );
+      int t(String k) => rows.fold<int>(0, (a, r) => a + (r[k] as int));
+      return RData(
+        ['المادة', 'الكمية', 'المبيعات', 'التكلفة', 'الربح', 'الهامش %'],
+        [
+          for (final r in rows)
+            [
+              '${r['name']}',
+              _q(r['q']),
+              _m(r['rev']),
+              _m(r['cost']),
+              _m((r['rev'] as int) - (r['cost'] as int)),
+              (r['rev'] as int) == 0
+                  ? '0'
+                  : Fx.fmt(
+                      Fx.mulDiv(
+                        (r['rev'] as int) - (r['cost'] as int),
+                        100 * Fx.mScale,
+                        r['rev'] as int,
+                      ),
+                      Fx.mScale,
+                      decimals: 1,
+                    ),
+            ],
+        ],
+        numeric: {1, 2, 3, 4, 5},
+        totals: [
+          'الإجمالي',
+          '',
+          _m(t('rev')),
+          _m(t('cost')),
+          _m(t('rev') - t('cost')),
+          '',
+        ],
+        note: 'بالعملة المحاسبية',
+      );
+    },
+    needs: 'profit.view',
+    filters: {'range', 'q'},
+  ),
+];
+
+String _mt(String t) =>
+    const {
+      'opening': 'رصيد افتتاحي',
+      'purchase': 'شراء',
+      'sale': 'بيع',
+      'purchase_return': 'مرتجع شراء',
+      'sale_return': 'مرتجع بيع',
+      'count_gain': 'زيادة جرد',
+      'count_loss': 'نقصان جرد',
+      'waste': 'تلف/هدر',
+      'reversal': 'عكس',
+    }[t] ??
+    t;
+
+Future<RData> _ledger(
+  Services sv,
+  RParams p,
+  String where,
+  List<Object?> args,
+) async {
+  final rows = await sv.db.q(
+    "SELECT e.date,e.source_type st,e.description,a.name acc,l.currency_code cur,l.debit_orig d,l.credit_orig c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE $where AND e.date BETWEEN ? AND ? AND COALESCE(e.description,'') LIKE ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
+    [...args, p.from, p.to, _like(p)],
+  );
+  return RData(
+    ['التاريخ', 'المستند', 'البيان', 'الحساب', 'العملة', 'مدين', 'دائن'],
+    [
+      for (final r in rows)
+        [
+          '${r['date']}',
+          typeLabel('${r['st']}'),
+          '${r['description'] ?? ''}',
+          '${r['acc']}',
+          '${r['cur']}',
+          _m(r['d'], r['cur']),
+          _m(r['c'], r['cur']),
+        ],
+    ],
+    numeric: {5, 6},
+  );
+}
+
+final reportDefs2 = <RDef>[
+  RDef('cash_moves', 'حركة الصندوق', 'مالية', (sv, p) async {
+    final rows = await sv.db.q(
+      "SELECT e.date,c.name box,e.source_type st,e.description,l.currency_code cur,l.debit_orig d,l.credit_orig cr FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ? AND COALESCE(e.description,'') LIKE ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
+      [p.from, p.to, _like(p)],
+    );
+    return RData(
+      ['التاريخ', 'الصندوق', 'المستند', 'البيان', 'العملة', 'وارد', 'صادر'],
+      [
+        for (final r in rows)
+          [
+            '${r['date']}',
+            '${r['box']}',
+            typeLabel('${r['st']}'),
+            '${r['description'] ?? ''}',
+            '${r['cur']}',
+            _m(r['d'], r['cur']),
+            _m(r['cr'], r['cur']),
+          ],
+      ],
+      numeric: {5, 6},
+    );
+  }, needs: 'reports.financial'),
+  RDef(
+    'cash_in_out',
+    'المقبوضات والمدفوعات',
+    'مالية',
+    (sv, p) async {
+      final rows = await sv.db.q(
+        "SELECT c.name box,l.currency_code cur,e.source_type st,SUM(l.debit_orig) din,SUM(l.credit_orig) dout FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ?${_cur(p, 'l.currency_code')} GROUP BY c.id,e.source_type ORDER BY c.id,e.source_type",
+        [p.from, p.to],
+      );
+      return RData(
+        ['الصندوق', 'العملة', 'نوع المستند', 'المقبوضات', 'المدفوعات'],
+        [
+          for (final r in rows)
+            [
+              '${r['box']}',
+              '${r['cur']}',
+              typeLabel('${r['st']}'),
+              _m(r['din'], r['cur']),
+              _m(r['dout'], r['cur']),
+            ],
+        ],
+        numeric: {3, 4},
+      );
+    },
+    needs: 'reports.financial',
+    filters: {'range', 'cur'},
+  ),
+  RDef(
+    'customers_bal',
+    'كشوف حساب الزبائن (الأرصدة)',
+    'مالية',
+    (sv, p) => _partyBalances(sv, p, '1200', true),
+    needs: 'reports.financial',
+    filters: {'range', 'cur', 'q'},
+  ),
+  RDef(
+    'suppliers_bal',
+    'كشوف حساب الموردين (الأرصدة)',
+    'مالية',
+    (sv, p) => _partyBalances(sv, p, '2100', false),
+    needs: 'reports.financial',
+    filters: {'range', 'cur', 'q'},
+  ),
+  RDef(
+    'recv_pay',
+    'الذمم المدينة والدائنة',
+    'مالية',
+    (sv, p) async {
+      final rows = await sv.db.q(
+        "SELECT a.name acc,l.currency_code cur,SUM(l.debit_orig-l.credit_orig) b FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.code IN ('1200','2100')${_cur(p, 'l.currency_code')} GROUP BY a.id,l.currency_code",
+        [],
+      );
+      return RData(
+        ['الحساب', 'العملة', 'الرصيد'],
+        [
+          for (final r in rows)
+            ['${r['acc']}', '${r['cur']}', _m((r['b'] as int).abs(), r['cur'])],
+        ],
+        numeric: {2},
+        note: 'الرصيد الحالي لكل عملة',
+      );
+    },
+    needs: 'reports.financial',
+    filters: {'cur'},
+  ),
+  RDef(
+    'expenses',
+    'المصاريف',
+    'مالية',
+    (sv, p) => _ledger(sv, p, "a.code IN ('5200','5300','5400','5700')", []),
+    needs: 'reports.financial',
+  ),
+  RDef(
+    'pnl',
+    'الأرباح والخسائر',
+    'مالية',
+    (sv, p) async {
+      final rows = await sv.db.q(
+        "SELECT a.code,a.name,a.type,COALESCE(SUM(l.credit_base-l.debit_base),0) v FROM accounts a JOIN journal_lines l ON l.account_id=a.id JOIN journal_entries e ON e.id=l.entry_id WHERE a.type IN ('revenue','expense') AND e.date BETWEEN ? AND ? GROUP BY a.id ORDER BY a.code",
+        [p.from, p.to],
+      );
+      final base = await sv.accounting.baseCurrency();
+      final net = rows.fold<int>(0, (a, r) => a + (r['v'] as int));
+      return RData(
+        ['الحساب', 'النوع', 'المبلغ ($base)'],
+        [
+          for (final r in rows)
+            [
+              '${r['code']} ${r['name']}',
+              r['type'] == 'revenue' ? 'إيراد' : 'مصروف',
+              _m(r['type'] == 'revenue' ? r['v'] : -(r['v'] as int)),
+            ],
+        ],
+        numeric: {2},
+        totals: ['صافي الربح/الخسارة', '', _m(net)],
+        note: 'بالعملة المحاسبية؛ تكلفة البضاعة المباعة ضمن المصاريف',
+      );
+    },
+    needs: 'profit.view',
+    filters: {'range'},
+  ),
+  RDef(
+    'trial',
+    'ميزان المراجعة الداخلي',
+    'مالية',
+    (sv, p) async {
+      final rows = await sv.accounting.trialBalance(from: p.from, to: p.to);
+      final d = rows.fold<int>(0, (a, r) => a + (r['debit'] as int)),
+          c = rows.fold<int>(0, (a, r) => a + (r['credit'] as int));
+      return RData(
+        ['الرمز', 'الحساب', 'مدين', 'دائن'],
+        [
+          for (final r in rows)
+            ['${r['code']}', '${r['name']}', _m(r['debit']), _m(r['credit'])],
+        ],
+        numeric: {2, 3},
+        totals: [
+          '',
+          d == c ? 'الإجمالي (متوازن ✓)' : 'الإجمالي (غير متوازن!)',
+          _m(d),
+          _m(c),
+        ],
+        note: 'بالعملة المحاسبية',
+      );
+    },
+    needs: 'reports.financial',
+    filters: {'range'},
+  ),
+  RDef(
+    'attendance',
+    'دوام العمال',
+    'تشغيلية',
+    (sv, p) async {
+      final rows = await sv.db.q(
+        "SELECT e.name,SUM(a.status='full') f,SUM(a.status='half') h,SUM(a.status='absent') x,SUM(a.overtime_hours) ot,SUM(a.late_hours+a.short_hours) sh FROM attendance a JOIN employees e ON e.id=a.employee_id WHERE a.date BETWEEN ? AND ? AND e.name LIKE ? GROUP BY e.id ORDER BY e.name",
+        [p.from, p.to, _like(p)],
+      );
+      return RData(
+        [
+          'العامل',
+          'أيام كاملة',
+          'نصف يوم',
+          'غياب',
+          'ساعات إضافية',
+          'ساعات ناقصة/تأخير',
+        ],
+        [
+          for (final r in rows)
+            [
+              '${r['name']}',
+              '${r['f']}',
+              '${r['h']}',
+              '${r['x']}',
+              _q(r['ot']),
+              _q(r['sh']),
+            ],
+        ],
+        numeric: {1, 2, 3, 4, 5},
+      );
+    },
+    needs: 'employees:view',
+    filters: {'range', 'q'},
+  ),
+  RDef(
+    'wages',
+    'الأجور والسلف',
+    'تشغيلية',
+    (sv, p) async {
+      final rows = await sv.db.q(
+        "SELECT e.name,v.currency_code cur,v.start_date,v.end_date,v.earned,v.advance_deducted,v.net FROM payroll_entries v JOIN employees e ON e.id=v.employee_id WHERE v.status='posted' AND v.end_date BETWEEN ? AND ? AND e.name LIKE ?${_cur(p, 'v.currency_code')} ORDER BY v.end_date DESC",
+        [p.from, p.to, _like(p)],
+      );
+      return RData(
+        ['العامل', 'الفترة', 'العملة', 'المستحق', 'السلف المخصومة', 'الصافي'],
+        [
+          for (final r in rows)
+            [
+              '${r['name']}',
+              '${r['start_date']} → ${r['end_date']}',
+              '${r['cur']}',
+              _m(r['earned'], r['cur']),
+              _m(r['advance_deducted'], r['cur']),
+              _m(r['net'], r['cur']),
+            ],
+        ],
+        numeric: {3, 4, 5},
+      );
+    },
+    needs: 'payroll:view',
+    filters: {'range', 'cur', 'q'},
+  ),
+  RDef(
+    'trips_trailer',
+    'نقلات التريلا',
+    'تشغيلية',
+    (sv, p) => _trips(sv, p, 'inbound'),
+    needs: 'equipment:view',
+  ),
+  RDef(
+    'trips_tractor',
+    'نقلات الجرار',
+    'تشغيلية',
+    (sv, p) => _trips(sv, p, 'outbound'),
+    needs: 'equipment:view',
+  ),
+  RDef(
+    'rental_hours',
+    'ساعات تأجير التركس',
+    'تشغيلية',
+    (sv, p) async {
+      final rows = await sv.db.q(
+        "SELECT r.date,e.name en,COALESCE(c.name,'نقدي') party,r.site,r.hours,r.hour_rate,r.currency_code cur,r.total,r.paid FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id WHERE r.status='posted' AND r.date BETWEEN ? AND ? AND COALESCE(c.name,'نقدي') LIKE ?${_cur(p, 'r.currency_code')} ORDER BY r.date DESC",
+        [p.from, p.to, _like(p)],
+      );
+      return RData(
+        [
+          'التاريخ',
+          'الآلية',
+          'الزبون',
+          'الموقع',
+          'الساعات',
+          'السعر',
+          'العملة',
+          'الإجمالي',
+          'المدفوع',
+        ],
+        [
+          for (final r in rows)
+            [
+              '${r['date']}',
+              '${r['en']}',
+              '${r['party']}',
+              '${r['site'] ?? ''}',
+              _q(r['hours']),
+              _m(r['hour_rate'], r['cur']),
+              '${r['cur']}',
+              _m(r['total'], r['cur']),
+              _m(r['paid'], r['cur']),
+            ],
+        ],
+        numeric: {4, 5, 7, 8},
+        totals: [
+          'الإجمالي',
+          '',
+          '',
+          '',
+          _q(rows.fold<int>(0, (a, r) => a + (r['hours'] as int))),
+          '',
+          '',
+          '',
+          '',
+        ],
+      );
+    },
+    needs: 'equipment:view',
+    filters: {'range', 'cur', 'q'},
+  ),
+  RDef(
+    'equip_expenses',
+    'مصاريف كل آلية',
+    'تشغيلية',
+    (sv, p) async {
+      final rows = await sv.db.q(
+        "SELECT e.name,x.kind,x.currency_code cur,SUM(x.amount) amt,SUM(x.liters) lit FROM equipment_expenses x JOIN equipment e ON e.id=x.equipment_id WHERE x.status='posted' AND x.date BETWEEN ? AND ? AND e.name LIKE ?${_cur(p, 'x.currency_code')} GROUP BY e.id,x.kind,x.currency_code ORDER BY e.name",
+        [p.from, p.to, _like(p)],
+      );
+      return RData(
+        ['الآلية', 'النوع', 'العملة', 'المبلغ', 'الليترات'],
+        [
+          for (final r in rows)
+            [
+              '${r['name']}',
+              const {
+                    'fuel': 'مازوت',
+                    'oil': 'زيوت',
+                    'maintenance': 'صيانة',
+                    'parts': 'قطع غيار',
+                    'other': 'أخرى',
+                  }['${r['kind']}'] ??
+                  '${r['kind']}',
+              '${r['cur']}',
+              _m(r['amt'], r['cur']),
+              _q(r['lit']),
+            ],
+        ],
+        numeric: {3, 4},
+      );
+    },
+    needs: 'equipment:view',
+    filters: {'range', 'cur', 'q'},
+  ),
+  RDef(
+    'equip_profit',
+    'ربحية الآليات',
+    'تشغيلية',
+    (sv, p) async {
+      final rows = await sv.db.q(
+        "SELECT e.name,COALESCE(SUM(CASE WHEN a.code='4300' THEN l.credit_base-l.debit_base END),0) rev,COALESCE(SUM(CASE WHEN a.code='5300' THEN l.debit_base-l.credit_base END),0) exp FROM equipment e JOIN journal_lines l ON l.equipment_id=e.id JOIN accounts a ON a.id=l.account_id JOIN journal_entries j ON j.id=l.entry_id WHERE a.code IN ('4300','5300') AND j.date BETWEEN ? AND ? AND e.name LIKE ? GROUP BY e.id ORDER BY e.name",
+        [p.from, p.to, _like(p)],
+      );
+      return RData(
+        ['الآلية', 'الإيرادات', 'المصاريف', 'الربح'],
+        [
+          for (final r in rows)
+            [
+              '${r['name']}',
+              _m(r['rev']),
+              _m(r['exp']),
+              _m((r['rev'] as int) - (r['exp'] as int)),
+            ],
+        ],
+        numeric: {1, 2, 3},
+        note: 'بالعملة المحاسبية',
+      );
+    },
+    needs: 'profit.view',
+    filters: {'range', 'q'},
+  ),
+];
+
+Future<RData> _trips(Services sv, RParams p, String kind) async {
+  final rows = await sv.db.q(
+    "SELECT t.date,e.name en,t.quarry,pr.name pn,t.trips_count n,t.qty_actual q,t.trip_cost c,t.currency_code cur,t.driver FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products pr ON pr.id=t.product_id WHERE t.kind=? AND t.date BETWEEN ? AND ? AND (COALESCE(pr.name,'') LIKE ? OR COALESCE(t.quarry,'') LIKE ?) ORDER BY t.date DESC",
+    [kind, p.from, p.to, _like(p), _like(p)],
+  );
+  return RData(
+    [
+      'التاريخ',
+      'الآلية',
+      'المقلع',
+      'المادة',
+      'النقلات',
+      'الكمية',
+      'تكلفة النقلة',
+      'السائق',
+    ],
+    [
+      for (final r in rows)
+        [
+          '${r['date']}',
+          '${r['en']}',
+          '${r['quarry'] ?? ''}',
+          '${r['pn'] ?? ''}',
+          '${r['n']}',
+          _q(r['q']),
+          _m(r['c'], r['cur']),
+          '${r['driver'] ?? ''}',
+        ],
+    ],
+    numeric: {4, 5, 6},
+    totals: [
+      'الإجمالي',
+      '',
+      '',
+      '',
+      '${rows.fold<int>(0, (a, r) => a + (r['n'] as int))}',
+      _q(rows.fold<int>(0, (a, r) => a + (r['q'] as int))),
+      '',
+      '',
+    ],
+  );
+}

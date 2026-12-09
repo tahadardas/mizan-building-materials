@@ -1,0 +1,801 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../app/providers.dart';
+import '../../app/theme.dart';
+import '../../core/accounting/trading_service.dart';
+import '../../core/accounting/accounting_service.dart';
+import '../../core/fixed.dart';
+import '../../core/printing/export_service.dart';
+import '../../core/widgets/common.dart';
+import '../../core/widgets/fields.dart';
+import 'invoice_doc.dart';
+
+/// New invoice form (sale / purchase / returns). Existing documents open in view mode.
+Future<bool?> showInvoiceDialog(
+  BuildContext c,
+  String docType, {
+  int? originalInvoiceId,
+  int? viewId,
+}) => showDialog<bool>(
+  context: c,
+  barrierDismissible: false,
+  builder: (_) => InvoiceDialog(
+    docType,
+    originalInvoiceId: originalInvoiceId,
+    viewId: viewId,
+  ),
+);
+
+class _Line {
+  _Line({
+    this.productId,
+    this.unitId,
+    String qty = '',
+    String price = '',
+    this.originalItemId,
+    this.maxQty,
+  }) : qty = TextEditingController(text: qty),
+       price = TextEditingController(text: price);
+  int? productId, unitId, originalItemId;
+  int? maxQty;
+  final TextEditingController qty, price;
+  List<Opt> units = [];
+  String stock = '';
+}
+
+class InvoiceDialog extends ConsumerStatefulWidget {
+  const InvoiceDialog(
+    this.docType, {
+    super.key,
+    this.originalInvoiceId,
+    this.viewId,
+  });
+  final String docType;
+  final int? originalInvoiceId, viewId;
+  @override
+  ConsumerState<InvoiceDialog> createState() => _S();
+}
+
+class _S extends ConsumerState<InvoiceDialog> {
+  final date = TextEditingController(text: today()),
+      rate = TextEditingController(text: '1'),
+      suppRef = TextEditingController(),
+      discount = TextEditingController(),
+      transport = TextEditingController(),
+      paid = TextEditingController(),
+      notes = TextEditingController(),
+      freightPaid = TextEditingController();
+  final key = 'inv-${DateTime.now().microsecondsSinceEpoch}';
+  List<Opt> products = [], contacts = [], boxes = [], equips = [];
+  List<DRow> currencies = [];
+  String cur = 'USD',
+      base = 'USD',
+      transportMode = 'none',
+      freightMode = 'none',
+      alloc = 'value';
+  int? contactId, boxId, carrierId, equipId;
+  bool wholesale = false, loading = true, busy = false;
+  final lines = <_Line>[];
+  DRow? original;
+
+  bool get isSale => widget.docType.startsWith('sale');
+  bool get isReturn => widget.docType.endsWith('return');
+  String get module => isSale ? 'sales' : 'purchases';
+  int get dec =>
+      (currencies.where((c) => c['code'] == cur).firstOrNull?['decimals']
+          as int?) ??
+      2;
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  Future<void> _init() async {
+    final sv = ref.read(servicesProvider);
+    final db = sv.db;
+    base = await sv.accounting.baseCurrency();
+    currencies = await db.q(
+      'SELECT * FROM currencies WHERE active=1 ORDER BY is_base DESC',
+    );
+    cur = base;
+    products = (await db.q(
+      'SELECT p.id,p.name,p.code FROM products p WHERE p.active=1 ORDER BY p.name',
+    )).map((r) => Opt(r['id']!, '${r['name']}  (${r['code']})')).toList();
+    contacts = (await db.q(
+      'SELECT id,name,code FROM contacts WHERE active=1 AND ${isSale ? 'is_customer=1' : 'is_supplier=1'} ORDER BY name',
+    )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
+    boxes = (await db.q(
+      'SELECT id,name,currency_code FROM cashboxes WHERE active=1 ORDER BY id',
+    )).map((r) => Opt(r['id']!, '${r['name']}', r['currency_code'])).toList();
+    equips = (await db.q(
+      'SELECT id,name FROM equipment WHERE active=1 ORDER BY id',
+    )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
+    if (!isSale) {
+      final all = (await db.q(
+        'SELECT id,name FROM contacts WHERE active=1 ORDER BY name',
+      )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
+      carriers = all;
+    }
+    if (isReturn && widget.originalInvoiceId != null)
+      await _loadOriginal(widget.originalInvoiceId!);
+    await _onCur(cur);
+    if (!isReturn) lines.add(_Line());
+    if (mounted) setState(() => loading = false);
+  }
+
+  List<Opt> carriers = [];
+
+  Future<void> _loadOriginal(int id) async {
+    final db = ref.read(servicesProvider).db;
+    original = await db.q1(
+      'SELECT v.*, c.name party FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.id=?',
+      [id],
+    );
+    if (original == null) return;
+    cur = original!['currency_code'] as String;
+    contactId = original!['contact_id'] as int?;
+    rate.text = Fx.fmt(
+      original!['rate'] as int,
+      Fx.rScale,
+      trim: true,
+    ).replaceAll(',', '');
+    final items = await db.q(
+      "SELECT i.*, (i.qty_base - COALESCE((SELECT SUM(r.qty_base) FROM invoice_items r JOIN invoices rv ON rv.id=r.invoice_id WHERE r.original_item_id=i.id AND rv.status='posted'),0)) remaining_base, u.name uname FROM invoice_items i JOIN units u ON u.id=i.unit_id WHERE i.invoice_id=? ORDER BY i.id",
+      [id],
+    );
+    for (final it in items) {
+      final remBase = it['remaining_base'] as int;
+      if (remBase <= 0) continue;
+      final maxQty = Fx.mulDiv(remBase, Fx.fScale, it['factor'] as int);
+      final l = _Line(
+        productId: it['product_id'] as int,
+        unitId: it['unit_id'] as int,
+        price: Fx.fmt(
+          it['unit_price'] as int,
+          Fx.mScale,
+          trim: true,
+        ).replaceAll(',', ''),
+        originalItemId: it['id'] as int,
+        maxQty: maxQty,
+      );
+      l.units = [Opt(it['unit_id']!, '${it['uname']}')];
+      lines.add(l);
+    }
+    if (original!['contact_id'] == null) paid.text = '';
+  }
+
+  Future<void> _onCur(String c) async {
+    final sv = ref.read(servicesProvider);
+    cur = c;
+    if (c == base) {
+      rate.text = '1';
+    } else if (original == null) {
+      final r = await sv.currency.latestRate(c);
+      rate.text = r == null
+          ? ''
+          : Fx.fmt(r, Fx.rScale, trim: true).replaceAll(',', '');
+    }
+    final bs = boxes.where((b) => b.extra == c).toList();
+    boxId = bs.isEmpty ? null : bs.first.id as int;
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _onProduct(_Line l, Opt? o) async {
+    final db = ref.read(servicesProvider).db;
+    l.productId = o?.id as int?;
+    l.units = [];
+    l.unitId = null;
+    if (o == null) {
+      setState(() {});
+      return;
+    }
+    final us = await db.q(
+      'SELECT pu.unit_id, u.name, pu.can_buy, pu.can_sell, p.base_unit_id FROM product_units pu JOIN units u ON u.id=pu.unit_id JOIN products p ON p.id=pu.product_id WHERE pu.product_id=? AND ${widget.docType == 'sale' ? 'pu.can_sell=1' : 'pu.can_buy=1'} ORDER BY pu.id',
+      [l.productId],
+    );
+    l.units = us.map((r) => Opt(r['unit_id']!, '${r['name']}')).toList();
+    if (us.isNotEmpty) {
+      l.unitId =
+          (us.where((r) => r['unit_id'] == r['base_unit_id']).firstOrNull ??
+                  us.first)['unit_id']
+              as int;
+    }
+    await _refreshPrice(l);
+    final b = await ref.read(servicesProvider).inventory.balance(l.productId!);
+    final bu = await db.q1(
+      'SELECT u.name FROM products p JOIN units u ON u.id=p.base_unit_id WHERE p.id=?',
+      [l.productId],
+    );
+    l.stock = 'المتوفر: ${Fx.qty(b.qty)} ${bu?['name'] ?? ''}';
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _refreshPrice(_Line l) async {
+    if (!isSale || isReturn || l.productId == null || l.unitId == null) return;
+    final r = await ref.read(servicesProvider).db.q1(
+      'SELECT price FROM product_prices WHERE product_id=? AND unit_id=? AND currency_code=? AND kind=?',
+      [l.productId, l.unitId, cur, wholesale ? 'wholesale' : 'retail'],
+    );
+    if (r != null)
+      l.price.text = Fx.fmt(
+        r['price'] as int,
+        Fx.mScale,
+        trim: true,
+      ).replaceAll(',', '');
+  }
+
+  int _lineTotal(_Line l) =>
+      Fx.roundMoney(Fx.lineTotal(qtyOf(l.qty), moneyOf(l.price)), dec);
+  int get subtotal => lines.fold(0, (a, l) => a + _lineTotal(l));
+  int get discountV {
+    if (isReturn && original != null) {
+      final os = original!['subtotal'] as int;
+      return os == 0
+          ? 0
+          : Fx.roundMoney(
+              Fx.mulDiv(original!['discount'] as int, subtotal, os),
+              dec,
+            );
+    }
+    return moneyOf(discount);
+  }
+
+  int get transportV => moneyOf(transport);
+  int get total =>
+      subtotal -
+      discountV +
+      (widget.docType == 'sale' && transportMode == 'separate'
+          ? transportV
+          : 0);
+  int get remaining => total - moneyOf(paid);
+
+  InvoiceInput _input() {
+    final ls = lines.where((l) => qtyOf(l.qty) > 0).toList();
+    for (final l in ls) {
+      if (l.productId == null || l.unitId == null)
+        throw AppException('أكمل بيانات المادة والوحدة في جميع البنود');
+      if (l.maxQty != null && qtyOf(l.qty) > l.maxQty!)
+        throw AppException('كمية المرتجع تتجاوز المتبقي القابل للإرجاع');
+    }
+    final r = cur == base ? Fx.rScale : rateOf(rate);
+    if (r <= 0) throw AppException('أدخل سعر الصرف');
+    return InvoiceInput(
+      docType: widget.docType,
+      date: date.text.trim(),
+      currency: cur,
+      rate: r,
+      contactId: contactId,
+      supplierRef: suppRef.text.trim().isEmpty ? null : suppRef.text.trim(),
+      discount: discountV,
+      transportMode: widget.docType == 'sale' ? transportMode : 'none',
+      transportAmount: widget.docType == 'sale' ? transportV : 0,
+      paid: moneyOf(paid),
+      cashboxId: boxId,
+      notes: notes.text.trim().isEmpty ? null : notes.text.trim(),
+      freightMode: widget.docType == 'purchase' ? freightMode : 'none',
+      freightAmount: widget.docType == 'purchase' && freightMode != 'none'
+          ? transportV
+          : 0,
+      freightCarrierId: carrierId,
+      freightPaid: widget.docType == 'purchase' && freightMode == 'external'
+          ? moneyOf(freightPaid)
+          : 0,
+      freightEquipmentId: equipId,
+      allocMethod: alloc,
+      originalInvoiceId: widget.originalInvoiceId,
+      requestKey: key,
+      items: [
+        for (final l in ls)
+          ItemInput(
+            productId: l.productId!,
+            unitId: l.unitId!,
+            qty: qtyOf(l.qty),
+            unitPrice: moneyOf(l.price),
+            originalItemId: l.originalItemId,
+          ),
+      ],
+    );
+  }
+
+  Future<void> _save({bool post = true, bool print = false}) async {
+    if (busy) return;
+    setState(() => busy = true);
+    final sv = ref.read(servicesProvider);
+    int? id;
+    final ok = await guard(context, () async {
+      final inp = _input();
+      id = post
+          ? await sv.trading.saveAndPost(inp)
+          : await sv.trading.saveDraft(inp);
+    }, ok: post ? 'تم ترحيل المستند' : 'تم حفظ المسودة');
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (!ok) return;
+    ref.read(tickProvider.notifier).bump();
+    if (print && id != null) {
+      await ExportService.print(await invoiceDoc(sv, id!));
+    }
+    if (mounted) Navigator.pop(context, true);
+  }
+
+  Future<void> _fillFromTrips() async {
+    if (equipId == null) {
+      toast(context, 'اختر الآلية أولاً', error: true);
+      return;
+    }
+    final v = await ref
+        .read(servicesProvider)
+        .equipment
+        .unallocatedTripCost(equipId!, cur, date.text);
+    transport.text = Fx.fmt(v, Fx.mScale, trim: true).replaceAll(',', '');
+    setState(() {});
+  }
+
+  Widget _lineRow(int i) {
+    final l = lines[i];
+    final pname =
+        products.where((p) => p.id == l.productId).firstOrNull?.label ?? '';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 26,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text('${i + 1}'),
+            ),
+          ),
+          Expanded(
+            flex: 4,
+            child: isReturn
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(pname),
+                  )
+                : Picker(
+                    label: 'المادة',
+                    options: products,
+                    value: l.productId,
+                    autofocus: i == 0 && lines.length == 1,
+                    onChanged: (o) => _onProduct(l, o),
+                  ),
+          ),
+          gap(6),
+          SizedBox(
+            width: 120,
+            child: isReturn
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(l.units.firstOrNull?.label ?? ''),
+                  )
+                : DD(
+                    label: 'الوحدة',
+                    options: l.units,
+                    value: l.unitId,
+                    onChanged: (v) async {
+                      l.unitId = v as int?;
+                      await _refreshPrice(l);
+                      setState(() {});
+                    },
+                  ),
+          ),
+          gap(6),
+          SizedBox(
+            width: 110,
+            child: TF(
+              l.qty,
+              isReturn ? 'الكمية (≤${Fx.qty(l.maxQty ?? 0)})' : 'الكمية',
+              num: true,
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
+          gap(6),
+          SizedBox(
+            width: 110,
+            child: TF(
+              l.price,
+              'السعر',
+              num: true,
+              readOnly: isReturn,
+              onChanged: (_) => setState(() {}),
+              onSubmit: () {
+                if (!isReturn && i == lines.length - 1 && qtyOf(l.qty) > 0)
+                  setState(() => lines.add(_Line()));
+                FocusScope.of(context).nextFocus();
+              },
+            ),
+          ),
+          gap(6),
+          SizedBox(
+            width: 110,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Text(
+                  fmtMoney(_lineTotal(l), cur),
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 36,
+            child: isReturn
+                ? null
+                : IconButton(
+                    onPressed: lines.length > 1
+                        ? () => setState(() => lines.removeAt(i))
+                        : null,
+                    icon: const Icon(Icons.close, size: 18, color: C.danger),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final titleType = typeLabel(widget.docType);
+    final isPurchase = widget.docType == 'purchase';
+    final cashBoxes = boxes.where((b) => b.extra == cur).toList();
+    final canCost = ref.watch(sessionProvider)!.canSeeCost;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
+            _save(),
+        const SingleActivator(LogicalKeyboardKey.keyP, control: true): () =>
+            _save(print: true),
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.pop(context),
+      },
+      child: Dialog(
+        insetPadding: const EdgeInsets.all(16),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1060, maxHeight: 700),
+          child: loading
+              ? const SizedBox(
+                  height: 200,
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              : Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            '$titleType جديد${original != null ? ' - على الفاتورة ${docNo(original!)}' : ''}',
+                            style: const TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                              color: C.primary,
+                            ),
+                          ),
+                          const Spacer(),
+                          if (isSale && !isReturn)
+                            FilterChip(
+                              label: const Text('سعر الجملة'),
+                              selected: wholesale,
+                              onSelected: (v) async {
+                                wholesale = v;
+                                for (final l in lines) {
+                                  await _refreshPrice(l);
+                                }
+                                setState(() {});
+                              },
+                            ),
+                        ],
+                      ),
+                      gap(10),
+                      Row(
+                        children: [
+                          Expanded(child: DateF(date, 'التاريخ')),
+                          gap(),
+                          Expanded(
+                            flex: 2,
+                            child: isReturn
+                                ? InputDecorator(
+                                    decoration: InputDecoration(
+                                      labelText: isSale ? 'الزبون' : 'المورد',
+                                    ),
+                                    child: Text(
+                                      original?['party']?.toString() ?? 'نقدي',
+                                    ),
+                                  )
+                                : Picker(
+                                    label: isSale
+                                        ? 'الزبون (اتركه فارغاً: نقدي)'
+                                        : 'المورد',
+                                    options: contacts,
+                                    value: contactId,
+                                    onChanged: (o) => setState(
+                                      () => contactId = o?.id as int?,
+                                    ),
+                                  ),
+                          ),
+                          gap(),
+                          SizedBox(
+                            width: 110,
+                            child: IgnorePointer(
+                              ignoring: isReturn,
+                              child: DD(
+                                label: 'العملة',
+                                options: [
+                                  for (final c in currencies)
+                                    Opt(c['code']!, '${c['code']}'),
+                                ],
+                                value: cur,
+                                onChanged: (v) => _onCur(v as String),
+                              ),
+                            ),
+                          ),
+                          if (cur != base) ...[
+                            gap(),
+                            SizedBox(
+                              width: 130,
+                              child: TF(
+                                rate,
+                                'سعر الصرف (${base}/$cur)',
+                                num: true,
+                                readOnly: isReturn,
+                              ),
+                            ),
+                          ],
+                          if (isPurchase) ...[
+                            gap(),
+                            SizedBox(
+                              width: 130,
+                              child: TF(suppRef, 'رقم وصل المورد'),
+                            ),
+                          ],
+                        ],
+                      ),
+                      gap(10),
+                      Expanded(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: C.bg,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          padding: const EdgeInsets.all(8),
+                          child: ListView(
+                            children: [
+                              for (var i = 0; i < lines.length; i++)
+                                _lineRow(i),
+                              if (!isReturn)
+                                TextButton.icon(
+                                  onPressed: () =>
+                                      setState(() => lines.add(_Line())),
+                                  icon: const Icon(Icons.add),
+                                  label: const Text('إضافة بند'),
+                                ),
+                              for (final l
+                                  in lines
+                                      .where(
+                                        (l) => l.stock.isNotEmpty && !isReturn,
+                                      )
+                                      .take(3))
+                                Text(
+                                  '${products.where((p) => p.id == l.productId).firstOrNull?.label.split('  ').first}: ${l.stock}',
+                                  style: const TextStyle(
+                                    color: C.muted,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      gap(8),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (!isReturn)
+                            SizedBox(
+                              width: 120,
+                              child: TF(
+                                discount,
+                                'الخصم',
+                                num: true,
+                                onChanged: (_) => setState(() {}),
+                              ),
+                            ),
+                          if (widget.docType == 'sale') ...[
+                            SizedBox(
+                              width: 190,
+                              child: DD(
+                                label: 'النقل للزبون',
+                                options: const [
+                                  Opt('none', 'بدون نقل'),
+                                  Opt('included', 'مشمول بالسعر'),
+                                  Opt('separate', 'أجرة منفصلة'),
+                                ],
+                                value: transportMode,
+                                onChanged: (v) =>
+                                    setState(() => transportMode = v as String),
+                              ),
+                            ),
+                            if (transportMode == 'separate')
+                              SizedBox(
+                                width: 120,
+                                child: TF(
+                                  transport,
+                                  'أجرة النقل',
+                                  num: true,
+                                  onChanged: (_) => setState(() {}),
+                                ),
+                              ),
+                          ],
+                          if (isPurchase && !isReturn) ...[
+                            SizedBox(
+                              width: 190,
+                              child: DD(
+                                label: 'نقل المشتريات',
+                                options: const [
+                                  Opt('none', 'بدون'),
+                                  Opt('own', 'تريلا المركز'),
+                                  Opt('external', 'متعهد خارجي'),
+                                ],
+                                value: freightMode,
+                                onChanged: (v) =>
+                                    setState(() => freightMode = v as String),
+                              ),
+                            ),
+                            if (freightMode != 'none')
+                              SizedBox(
+                                width: 120,
+                                child: TF(
+                                  transport,
+                                  'أجرة النقل',
+                                  num: true,
+                                  onChanged: (_) => setState(() {}),
+                                ),
+                              ),
+                            if (freightMode == 'own') ...[
+                              SizedBox(
+                                width: 150,
+                                child: DD(
+                                  label: 'الآلية',
+                                  options: equips,
+                                  value: equipId,
+                                  onChanged: (v) =>
+                                      setState(() => equipId = v as int?),
+                                ),
+                              ),
+                              OutlinedButton(
+                                onPressed: _fillFromTrips,
+                                child: const Text('احتساب من النقلات'),
+                              ),
+                            ],
+                            if (freightMode == 'external') ...[
+                              SizedBox(
+                                width: 180,
+                                child: Picker(
+                                  label: 'الناقل',
+                                  options: carriers,
+                                  value: carrierId,
+                                  onChanged: (o) => carrierId = o?.id as int?,
+                                ),
+                              ),
+                              SizedBox(
+                                width: 120,
+                                child: TF(
+                                  freightPaid,
+                                  'المدفوع للناقل',
+                                  num: true,
+                                ),
+                              ),
+                            ],
+                            if (freightMode != 'none')
+                              SizedBox(
+                                width: 150,
+                                child: DD(
+                                  label: 'توزيع النقل',
+                                  options: const [
+                                    Opt('value', 'حسب القيمة'),
+                                    Opt('qty', 'حسب الكمية'),
+                                  ],
+                                  value: alloc,
+                                  onChanged: (v) =>
+                                      setState(() => alloc = v as String),
+                                ),
+                              ),
+                          ],
+                        ],
+                      ),
+                      gap(8),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 130,
+                            child: TF(
+                              paid,
+                              isReturn
+                                  ? (isSale ? 'المسترد نقداً' : 'المقبوض نقداً')
+                                  : (isSale ? 'المقبوض' : 'المدفوع'),
+                              num: true,
+                              onChanged: (_) => setState(() {}),
+                            ),
+                          ),
+                          gap(),
+                          SizedBox(
+                            width: 180,
+                            child: DD(
+                              label: 'الصندوق',
+                              options: cashBoxes,
+                              value: boxId,
+                              onChanged: (v) =>
+                                  setState(() => boxId = v as int?),
+                            ),
+                          ),
+                          gap(),
+                          Expanded(child: TF(notes, 'ملاحظات')),
+                          gap(16),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                'الإجمالي: ${fmtMoney(total, cur)} $cur',
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  color: C.primary,
+                                ),
+                              ),
+                              Text(
+                                'المتبقي: ${fmtMoney(remaining, cur)}',
+                                style: TextStyle(
+                                  color: remaining > 0 ? C.danger : C.success,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              if (isSale && canCost) const SizedBox.shrink(),
+                            ],
+                          ),
+                        ],
+                      ),
+                      gap(8),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: busy ? null : () => _save(),
+                            icon: const Icon(Icons.check),
+                            label: const Text('حفظ وترحيل (Ctrl+S)'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: busy ? null : () => _save(print: true),
+                            icon: const Icon(Icons.print),
+                            label: const Text('حفظ وطباعة (Ctrl+P)'),
+                          ),
+                          OutlinedButton(
+                            onPressed: busy ? null : () => _save(post: false),
+                            child: const Text('حفظ كمسودة'),
+                          ),
+                          OutlinedButton(
+                            onPressed: () => Navigator.pop(context),
+                            child: const Text('إغلاق (Esc)'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}

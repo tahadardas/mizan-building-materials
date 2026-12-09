@@ -7400,8 +7400,8 @@ class JournalLines extends Table with TableInfo<JournalLines, JournalLine> {
     false,
     type: DriftSqlType.int,
     requiredDuringInsert: false,
-    $customConstraints: 'NOT NULL DEFAULT 1000000',
-    defaultValue: const CustomExpression('1000000'),
+    $customConstraints: 'NOT NULL DEFAULT 10000000000',
+    defaultValue: const CustomExpression('10000000000'),
   );
   static const VerificationMeta _contactIdMeta = const VerificationMeta(
     'contactId',
@@ -8191,8 +8191,8 @@ class Invoices extends Table with TableInfo<Invoices, Invoice> {
     false,
     type: DriftSqlType.int,
     requiredDuringInsert: false,
-    $customConstraints: 'NOT NULL DEFAULT 1000000 CHECK (rate > 0)',
-    defaultValue: const CustomExpression('1000000'),
+    $customConstraints: 'NOT NULL DEFAULT 10000000000 CHECK (rate > 0)',
+    defaultValue: const CustomExpression('10000000000'),
   );
   static const VerificationMeta _supplierRefMeta = const VerificationMeta(
     'supplierRef',
@@ -12490,8 +12490,8 @@ class Vouchers extends Table with TableInfo<Vouchers, Voucher> {
     false,
     type: DriftSqlType.int,
     requiredDuringInsert: false,
-    $customConstraints: 'NOT NULL DEFAULT 1000000 CHECK (rate > 0)',
-    defaultValue: const CustomExpression('1000000'),
+    $customConstraints: 'NOT NULL DEFAULT 10000000000 CHECK (rate > 0)',
+    defaultValue: const CustomExpression('10000000000'),
   );
   static const VerificationMeta _contactIdMeta = const VerificationMeta(
     'contactId',
@@ -12567,8 +12567,8 @@ class Vouchers extends Table with TableInfo<Vouchers, Voucher> {
     false,
     type: DriftSqlType.int,
     requiredDuringInsert: false,
-    $customConstraints: 'NOT NULL DEFAULT 1000000',
-    defaultValue: const CustomExpression('1000000'),
+    $customConstraints: 'NOT NULL DEFAULT 10000000000',
+    defaultValue: const CustomExpression('10000000000'),
   );
   static const VerificationMeta _debtCurrencyMeta = const VerificationMeta(
     'debtCurrency',
@@ -12602,8 +12602,8 @@ class Vouchers extends Table with TableInfo<Vouchers, Voucher> {
     false,
     type: DriftSqlType.int,
     requiredDuringInsert: false,
-    $customConstraints: 'NOT NULL DEFAULT 1000000',
-    defaultValue: const CustomExpression('1000000'),
+    $customConstraints: 'NOT NULL DEFAULT 10000000000',
+    defaultValue: const CustomExpression('10000000000'),
   );
   static const VerificationMeta _directionMeta = const VerificationMeta(
     'direction',
@@ -16044,8 +16044,8 @@ class PayrollEntries extends Table
     false,
     type: DriftSqlType.int,
     requiredDuringInsert: false,
-    $customConstraints: 'NOT NULL DEFAULT 1000000',
-    defaultValue: const CustomExpression('1000000'),
+    $customConstraints: 'NOT NULL DEFAULT 10000000000',
+    defaultValue: const CustomExpression('10000000000'),
   );
   static const VerificationMeta _paySystemMeta = const VerificationMeta(
     'paySystem',
@@ -19671,8 +19671,8 @@ class EquipmentExpenses extends Table
     false,
     type: DriftSqlType.int,
     requiredDuringInsert: false,
-    $customConstraints: 'NOT NULL DEFAULT 1000000',
-    defaultValue: const CustomExpression('1000000'),
+    $customConstraints: 'NOT NULL DEFAULT 10000000000',
+    defaultValue: const CustomExpression('10000000000'),
   );
   static const VerificationMeta _paymentMeta = const VerificationMeta(
     'payment',
@@ -20570,8 +20570,8 @@ class EquipmentRentals extends Table
     false,
     type: DriftSqlType.int,
     requiredDuringInsert: false,
-    $customConstraints: 'NOT NULL DEFAULT 1000000',
-    defaultValue: const CustomExpression('1000000'),
+    $customConstraints: 'NOT NULL DEFAULT 10000000000',
+    defaultValue: const CustomExpression('10000000000'),
   );
   static const VerificationMeta _totalMeta = const VerificationMeta('total');
   late final GeneratedColumn<int> total = GeneratedColumn<int>(

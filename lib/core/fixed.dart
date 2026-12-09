@@ -5,7 +5,7 @@ library;
 class Fx {
   static const int mScale = 10000;
   static const int qScale = 10000;
-  static const int rScale = 1000000;
+  static const int rScale = 10000000000;
   static const int fScale = 100000000;
 
   /// a*b/div rounded half away from zero (BigInt, overflow safe).
@@ -85,7 +85,8 @@ class Fx {
       frac = frac.substring(0, digits);
     }
     frac = frac.padRight(digits, '0');
-    var v = whole * BigInt.from(scale) +
+    var v =
+        whole * BigInt.from(scale) +
         (frac.isEmpty ? BigInt.zero : BigInt.parse(frac));
     if (roundUp) v += BigInt.one;
     final r = v.toInt();

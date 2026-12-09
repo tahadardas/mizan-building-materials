@@ -1,0 +1,68 @@
+import 'package:flutter/material.dart';
+
+class C {
+  static const primary = Color(0xFF164E63);
+  static const secondary = Color(0xFF168397);
+  static const bg = Color(0xFFF1F5F9);
+  static const surface = Colors.white;
+  static const text = Color(0xFF1E293B);
+  static const success = Color(0xFF15803D);
+  static const danger = Color(0xFFDC2626);
+  static const muted = Color(0xFF64748B);
+  static const line = Color(0xFFE2E8F0);
+  static const stripe = Color(0xFFF8FAFC);
+}
+
+ThemeData buildTheme() {
+  final scheme = ColorScheme.fromSeed(
+    seedColor: C.primary,
+    primary: C.primary,
+    secondary: C.secondary,
+    surface: C.surface,
+    error: C.danger,
+  );
+  const radius = BorderRadius.all(Radius.circular(6));
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: scheme,
+    fontFamily: 'Cairo',
+    scaffoldBackgroundColor: C.bg,
+    visualDensity: VisualDensity.compact,
+    textTheme: ThemeData.light().textTheme.apply(
+      fontFamily: 'Cairo',
+      bodyColor: C.text,
+      displayColor: C.text,
+    ),
+    inputDecorationTheme: const InputDecorationTheme(
+      isDense: true,
+      border: OutlineInputBorder(borderRadius: radius),
+      contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        shape: const RoundedRectangleBorder(borderRadius: radius),
+        minimumSize: const Size(0, 38),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        shape: const RoundedRectangleBorder(borderRadius: radius),
+        minimumSize: const Size(0, 38),
+      ),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: C.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+    ),
+    dividerTheme: const DividerThemeData(color: C.line, space: 1),
+    cardTheme: const CardThemeData(
+      color: C.surface,
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: radius,
+        side: BorderSide(color: C.line),
+      ),
+    ),
+  );
+}

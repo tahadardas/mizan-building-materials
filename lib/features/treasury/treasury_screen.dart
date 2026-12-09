@@ -1,0 +1,469 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../app/providers.dart';
+import '../../app/theme.dart';
+import '../../core/fixed.dart';
+import '../../core/widgets/common.dart';
+import '../../core/widgets/fields.dart';
+import '../../core/widgets/grid.dart';
+import '../../core/widgets/master_screen.dart';
+import '../../core/widgets/tabs_page.dart';
+import 'voucher_dialog.dart';
+
+class TreasuryScreen extends ConsumerWidget {
+  const TreasuryScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => TabsPage(
+    section: Sec.treasury,
+    tabs: [
+      ('الصناديق والحركة', const _Movements()),
+      ('السندات', const _Vouchers()),
+      ('إغلاق اليومية', const _Closing()),
+      ('بطاقات الصناديق', MasterScreen(_boxCfg)),
+    ],
+  );
+}
+
+final _boxCfg = MasterConfig(
+  title: 'صندوق',
+  table: 'cashboxes',
+  module: 'treasury',
+  cols: const [
+    Col('الصندوق', 'name', flex: 3),
+    Col('العملة', 'currency_code'),
+    Col('فعال', 'active', type: CT.bool_),
+  ],
+  fields: const [
+    FieldSpec('name', 'اسم الصندوق', required: true),
+    FieldSpec(
+      'currency_code',
+      'العملة',
+      type: FT.select,
+      optionsSql: "SELECT code v, name l FROM currencies WHERE active=1",
+      required: true,
+      lockOnEdit: true,
+    ),
+  ],
+);
+
+class _Movements extends ConsumerStatefulWidget {
+  const _Movements();
+  @override
+  ConsumerState<_Movements> createState() => _MS();
+}
+
+class _MS extends ConsumerState<_Movements> {
+  int? box;
+  final from = TextEditingController(text: monthStart()),
+      to = TextEditingController(text: today());
+  late Future<(List<DRow>, List<DRow>)> f;
+
+  @override
+  void initState() {
+    super.initState();
+    f = _load();
+  }
+
+  Future<(List<DRow>, List<DRow>)> _load() async {
+    final db = ref.read(servicesProvider).db;
+    final boxes = await db.q(
+      "SELECT c.id,c.name,c.currency_code cur,COALESCE((SELECT SUM(debit_orig-credit_orig) FROM journal_lines WHERE cashbox_id=c.id),0) bal FROM cashboxes c WHERE c.active=1 ORDER BY c.id",
+    );
+    box ??= boxes.isEmpty ? null : boxes.first['id'] as int;
+    if (box == null) return (boxes, <DRow>[]);
+    final opening = await db.scalarInt(
+      'SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.cashbox_id=? AND e.date<?',
+      [box, from.text],
+    );
+    final rows = await db.q(
+      "SELECT e.date,e.source_type,e.kind,e.description,l.debit_orig din,l.credit_orig dout,l.currency_code cur FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.cashbox_id=? AND e.date BETWEEN ? AND ? ORDER BY e.date,e.id,l.id",
+      [box, from.text, to.text],
+    );
+    var run = opening;
+    final out = <DRow>[
+      {
+        'date': from.text,
+        'description': 'رصيد سابق',
+        'din': 0,
+        'dout': 0,
+        'run': opening,
+        'cur':
+            rows.firstOrNull?['cur'] ??
+            boxes.firstWhere((b) => b['id'] == box)['cur'],
+      },
+    ];
+    for (final r in rows) {
+      run += (r['din'] as int) - (r['dout'] as int);
+      out.add({...r, 'run': run});
+    }
+    return (boxes, out);
+  }
+
+  void reload() => setState(() => f = _load());
+
+  @override
+  Widget build(BuildContext context) {
+    final s = ref.watch(sessionProvider)!;
+    return AsyncBox<(List<DRow>, List<DRow>)>(
+      future: f,
+      builder: (_, d) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              for (final b in d.$1)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 10),
+                  child: InkWell(
+                    onTap: () {
+                      box = b['id'] as int;
+                      reload();
+                    },
+                    child: Card(
+                      color: box == b['id']
+                          ? C.secondary.withValues(alpha: .15)
+                          : null,
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: SizedBox(
+                          width: 190,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                b['name'] as String,
+                                style: const TextStyle(color: C.muted),
+                              ),
+                              Directionality(
+                                textDirection: TextDirection.ltr,
+                                child: Text(
+                                  '${fmtMoney(b['bal'] as int, b['cur'] as String)} ${b['cur']}',
+                                  style: const TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w800,
+                                    color: C.primary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              const Spacer(),
+              if (s.can('treasury:add')) ...[
+                FilledButton.icon(
+                  onPressed: () async {
+                    await showVoucherDialog(context, 'receipt');
+                    reload();
+                  },
+                  icon: const Icon(Icons.south_west),
+                  label: const Text('سند قبض'),
+                ),
+                gap(),
+                FilledButton.icon(
+                  onPressed: () async {
+                    await showVoucherDialog(context, 'payment');
+                    reload();
+                  },
+                  icon: const Icon(Icons.north_east),
+                  label: const Text('سند صرف'),
+                ),
+                gap(),
+                OutlinedButton(
+                  onPressed: () async {
+                    await showVoucherDialog(context, 'expense');
+                    reload();
+                  },
+                  child: const Text('سند آخر...'),
+                ),
+              ],
+            ],
+          ),
+          gap(),
+          Row(
+            children: [
+              SizedBox(width: 180, child: DateF(from, 'من', onChanged: reload)),
+              gap(),
+              SizedBox(width: 180, child: DateF(to, 'إلى', onChanged: reload)),
+            ],
+          ),
+          gap(),
+          Expanded(
+            child: DataGrid(
+              cols: [
+                const Col('التاريخ', 'date'),
+                Col(
+                  'المستند',
+                  'source_type',
+                  fmt: (r) => r['source_type'] == null
+                      ? ''
+                      : typeLabel(r['source_type'] as String),
+                ),
+                const Col('البيان', 'description', flex: 3),
+                const Col('وارد', 'din', type: CT.money, curKey: 'cur'),
+                const Col('صادر', 'dout', type: CT.money, curKey: 'cur'),
+                const Col('الرصيد', 'run', type: CT.money, curKey: 'cur'),
+              ],
+              rows: d.$2,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Vouchers extends ConsumerStatefulWidget {
+  const _Vouchers();
+  @override
+  ConsumerState<_Vouchers> createState() => _VS();
+}
+
+class _VS extends ConsumerState<_Vouchers> {
+  final from = TextEditingController(text: monthStart()),
+      to = TextEditingController(text: today()),
+      q = TextEditingController();
+  final deb = Debouncer();
+  late Future<List<DRow>> f;
+
+  @override
+  void initState() {
+    super.initState();
+    f = _load();
+  }
+
+  Future<List<DRow>> _load() => ref.read(servicesProvider).db.q(
+    "SELECT v.*, c.name party, e.name emp FROM vouchers v LEFT JOIN contacts c ON c.id=v.contact_id LEFT JOIN employees e ON e.id=v.employee_id WHERE v.date BETWEEN ? AND ? AND (COALESCE(c.name,'') LIKE ? OR COALESCE(e.name,'') LIKE ? OR COALESCE(v.description,'') LIKE ?) ORDER BY v.date DESC, v.id DESC LIMIT 500",
+    [
+      from.text,
+      to.text,
+      '%${q.text.trim()}%',
+      '%${q.text.trim()}%',
+      '%${q.text.trim()}%',
+    ],
+  );
+
+  void reload() => setState(() => f = _load());
+
+  Future<void> _cancel(DRow r) async {
+    if (!await confirm(
+      context,
+      'إلغاء السند ${docNo(r)}؟ سيتم عكس أثره بقيد موثق.',
+      yes: 'إلغاء السند',
+    ))
+      return;
+    if (!mounted) return;
+    if (await guard(
+      context,
+      () => ref
+          .read(servicesProvider)
+          .treasury
+          .cancel(r['id'] as int, 'إلغاء يدوي'),
+      ok: 'تم إلغاء السند',
+    )) {
+      ref.read(tickProvider.notifier).bump();
+      reload();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = ref.watch(sessionProvider)!;
+    return Column(
+      children: [
+        Row(
+          children: [
+            SizedBox(
+              width: 220,
+              child: TextField(
+                controller: q,
+                onChanged: (_) => deb(reload),
+                decoration: const InputDecoration(
+                  hintText: 'بحث بالطرف أو البيان',
+                  prefixIcon: Icon(Icons.search, size: 20),
+                ),
+              ),
+            ),
+            gap(),
+            SizedBox(width: 180, child: DateF(from, 'من', onChanged: reload)),
+            gap(),
+            SizedBox(width: 180, child: DateF(to, 'إلى', onChanged: reload)),
+          ],
+        ),
+        gap(),
+        Expanded(
+          child: AsyncBox<List<DRow>>(
+            future: f,
+            builder: (_, rows) => DataGrid(
+              cols: [
+                Col('الرقم', 'number', fmt: docNo),
+                Col(
+                  'النوع',
+                  'voucher_type',
+                  flex: 2,
+                  fmt: (r) => typeLabel(r['voucher_type'] as String),
+                ),
+                const Col('التاريخ', 'date'),
+                Col(
+                  'الطرف',
+                  'party',
+                  flex: 2,
+                  fmt: (r) => (r['party'] ?? r['emp'] ?? '').toString(),
+                ),
+                const Col(
+                  'المبلغ',
+                  'amount',
+                  type: CT.money,
+                  curKey: 'currency_code',
+                ),
+                const Col('العملة', 'currency_code'),
+                const Col('البيان', 'description', flex: 2),
+                const Col('الحالة', 'status', type: CT.status),
+              ],
+              rows: rows,
+              menu: [
+                if (s.can('treasury:cancel'))
+                  MenuAct(
+                    'إلغاء السند',
+                    _cancel,
+                    icon: Icons.block,
+                    when: (r) => r['status'] == 'posted',
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Closing extends ConsumerStatefulWidget {
+  const _Closing();
+  @override
+  ConsumerState<_Closing> createState() => _CS();
+}
+
+class _CS extends ConsumerState<_Closing> {
+  final date = TextEditingController(text: today());
+  final actual = <int, TextEditingController>{};
+  late Future<List<DRow>> f;
+
+  @override
+  void initState() {
+    super.initState();
+    f = _load();
+  }
+
+  Future<List<DRow>> _load() => ref
+      .read(servicesProvider)
+      .db
+      .q(
+        "SELECT c.id,c.name,c.currency_code cur,COALESCE((SELECT SUM(debit_orig-credit_orig) FROM journal_lines WHERE cashbox_id=c.id),0) bal,(SELECT actual_balance FROM cash_closings WHERE cashbox_id=c.id ORDER BY date DESC LIMIT 1) last_actual,(SELECT date FROM cash_closings WHERE cashbox_id=c.id ORDER BY date DESC LIMIT 1) last_date FROM cashboxes c WHERE c.active=1",
+      );
+
+  Future<void> _close(DRow b) async {
+    final c = actual[b['id']];
+    final a = c == null ? null : Fx.tryParse(c.text, Fx.mScale);
+    if (a == null || c!.text.trim().isEmpty) {
+      toast(context, 'أدخل النقد الفعلي', error: true);
+      return;
+    }
+    final diff = a - (b['bal'] as int);
+    if (!await confirm(
+      context,
+      diff == 0
+          ? 'الرصيد مطابق. تثبيت الإغلاق؟'
+          : 'الفرق ${fmtMoney(diff, b['cur'] as String)} ${b['cur']} سيُسجَّل كتسوية صندوق. متابعة؟',
+    ))
+      return;
+    if (!mounted) return;
+    if (await guard(
+      context,
+      () => ref
+          .read(servicesProvider)
+          .treasury
+          .closeCashbox(date.text, b['id'] as int, a),
+      ok: 'تم إغلاق الصندوق',
+    )) {
+      ref.read(tickProvider.notifier).bump();
+      setState(() => f = _load());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          SizedBox(width: 170, child: DateF(date, 'تاريخ الإغلاق')),
+          gap(),
+          const Text(
+            'قارن الرصيد الدفتري بالنقد الفعلي في الدرج ثم أغلق اليومية.',
+            style: TextStyle(color: C.muted),
+          ),
+        ],
+      ),
+      gap(),
+      Expanded(
+        child: AsyncBox<List<DRow>>(
+          future: f,
+          builder: (_, boxes) => ListView(
+            children: [
+              for (final b in boxes)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${b['name']} (${b['cur']})',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            'الدفتري: ${fmtMoney(b['bal'] as int, b['cur'] as String)}',
+                          ),
+                        ),
+                        SizedBox(
+                          width: 170,
+                          child: TF(
+                            actual.putIfAbsent(
+                              b['id'] as int,
+                              () => TextEditingController(),
+                            ),
+                            'النقد الفعلي',
+                            num: true,
+                          ),
+                        ),
+                        gap(),
+                        FilledButton(
+                          onPressed: () => _close(b),
+                          child: const Text('إغلاق الصندوق'),
+                        ),
+                        gap(),
+                        Expanded(
+                          child: Text(
+                            b['last_date'] == null
+                                ? 'لم يُغلق بعد'
+                                : 'آخر إغلاق: ${b['last_date']}',
+                            style: const TextStyle(color: C.muted),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ],
+  );
+}

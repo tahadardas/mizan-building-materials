@@ -17,7 +17,8 @@ class BackupService {
     return d;
   }
 
-  static String _stamp(DateTime d) => '${d.year}${d.month.toString().padLeft(2, '0')}${d.day.toString().padLeft(2, '0')}-${d.hour.toString().padLeft(2, '0')}${d.minute.toString().padLeft(2, '0')}${d.second.toString().padLeft(2, '0')}';
+  static String _stamp(DateTime d) =>
+      '${d.year}${d.month.toString().padLeft(2, '0')}${d.day.toString().padLeft(2, '0')}-${d.hour.toString().padLeft(2, '0')}${d.minute.toString().padLeft(2, '0')}${d.second.toString().padLeft(2, '0')}';
 
   /// Consistent snapshot (VACUUM INTO) + integrity verification + retention.
   Future<String> backupNow({String reason = 'manual', String? toDir}) async {
@@ -40,7 +41,9 @@ class BackupService {
       final d = s3.sqlite3.open(path, mode: s3.OpenMode.readOnly);
       try {
         final r = d.select('PRAGMA integrity_check');
-        final tbl = d.select("SELECT COUNT(*) c FROM sqlite_master WHERE name IN ('invoices','journal_entries','users')");
+        final tbl = d.select(
+          "SELECT COUNT(*) c FROM sqlite_master WHERE name IN ('invoices','journal_entries','users')",
+        );
         return r.first.values.first == 'ok' && (tbl.first['c'] as int) == 3;
       } finally {
         d.close();
@@ -52,7 +55,17 @@ class BackupService {
 
   Future<void> prune(String dir) async {
     final keep = int.tryParse(await acc.setting('backup_keep', '14')) ?? 14;
-    final files = Directory(dir).listSync().whereType<File>().where((f) => p.basename(f.path).startsWith('mizan-') && f.path.endsWith('.db')).toList()..sort((a, b) => b.path.compareTo(a.path));
+    final files =
+        Directory(dir)
+            .listSync()
+            .whereType<File>()
+            .where(
+              (f) =>
+                  p.basename(f.path).startsWith('mizan-') &&
+                  f.path.endsWith('.db'),
+            )
+            .toList()
+          ..sort((a, b) => b.path.compareTo(a.path));
     for (final f in files.skip(keep < 1 ? 1 : keep)) {
       await f.delete();
     }
@@ -60,7 +73,12 @@ class BackupService {
 
   Future<List<File>> list() async {
     final dir = await backupDir();
-    return Directory(dir).listSync().whereType<File>().where((f) => f.path.endsWith('.db')).toList()..sort((a, b) => b.path.compareTo(a.path));
+    return Directory(dir)
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.db'))
+        .toList()
+      ..sort((a, b) => b.path.compareTo(a.path));
   }
 
   /// Daily automatic backup on startup; and on exit when changes exist.
@@ -68,20 +86,25 @@ class BackupService {
     if (await acc.setting('backup_daily', '1') != '1') return;
     final last = await acc.setting('last_backup_at');
     final today = DateTime.now().toIso8601String().substring(0, 10);
-    if (last.length < 10 || last.substring(0, 10) != today) await backupNow(reason: 'auto');
+    if (last.length < 10 || last.substring(0, 10) != today)
+      await backupNow(reason: 'auto');
   }
 
   Future<void> autoOnExit() async {
     if (await acc.setting('backup_on_exit', '1') != '1') return;
     final change = await acc.setting('last_change_at');
     final last = await acc.setting('last_backup_at');
-    if (change.isNotEmpty && (last.isEmpty || change.compareTo(last) > 0)) await backupNow(reason: 'exit');
+    if (change.isNotEmpty && (last.isEmpty || change.compareTo(last) > 0))
+      await backupNow(reason: 'exit');
   }
 
   /// Stage a restore: verify, take a safety backup, then returns the verified path.
   /// The caller closes the DB and calls [applyRestore], then restarts the app.
   Future<String> prepareRestore(String path) async {
-    if (!verify(path)) throw AppException('ملف النسخة الاحتياطية غير سليم أو ليس قاعدة بيانات المركز');
+    if (!verify(path))
+      throw AppException(
+        'ملف النسخة الاحتياطية غير سليم أو ليس قاعدة بيانات المركز',
+      );
     return backupNow(reason: 'before-restore');
   }
 

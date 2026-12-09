@@ -1,0 +1,322 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../app/theme.dart';
+import '../fixed.dart';
+
+class Opt {
+  const Opt(this.id, this.label, [this.extra]);
+  final Object id;
+  final String label;
+  final Object? extra;
+}
+
+final _numFmt = FilteringTextInputFormatter.allow(RegExp(r'[0-9٠-٩.,٫\-]'));
+
+/// Text field; Enter moves to the next field.
+class TF extends StatelessWidget {
+  const TF(
+    this.ctl,
+    this.label, {
+    super.key,
+    this.num = false,
+    this.readOnly = false,
+    this.onChanged,
+    this.autofocus = false,
+    this.lines = 1,
+    this.obscure = false,
+    this.hint,
+    this.suffix,
+    this.onSubmit,
+    this.focusNode,
+  });
+  final TextEditingController ctl;
+  final String label;
+  final bool num, readOnly, autofocus, obscure;
+  final int lines;
+  final String? hint;
+  final Widget? suffix;
+  final void Function(String)? onChanged;
+  final VoidCallback? onSubmit;
+  final FocusNode? focusNode;
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: ctl,
+    focusNode: focusNode,
+    readOnly: readOnly,
+    autofocus: autofocus,
+    obscureText: obscure,
+    minLines: lines,
+    maxLines: lines,
+    keyboardType: num
+        ? const TextInputType.numberWithOptions(decimal: true, signed: true)
+        : (lines > 1 ? TextInputType.multiline : TextInputType.text),
+    textInputAction: lines > 1 ? TextInputAction.newline : TextInputAction.next,
+    inputFormatters: num ? [_numFmt] : null,
+    textAlign: num ? TextAlign.start : TextAlign.start,
+    textDirection: num ? TextDirection.ltr : null,
+    onChanged: onChanged,
+    onSubmitted: (_) {
+      if (onSubmit != null) {
+        onSubmit!();
+      } else if (lines == 1) {
+        FocusScope.of(context).nextFocus();
+      }
+    },
+    decoration: InputDecoration(
+      labelText: label,
+      hintText: hint,
+      suffixIcon: suffix,
+      fillColor: readOnly ? const Color(0xFFF1F5F9) : null,
+      filled: readOnly,
+    ),
+  );
+}
+
+class DateF extends StatelessWidget {
+  const DateF(this.ctl, this.label, {super.key, this.onChanged});
+  final TextEditingController ctl;
+  final String label;
+  final VoidCallback? onChanged;
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: ctl,
+    textDirection: TextDirection.ltr,
+    textInputAction: TextInputAction.next,
+    onSubmitted: (_) => FocusScope.of(context).nextFocus(),
+    onChanged: (_) => onChanged?.call(),
+    decoration: InputDecoration(
+      labelText: label,
+      hintText: 'yyyy-mm-dd',
+      suffixIcon: IconButton(
+        icon: const Icon(Icons.calendar_month, size: 20),
+        onPressed: () async {
+          final init = DateTime.tryParse(ctl.text) ?? DateTime.now();
+          final d = await showDatePicker(
+            context: context,
+            initialDate: init,
+            firstDate: DateTime(2000),
+            lastDate: DateTime(2100),
+          );
+          if (d != null) {
+            ctl.text = d.toIso8601String().substring(0, 10);
+            onChanged?.call();
+          }
+        },
+      ),
+    ),
+  );
+}
+
+/// Dropdown over a fixed option list.
+class DD extends StatelessWidget {
+  const DD({
+    super.key,
+    required this.label,
+    required this.options,
+    required this.value,
+    required this.onChanged,
+    this.allowNone = false,
+  });
+  final String label;
+  final List<Opt> options;
+  final Object? value;
+  final ValueChanged<Object?> onChanged;
+  final bool allowNone;
+
+  @override
+  Widget build(BuildContext context) {
+    final has = options.any((o) => o.id == value);
+    return DropdownButtonFormField<Object?>(
+      initialValue: has ? value : null,
+      isExpanded: true,
+      decoration: InputDecoration(labelText: label),
+      items: [
+        if (allowNone) const DropdownMenuItem(value: null, child: Text('—')),
+        for (final o in options)
+          DropdownMenuItem(
+            value: o.id,
+            child: Text(o.label, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: onChanged,
+    );
+  }
+}
+
+/// Type-ahead picker (instant search + auto-complete).
+class Picker extends StatefulWidget {
+  const Picker({
+    super.key,
+    required this.label,
+    required this.options,
+    this.value,
+    required this.onChanged,
+    this.autofocus = false,
+  });
+  final String label;
+  final List<Opt> options;
+  final Object? value;
+  final ValueChanged<Opt?> onChanged;
+  final bool autofocus;
+
+  @override
+  State<Picker> createState() => _PickerState();
+}
+
+class _PickerState extends State<Picker> {
+  late final TextEditingController _c;
+  late final FocusNode _f;
+  Opt? _cur;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = TextEditingController();
+    _f = FocusNode();
+    _sync();
+  }
+
+  void _sync() {
+    _cur = widget.options.where((o) => o.id == widget.value).firstOrNull;
+    _c.text = _cur?.label ?? '';
+  }
+
+  @override
+  void didUpdateWidget(Picker old) {
+    super.didUpdateWidget(old);
+    if (old.value != widget.value && widget.value != _cur?.id) _sync();
+    if (old.options.length != widget.options.length) _sync();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    _f.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RawAutocomplete<Opt>(
+    textEditingController: _c,
+    focusNode: _f,
+    displayStringForOption: (o) => o.label,
+    optionsBuilder: (t) {
+      final q = t.text.trim();
+      if (_cur != null && q == _cur!.label) return widget.options.take(30);
+      return widget.options.where((o) => o.label.contains(q)).take(30);
+    },
+    onSelected: (o) {
+      _cur = o;
+      widget.onChanged(o);
+      FocusScope.of(context).nextFocus();
+    },
+    fieldViewBuilder: (ctx, c, f, submit) => TextField(
+      controller: c,
+      focusNode: f,
+      autofocus: widget.autofocus,
+      textInputAction: TextInputAction.next,
+      onChanged: (t) {
+        if (t.isEmpty && _cur != null) {
+          _cur = null;
+          widget.onChanged(null);
+        }
+      },
+      onSubmitted: (_) {
+        final q = c.text.trim();
+        final m = widget.options.where((o) => o.label.contains(q)).firstOrNull;
+        if (m != null && (_cur == null || _cur!.label != q)) {
+          _cur = m;
+          c.text = m.label;
+          widget.onChanged(m);
+        }
+        FocusScope.of(ctx).nextFocus();
+      },
+      decoration: InputDecoration(
+        labelText: widget.label,
+        suffixIcon: const Icon(Icons.arrow_drop_down),
+      ),
+    ),
+    optionsViewBuilder: (ctx, onSel, opts) => Align(
+      alignment: AlignmentDirectional.topStart,
+      child: Material(
+        elevation: 4,
+        borderRadius: BorderRadius.circular(6),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 260, maxWidth: 380),
+          child: ListView(
+            padding: EdgeInsets.zero,
+            shrinkWrap: true,
+            children: [
+              for (final o in opts)
+                ListTile(
+                  dense: true,
+                  title: Text(o.label),
+                  onTap: () => onSel(o),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class AsyncBox<T> extends StatelessWidget {
+  const AsyncBox({super.key, required this.future, required this.builder});
+  final Future<T> future;
+  final Widget Function(BuildContext, T) builder;
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<T>(
+    future: future,
+    builder: (c, s) {
+      if (s.hasError)
+        return Center(
+          child: Text(
+            'تعذر التحميل: ${s.error}',
+            style: const TextStyle(color: C.danger),
+          ),
+        );
+      if (!s.hasData)
+        return const Center(
+          child: SizedBox(
+            width: 28,
+            height: 28,
+            child: CircularProgressIndicator(strokeWidth: 3),
+          ),
+        );
+      return builder(c, s.data as T);
+    },
+  );
+}
+
+/// Parses scaled values from controllers safely.
+int moneyOf(TextEditingController c) => Fx.tryParse(c.text, Fx.mScale) ?? 0;
+int qtyOf(TextEditingController c) => Fx.tryParse(c.text, Fx.qScale) ?? 0;
+int rateOf(TextEditingController c) => Fx.tryParse(c.text, Fx.rScale) ?? 0;
+
+Widget gap([double w = 10]) => SizedBox(width: w, height: w);
+
+Widget pageTitle(String t, {List<Widget> actions = const []}) => Padding(
+  padding: const EdgeInsets.only(bottom: 10),
+  child: Row(
+    children: [
+      Flexible(
+        child: Text(
+          t,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w800,
+            color: C.primary,
+          ),
+        ),
+      ),
+      const SizedBox(width: 10),
+      const Spacer(),
+      ...actions,
+    ],
+  ),
+);

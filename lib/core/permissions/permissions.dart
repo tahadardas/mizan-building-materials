@@ -32,10 +32,10 @@ class Perm {
   };
 
   static List<String> all() => [
-        for (final m in modules.keys)
-          for (final a in actions.keys) '$m:$a',
-        ...extras.keys,
-      ];
+    for (final m in modules.keys)
+      for (final a in actions.keys) '$m:$a',
+    ...extras.keys,
+  ];
 
   static String label(String perm) {
     if (extras.containsKey(perm)) return extras[perm]!;
@@ -43,23 +43,49 @@ class Perm {
     return '${modules[s[0]] ?? s[0]} - ${actions[s[1]] ?? s[1]}';
   }
 
-  static List<String> _mods(List<String> mods, List<String> acts) =>
-      [for (final m in mods) for (final a in acts) '$m:$a'];
+  static List<String> _mods(List<String> mods, List<String> acts) => [
+    for (final m in mods)
+      for (final a in acts) '$m:$a',
+  ];
 
   static final defaultRoles = <String, List<String>>{
     'المدير': all(),
     'المحاسب': [
-      ..._mods(['products', 'inventory', 'sales', 'purchases', 'contacts', 'treasury', 'reports'],
-          ['view', 'add', 'edit', 'cancel', 'print', 'export']),
-      'cost.view', 'profit.view', 'reports.financial',
-      'employees:view', 'payroll:view', 'equipment:view',
+      ..._mods(
+        [
+          'products',
+          'inventory',
+          'sales',
+          'purchases',
+          'contacts',
+          'treasury',
+          'reports',
+        ],
+        ['view', 'add', 'edit', 'cancel', 'print', 'export'],
+      ),
+      'cost.view',
+      'profit.view',
+      'reports.financial',
+      'employees:view',
+      'payroll:view',
+      'equipment:view',
     ],
     'البائع': [
-      'products:view', 'inventory:view', 'contacts:view', 'contacts:add',
-      'sales:view', 'sales:add', 'sales:print', 'treasury:view', 'treasury:add',
+      'products:view',
+      'inventory:view',
+      'contacts:view',
+      'contacts:add',
+      'sales:view',
+      'sales:add',
+      'sales:print',
+      'treasury:view',
+      'treasury:add',
     ],
     'المشرف': [
-      ..._mods(['payroll', 'equipment', 'employees'], ['view', 'add', 'edit', 'print']),
+      ..._mods(
+        ['payroll', 'equipment', 'employees'],
+        ['view', 'add', 'edit', 'print'],
+      ),
       'products:view',
     ],
   };
@@ -74,8 +100,13 @@ class PermissionDenied implements Exception {
 
 /// The current signed-in user and their permissions.
 class Session {
-  Session({required this.userId, required this.username, required this.fullName, required this.roleId, required Set<String> permissions})
-      : _perms = permissions;
+  Session({
+    required this.userId,
+    required this.username,
+    required this.fullName,
+    required this.roleId,
+    required Set<String> permissions,
+  }) : _perms = permissions;
   final int userId;
   final String username;
   final String fullName;

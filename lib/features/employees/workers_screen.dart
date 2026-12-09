@@ -1,0 +1,552 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../app/providers.dart';
+import '../../app/theme.dart';
+import '../../core/accounting/accounting_service.dart';
+import '../../core/accounting/payroll_service.dart';
+import '../../core/fixed.dart';
+import '../../core/printing/export_service.dart';
+import '../../core/widgets/common.dart';
+import '../../core/widgets/export_bar.dart';
+import '../../core/widgets/fields.dart';
+import '../../core/widgets/grid.dart';
+import '../../core/widgets/master_screen.dart';
+import '../../core/widgets/tabs_page.dart';
+import '../treasury/voucher_dialog.dart';
+import 'attendance_dialogs.dart';
+
+class WorkersScreen extends ConsumerWidget {
+  const WorkersScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => TabsPage(
+    section: Sec.workers,
+    tabs: [
+      ('بطاقات العمال', MasterScreen(_cfg)),
+      ('الدوام (F7)', const AttendanceSheet()),
+      ('الأجور', const _Payroll()),
+      ('كشف حساب عامل', const _EmpStatement()),
+    ],
+  );
+}
+
+const _cfg = MasterConfig(
+  title: 'عامل',
+  table: 'employees',
+  module: 'employees',
+  orderBy: 'name',
+  searchCols: ['name', 'code', 'phone'],
+  cols: [
+    Col('الرمز', 'code'),
+    Col('الاسم', 'name', flex: 2),
+    Col('الوظيفة', 'job_title'),
+    Col('الهاتف', 'phone'),
+    Col('النظام', 'pay_system', fmt: _sys),
+    Col('الأجر', 'wage', type: CT.money, curKey: 'currency_code'),
+    Col('العملة', 'currency_code'),
+  ],
+  fields: [
+    FieldSpec('code', 'الرمز', required: true),
+    FieldSpec('name', 'الاسم', required: true),
+    FieldSpec('phone', 'الهاتف'),
+    FieldSpec('job_title', 'الوظيفة'),
+    FieldSpec('hire_date', 'تاريخ المباشرة', type: FT.date),
+    FieldSpec(
+      'pay_system',
+      'نظام الأجر',
+      type: FT.select,
+      options: [Opt('daily', 'يومي'), Opt('weekly', 'أسبوعي')],
+      required: true,
+      def: 'daily',
+    ),
+    FieldSpec(
+      'wage',
+      'قيمة الأجر (يومي/أسبوعي)',
+      type: FT.money,
+      required: true,
+    ),
+    FieldSpec(
+      'currency_code',
+      'عملة الأجر',
+      type: FT.select,
+      optionsSql: 'SELECT code v, code l FROM currencies WHERE active=1',
+      required: true,
+      def: 'USD',
+    ),
+    FieldSpec(
+      'workdays_per_week',
+      'أيام العمل النظامية أسبوعياً',
+      type: FT.int_,
+      def: 6,
+    ),
+    FieldSpec('hours_per_day', 'ساعات العمل اليومية', type: FT.qty, def: 80000),
+    FieldSpec('notes', 'ملاحظات', type: FT.multiline),
+  ],
+);
+
+String _sys(DRow r) => r['pay_system'] == 'weekly' ? 'أسبوعي' : 'يومي';
+
+class _Payroll extends ConsumerStatefulWidget {
+  const _Payroll();
+  @override
+  ConsumerState<_Payroll> createState() => _PS();
+}
+
+class _PS extends ConsumerState<_Payroll> {
+  List<Opt> emps = [];
+  int? emp;
+  final from = TextEditingController(),
+      to = TextEditingController(text: today());
+  final bonus = TextEditingController(),
+      other = TextEditingController(),
+      adv = TextEditingController();
+  PayrollCalc? calc;
+  DRow? e;
+  late Future<List<DRow>> list;
+  bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final d = DateTime.now().subtract(const Duration(days: 6));
+    from.text = d.toIso8601String().substring(0, 10);
+    ref
+        .read(servicesProvider)
+        .db
+        .q('SELECT id,name FROM employees WHERE active=1 ORDER BY name')
+        .then((r) {
+          if (mounted)
+            setState(
+              () => emps = r.map((x) => Opt(x['id']!, '${x['name']}')).toList(),
+            );
+        });
+    list = _list();
+  }
+
+  Future<List<DRow>> _list() => ref
+      .read(servicesProvider)
+      .db
+      .q(
+        "SELECT p.*, e.name FROM payroll_entries p JOIN employees e ON e.id=p.employee_id ORDER BY p.id DESC LIMIT 300",
+      );
+
+  Future<void> _calc() async {
+    if (emp == null) return;
+    final sv = ref.read(servicesProvider);
+    await guard(context, () async {
+      e = await sv.db.q1('SELECT * FROM employees WHERE id=?', [emp]);
+      calc = await sv.payroll.calculate(emp!, from.text, to.text);
+      final earned = calc!.earnedBefore(moneyOf(bonus), moneyOf(other));
+      final maxAdv = calc!.advanceBalance > 0
+          ? (calc!.advanceBalance < earned ? calc!.advanceBalance : earned)
+          : 0;
+      adv.text = Fx.fmt(
+        maxAdv < 0 ? 0 : maxAdv,
+        Fx.mScale,
+        trim: true,
+      ).replaceAll(',', '');
+    });
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _post() async {
+    if (busy || calc == null || e == null) return;
+    final sv = ref.read(servicesProvider);
+    final cur = e!['currency_code'] as String;
+    setState(() => busy = true);
+    final ok = await guard(context, () async {
+      final r = await sv.currency.latestRate(cur);
+      if (r == null)
+        throw AppException('أدخل سعر الصرف للعملة $cur من الإعدادات');
+      await sv.payroll.post(
+        emp!,
+        from.text,
+        to.text,
+        bonus: moneyOf(bonus),
+        otherDeduction: moneyOf(other),
+        advanceDeduct: moneyOf(adv),
+        rate: r,
+      );
+    }, ok: 'تم احتساب الأجور وترحيلها');
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      if (ok) {
+        calc = null;
+        list = _list();
+      }
+    });
+    if (ok) ref.read(tickProvider.notifier).bump();
+  }
+
+  Widget _kv(String k, int v, String cur, {bool bold = false, Color? color}) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          children: [
+            SizedBox(width: 190, child: Text(k)),
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: Text(
+                fmtMoney(v, cur),
+                style: TextStyle(
+                  fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+                  color: color,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final s = ref.watch(sessionProvider)!;
+    final cur = (e?['currency_code'] as String?) ?? 'USD';
+    final earned = calc?.earnedBefore(moneyOf(bonus), moneyOf(other)) ?? 0;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 430,
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'احتساب أجور فترة',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                        color: C.primary,
+                      ),
+                    ),
+                    gap(),
+                    Picker(
+                      label: 'العامل',
+                      options: emps,
+                      value: emp,
+                      onChanged: (o) {
+                        emp = o?.id as int?;
+                        calc = null;
+                        setState(() {});
+                      },
+                    ),
+                    gap(),
+                    Row(
+                      children: [
+                        Expanded(child: DateF(from, 'من')),
+                        gap(),
+                        Expanded(child: DateF(to, 'إلى')),
+                      ],
+                    ),
+                    gap(),
+                    OutlinedButton(
+                      onPressed: _calc,
+                      child: const Text('احتساب'),
+                    ),
+                    if (calc != null) ...[
+                      const Divider(height: 24),
+                      Text(
+                        'أيام كاملة ${calc!.fullDays} | نصف ${calc!.halfDays} | غياب ${calc!.absentDays} | إضافي ${Fx.qty(calc!.overtime)} س | ناقص ${Fx.qty(calc!.shortHours)} س',
+                      ),
+                      gap(4),
+                      _kv('أجر اليوم', calc!.dayWage, cur),
+                      _kv('أجر الساعة', calc!.hourWage, cur),
+                      _kv('الأجر الأساسي', calc!.base, cur),
+                      _kv('الساعات الإضافية', calc!.overtimePay, cur),
+                      _kv(
+                        'خصم الغياب',
+                        -calc!.absenceDeduction,
+                        cur,
+                        color: C.danger,
+                      ),
+                      _kv(
+                        'خصم الساعات',
+                        -calc!.hoursDeduction,
+                        cur,
+                        color: C.danger,
+                      ),
+                      gap(),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TF(
+                              bonus,
+                              'مكافآت',
+                              num: true,
+                              onChanged: (_) => setState(() {}),
+                            ),
+                          ),
+                          gap(),
+                          Expanded(
+                            child: TF(
+                              other,
+                              'خصومات أخرى',
+                              num: true,
+                              onChanged: (_) => setState(() {}),
+                            ),
+                          ),
+                        ],
+                      ),
+                      gap(),
+                      TF(
+                        adv,
+                        'خصم من السلف (رصيد السلف: ${fmtMoney(calc!.advanceBalance, cur)})',
+                        num: true,
+                        onChanged: (_) => setState(() {}),
+                      ),
+                      gap(),
+                      _kv('المستحق', earned, cur, bold: true),
+                      _kv(
+                        'الصافي للدفع',
+                        earned - moneyOf(adv),
+                        cur,
+                        bold: true,
+                        color: C.success,
+                      ),
+                      gap(),
+                      if (s.can('payroll:add'))
+                        FilledButton(
+                          onPressed: busy ? null : _post,
+                          child: const Text('ترحيل كشف الأجور'),
+                        ),
+                    ],
+                    gap(),
+                    if (emp != null && s.can('treasury:add'))
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () => showVoucherDialog(
+                                context,
+                                'wage',
+                                employeeId: emp,
+                              ),
+                              child: const Text('تسديد أجر'),
+                            ),
+                          ),
+                          gap(),
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () => showVoucherDialog(
+                                context,
+                                'advance',
+                                employeeId: emp,
+                              ),
+                              child: const Text('سلفة'),
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        gap(12),
+        Expanded(
+          child: AsyncBox<List<DRow>>(
+            future: list,
+            builder: (_, rows) => DataGrid(
+              cols: [
+                Col('الرقم', 'number', fmt: docNo),
+                const Col('العامل', 'name', flex: 2),
+                Col(
+                  'الفترة',
+                  'start_date',
+                  flex: 2,
+                  fmt: (r) => '${r['start_date']} → ${r['end_date']}',
+                ),
+                const Col(
+                  'المستحق',
+                  'earned',
+                  type: CT.money,
+                  curKey: 'currency_code',
+                ),
+                const Col(
+                  'السلف',
+                  'advance_deducted',
+                  type: CT.money,
+                  curKey: 'currency_code',
+                ),
+                const Col(
+                  'الصافي',
+                  'net',
+                  type: CT.money,
+                  curKey: 'currency_code',
+                ),
+                const Col('العملة', 'currency_code'),
+                const Col('الحالة', 'status', type: CT.status),
+              ],
+              rows: rows,
+              menu: [
+                if (s.can('payroll:cancel'))
+                  MenuAct(
+                    'إلغاء الكشف',
+                    (r) async {
+                      if (!await confirm(
+                        context,
+                        'إلغاء كشف الأجور ${docNo(r)}؟',
+                      ))
+                        return;
+                      if (!context.mounted) return;
+                      if (await guard(
+                        context,
+                        () => ref
+                            .read(servicesProvider)
+                            .payroll
+                            .cancel(r['id'] as int, 'إلغاء يدوي'),
+                        ok: 'تم الإلغاء',
+                      )) {
+                        ref.read(tickProvider.notifier).bump();
+                        setState(() => list = _list());
+                      }
+                    },
+                    icon: Icons.block,
+                    when: (r) => r['status'] == 'posted',
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _EmpStatement extends ConsumerStatefulWidget {
+  const _EmpStatement();
+  @override
+  ConsumerState<_EmpStatement> createState() => _ES();
+}
+
+class _ES extends ConsumerState<_EmpStatement> {
+  List<Opt> emps = [];
+  int? emp;
+  List<DRow> bal = [], rows = [];
+  String name = '';
+
+  @override
+  void initState() {
+    super.initState();
+    ref
+        .read(servicesProvider)
+        .db
+        .q('SELECT id,name FROM employees ORDER BY name')
+        .then((r) {
+          if (mounted)
+            setState(
+              () => emps = r.map((x) => Opt(x['id']!, '${x['name']}')).toList(),
+            );
+        });
+  }
+
+  Future<void> _run() async {
+    if (emp == null) return;
+    final sv = ref.read(servicesProvider);
+    bal = await sv.payroll.balances(emp!);
+    rows = await sv.db.q(
+      "SELECT e.date,e.source_type,e.description,a.code acc,l.currency_code cur,l.debit_orig d,l.credit_orig c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE l.employee_id=? AND a.code IN ('1300','2200') ORDER BY e.date,e.id,l.id",
+      [emp],
+    );
+    name = emps.firstWhere((o) => o.id == emp).label;
+    if (mounted) setState(() {});
+  }
+
+  TableDoc? _doc() => rows.isEmpty
+      ? null
+      : TableDoc(
+          title: 'كشف حساب عامل: $name',
+          headers: const [
+            'التاريخ',
+            'المستند',
+            'الحساب',
+            'العملة',
+            'مدين',
+            'دائن',
+            'البيان',
+          ],
+          numeric: const {4, 5},
+          rows: [
+            for (final r in rows)
+              [
+                '${r['date']}',
+                typeLabel('${r['source_type']}'),
+                r['acc'] == '1300' ? 'سلف' : 'مستحقات',
+                '${r['cur']}',
+                fmtMoney(r['d'] as int, r['cur'] as String),
+                fmtMoney(r['c'] as int, r['cur'] as String),
+                '${r['description'] ?? ''}',
+              ],
+          ],
+        );
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      Row(
+        children: [
+          SizedBox(
+            width: 280,
+            child: Picker(
+              label: 'العامل',
+              options: emps,
+              value: emp,
+              onChanged: (o) {
+                emp = o?.id as int?;
+                _run();
+              },
+            ),
+          ),
+          const Spacer(),
+          ExportBar(doc: _doc),
+        ],
+      ),
+      gap(),
+      if (bal.isNotEmpty)
+        Wrap(
+          spacing: 12,
+          children: [
+            for (final b in bal)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(
+                    '${b['cur']}:  مستحق ${fmtMoney(b['wages_due'] as int, b['cur'] as String)}   |   سلف ${fmtMoney(b['advances'] as int, b['cur'] as String)}',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      gap(),
+      Expanded(
+        child: DataGrid(
+          cols: [
+            const Col('التاريخ', 'date'),
+            Col(
+              'المستند',
+              'source_type',
+              fmt: (r) => typeLabel('${r['source_type']}'),
+            ),
+            Col(
+              'الحساب',
+              'acc',
+              fmt: (r) => r['acc'] == '1300' ? 'سلف' : 'مستحقات أجور',
+            ),
+            const Col('العملة', 'cur'),
+            const Col('مدين', 'd', type: CT.money, curKey: 'cur'),
+            const Col('دائن', 'c', type: CT.money, curKey: 'cur'),
+            const Col('البيان', 'description', flex: 3),
+          ],
+          rows: rows,
+          empty: 'اختر عاملاً',
+        ),
+      ),
+    ],
+  );
+}

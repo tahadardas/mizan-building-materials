@@ -1,17 +1,23 @@
-# mizan
+# ميزان (MIZAN) – نظام إدارة مواد البناء V1.0
+مركز المليحة لمواد البناء. تطبيق Windows مكتبي يعمل دون إنترنت (Flutter + Drift/SQLite + Riverpod).
 
-A new Flutter project.
-
-## Getting Started
-
-This project is a starting point for a Flutter application.
-
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## التشغيل والبناء
+```
+flutter pub get
+dart run build_runner build --delete-conflicting-outputs
+flutter test
+flutter build windows --release
+"%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" installer\mizan.iss   # ينتج dist\Mizan-Setup-1.0.0.exe
+```
+## البيانات والنسخ الاحتياطي
+- قاعدة البيانات: `%APPDATA%\...\data\mizan.db` (مجلد دعم التطبيق) ولا يمسها التثبيت أو الحذف.
+- نسخ تلقائي عند التشغيل وعند الإغلاق، ونسخ يدوي من الإعدادات ← النسخ الاحتياطي.
+- الاستعادة: الإعدادات ← النسخ الاحتياطي ← قائمة النسخة ← «استعادة». يؤخذ نسخ أمان للوضع الحالي ثم يُعاد تشغيل البرنامج.
+## دليل مختصر
+1. أول تشغيل: معالج الإعداد (بيانات المركز، العملة والصرف، كلمة مرور المدير، أرصدة افتتاحية).
+2. المواد ← الوحدات وعوامل التحويل لكل مادة. المبيعات/المشتريات من الشريط العلوي (F-keys).
+3. القبض والصرف والصندوق من «الصندوق»؛ العمال: الدوام والرواتب؛ الآليات: نقلات وساعات وتأجير.
+4. التقارير: فلترة بالفترة والعملة، طباعة/PDF/Excel. الإعدادات: المستخدمون والصلاحيات وفحص السلامة وإغلاق الفترات.
+## المبادئ
+- لا حذف للمستندات المرحّلة؛ الإلغاء بقيد عكسي. التكلفة بمتوسط مرجح متحرك. الحسابات بأعداد صحيحة ثابتة (بدون double).
+- البائع لا يرى التكلفة ولا الربح (صلاحيات).

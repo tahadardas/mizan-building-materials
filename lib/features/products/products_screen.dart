@@ -1,0 +1,582 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../app/providers.dart';
+import '../../app/theme.dart';
+import '../../core/fixed.dart';
+import '../../core/widgets/common.dart';
+import '../../core/widgets/fields.dart';
+import '../../core/widgets/grid.dart';
+import '../../core/widgets/master_screen.dart';
+import '../../core/widgets/tabs_page.dart';
+import 'product_card.dart';
+
+class ProductsScreen extends ConsumerWidget {
+  const ProductsScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => TabsPage(
+    section: Sec.products,
+    tabs: [
+      ('المواد', const _ProductsList()),
+      ('المجموعات', MasterScreen(_cats)),
+      ('الوحدات', MasterScreen(_units)),
+      ('أرصدة المواد (F5)', const StockBalances()),
+      ('الجرد', const _CountScreen()),
+    ],
+  );
+}
+
+const _cats = MasterConfig(
+  title: 'مجموعة',
+  table: 'product_categories',
+  module: 'products',
+  cols: [
+    Col('المجموعة', 'name', flex: 3),
+    Col('فعالة', 'active', type: CT.bool_),
+  ],
+  fields: [FieldSpec('name', 'اسم المجموعة', required: true)],
+);
+const _units = MasterConfig(
+  title: 'وحدة قياس',
+  table: 'units',
+  module: 'products',
+  cols: [
+    Col('الوحدة', 'name', flex: 3),
+    Col('الرمز', 'symbol'),
+    Col('فعالة', 'active', type: CT.bool_),
+  ],
+  fields: [
+    FieldSpec('name', 'اسم الوحدة', required: true),
+    FieldSpec('symbol', 'الرمز'),
+  ],
+);
+
+class _ProductsList extends ConsumerStatefulWidget {
+  const _ProductsList();
+  @override
+  ConsumerState<_ProductsList> createState() => _PL();
+}
+
+class _PL extends ConsumerState<_ProductsList> {
+  final q = TextEditingController();
+  final deb = Debouncer();
+  late Future<List<DRow>> f;
+  bool inactive = false;
+
+  @override
+  void initState() {
+    super.initState();
+    f = _load();
+  }
+
+  Future<List<DRow>> _load() => ref.read(servicesProvider).db.q(
+    "SELECT p.id,p.code,p.name,p.active,p.barcode,c.name cat,u.name unit,COALESCE(b.qty,0) qty FROM products p LEFT JOIN product_categories c ON c.id=p.category_id JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE (p.name LIKE ? OR p.code LIKE ? OR p.barcode LIKE ?)${inactive ? '' : ' AND p.active=1'} ORDER BY p.code LIMIT 1000",
+    ['%${q.text.trim()}%', '%${q.text.trim()}%', '%${q.text.trim()}%'],
+  );
+
+  void reload() => setState(() => f = _load());
+
+  Future<void> _open([int? id]) async {
+    if (await showProductCard(context, id) == true) reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = ref.watch(sessionProvider)!;
+    final sv = ref.watch(servicesProvider);
+    return Column(
+      children: [
+        Row(
+          children: [
+            SizedBox(
+              width: 280,
+              child: TextField(
+                controller: q,
+                onChanged: (_) => deb(reload),
+                decoration: const InputDecoration(
+                  hintText: 'بحث بالاسم/الرمز/الباركود',
+                  prefixIcon: Icon(Icons.search, size: 20),
+                ),
+              ),
+            ),
+            gap(),
+            FilterChip(
+              label: const Text('إظهار الموقوف'),
+              selected: inactive,
+              onSelected: (v) {
+                inactive = v;
+                reload();
+              },
+            ),
+            const Spacer(),
+            if (s.can('products:add'))
+              FilledButton.icon(
+                onPressed: () => _open(),
+                icon: const Icon(Icons.add),
+                label: const Text('مادة جديدة'),
+              ),
+          ],
+        ),
+        gap(),
+        Expanded(
+          child: AsyncBox<List<DRow>>(
+            future: f,
+            builder: (_, rows) => DataGrid(
+              cols: const [
+                Col('الرمز', 'code'),
+                Col('المادة', 'name', flex: 3),
+                Col('المجموعة', 'cat', flex: 2),
+                Col('وحدة المخزون', 'unit'),
+                Col('الرصيد', 'qty', type: CT.qty),
+                Col('فعّالة', 'active', type: CT.bool_),
+              ],
+              rows: rows,
+              onOpen: (r) => _open(r['id'] as int),
+              menu: [
+                MenuAct(
+                  'فتح البطاقة',
+                  (r) => _open(r['id'] as int),
+                  icon: Icons.open_in_new,
+                ),
+                if (s.can('products:edit'))
+                  MenuAct('إيقاف / تفعيل', (r) async {
+                    await guard(
+                      context,
+                      () => sv.master.setActive(
+                        'products',
+                        'products',
+                        r['id']!,
+                        r['active'] != 1,
+                      ),
+                      ok: 'تم',
+                    );
+                    reload();
+                  }),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class StockBalances extends ConsumerStatefulWidget {
+  const StockBalances({super.key});
+  @override
+  ConsumerState<StockBalances> createState() => _SB();
+}
+
+class _SB extends ConsumerState<StockBalances> {
+  late Future<List<DRow>> f;
+  bool lowOnly = false;
+
+  @override
+  void initState() {
+    super.initState();
+    f = _load();
+  }
+
+  Future<List<DRow>> _load() => ref
+      .read(servicesProvider)
+      .db
+      .q(
+        "SELECT p.id,p.name,p.code,p.min_stock,u.name unit,COALESCE(b.qty,0) qty,COALESCE(b.value_base,0) value,CASE WHEN COALESCE(b.qty,0)>0 THEN b.value_base*10000/b.qty ELSE 0 END avg FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 ${lowOnly ? 'AND COALESCE(b.qty,0)<=p.min_stock' : ''} ORDER BY p.code",
+      );
+
+  void reload() => setState(() => f = _load());
+
+  Future<void> _opening() async {
+    final sv = ref.read(servicesProvider);
+    final prods = (await sv.db.q(
+      'SELECT id,name FROM products WHERE active=1 ORDER BY name',
+    )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
+    if (!mounted) return;
+    int? pid;
+    final qty = TextEditingController(),
+        cost = TextEditingController(),
+        date = TextEditingController(text: today());
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('رصيد افتتاحي لمادة'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Picker(
+                label: 'المادة',
+                options: prods,
+                onChanged: (o) => pid = o?.id as int?,
+                autofocus: true,
+              ),
+              gap(),
+              TF(qty, 'الكمية (بوحدة المخزون الأساسية)', num: true),
+              gap(),
+              TF(cost, 'إجمالي التكلفة بالعملة المحاسبية', num: true),
+              gap(),
+              DateF(date, 'التاريخ'),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('ترحيل'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final done = await guard(context, () async {
+      if (pid == null) throw ArgumentError('اختر المادة');
+      final qv = qtyOf(qty);
+      if (qv <= 0) throw ArgumentError('أدخل كمية صحيحة');
+      await sv.inventory.postOpening(pid!, qv, moneyOf(cost), date.text);
+    }, ok: 'تم تسجيل الرصيد الافتتاحي');
+    if (done) {
+      ref.read(tickProvider.notifier).bump();
+      reload();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = ref.watch(sessionProvider)!;
+    return Column(
+      children: [
+        Row(
+          children: [
+            FilterChip(
+              label: const Text('النواقص فقط'),
+              selected: lowOnly,
+              onSelected: (v) {
+                lowOnly = v;
+                reload();
+              },
+            ),
+            const Spacer(),
+            if (s.can('inventory:add'))
+              OutlinedButton.icon(
+                onPressed: _opening,
+                icon: const Icon(Icons.playlist_add),
+                label: const Text('رصيد افتتاحي'),
+              ),
+          ],
+        ),
+        gap(),
+        Expanded(
+          child: AsyncBox<List<DRow>>(
+            future: f,
+            builder: (_, rows) {
+              final total = rows.fold<int>(
+                0,
+                (a, r) => a + (r['value'] as int),
+              );
+              return DataGrid(
+                cols: [
+                  const Col('الرمز', 'code'),
+                  const Col('المادة', 'name', flex: 3),
+                  const Col('وحدة المخزون', 'unit'),
+                  const Col('الرصيد', 'qty', type: CT.qty),
+                  const Col('الحد الأدنى', 'min_stock', type: CT.qty),
+                  Col(
+                    'الحالة',
+                    'qty',
+                    fmt: (r) => r['qty'] == null
+                        ? ''
+                        : ((r['qty'] as int) <= (r['min_stock'] as int)
+                              ? 'نقص'
+                              : 'جيد'),
+                  ),
+                  if (s.canSeeCost)
+                    const Col('متوسط التكلفة', 'avg', type: CT.money),
+                  if (s.canSeeCost)
+                    const Col('قيمة المخزون', 'value', type: CT.money),
+                ],
+                rows: rows,
+                footer: s.canSeeCost
+                    ? {'name': 'الإجمالي', 'value': total}
+                    : null,
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CountScreen extends ConsumerStatefulWidget {
+  const _CountScreen();
+  @override
+  ConsumerState<_CountScreen> createState() => _CS();
+}
+
+class _CS extends ConsumerState<_CountScreen> {
+  late Future<List<DRow>> f;
+  final date = TextEditingController(text: today());
+  final actual = <int, TextEditingController>{};
+  final reasons = <int, String>{};
+  bool busy = false;
+  static const reasonList = [
+    'خطأ عد',
+    'تلف أو هدر',
+    'فاقد طبيعي',
+    'تسوية أخرى',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    f = _load();
+  }
+
+  Future<List<DRow>> _load() async {
+    actual.clear();
+    return ref
+        .read(servicesProvider)
+        .db
+        .q(
+          "SELECT p.id,p.name,u.name unit,COALESCE(b.qty,0) qty,CASE WHEN COALESCE(b.qty,0)>0 THEN b.value_base*10000/b.qty ELSE 0 END avg FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 ORDER BY p.code",
+        );
+  }
+
+  Future<void> _post(List<DRow> rows) async {
+    if (busy) return;
+    final items = <int, ({int actual, String reason})>{};
+    for (final r in rows) {
+      final c = actual[r['id']];
+      if (c == null || c.text.trim().isEmpty) continue;
+      final a = Fx.tryParse(c.text, Fx.qScale);
+      if (a == null || a < 0) {
+        toast(context, 'كمية غير صحيحة للمادة ${r['name']}', error: true);
+        return;
+      }
+      if (a != r['qty'])
+        items[r['id'] as int] = (
+          actual: a,
+          reason: reasons[r['id']] ?? reasonList[0],
+        );
+    }
+    if (items.isEmpty) {
+      toast(context, 'لا توجد فروقات لترحيلها', error: true);
+      return;
+    }
+    if (!await confirm(
+      context,
+      'ترحيل جرد بـ ${items.length} فروقات؟ سيتم تعديل الأرصدة وإنشاء قيود التسوية.',
+    ))
+      return;
+    setState(() => busy = true);
+    final ok = await guard(context, () async {
+      await ref.read(servicesProvider).inventory.postCount(date.text, items);
+    }, ok: 'تم ترحيل الجرد');
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (ok) {
+      ref.read(tickProvider.notifier).bump();
+      setState(() => f = _load());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = ref.watch(sessionProvider)!;
+    return AsyncBox<List<DRow>>(
+      future: f,
+      builder: (_, rows) => Column(
+        children: [
+          Row(
+            children: [
+              SizedBox(width: 180, child: DateF(date, 'تاريخ الجرد')),
+              gap(),
+              const Expanded(
+                child: Text(
+                  'أدخل الرصيد الفعلي للمواد المعدودة فقط؛ الخانات الفارغة تُتجاهل.',
+                  style: TextStyle(color: C.muted),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (s.can('inventory:add'))
+                FilledButton.icon(
+                  onPressed: busy ? null : () => _post(rows),
+                  icon: const Icon(Icons.fact_check),
+                  label: const Text('ترحيل الجرد'),
+                ),
+            ],
+          ),
+          gap(),
+          Container(
+            color: C.primary,
+            height: 36,
+            child: const Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8),
+                    child: Text(
+                      'المادة',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    'الرصيد الدفتري',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    'الرصيد الفعلي',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    'الفرق',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    'قيمة الفرق',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    'سبب التسوية',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: rows.length,
+              itemBuilder: (_, i) {
+                final r = rows[i];
+                final id = r['id'] as int;
+                final c = actual.putIfAbsent(id, () => TextEditingController());
+                return StatefulBuilder(
+                  builder: (ctx, set) {
+                    final a = Fx.tryParse(c.text, Fx.qScale);
+                    final diff = (c.text.trim().isEmpty || a == null)
+                        ? null
+                        : a - (r['qty'] as int);
+                    return Container(
+                      color: i.isOdd ? C.stripe : C.surface,
+                      height: 46,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            flex: 3,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              child: Text('${r['name']} (${r['unit']})'),
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              Fx.qty(r['qty'] as int),
+                              textDirection: TextDirection.ltr,
+                              textAlign: TextAlign.end,
+                            ),
+                          ),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.all(4),
+                              child: TextField(
+                                controller: c,
+                                onChanged: (_) => set(() {}),
+                                textDirection: TextDirection.ltr,
+                                decoration: const InputDecoration(
+                                  contentPadding: EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 6,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              diff == null ? '' : Fx.qty(diff),
+                              textDirection: TextDirection.ltr,
+                              textAlign: TextAlign.end,
+                              style: TextStyle(
+                                color: (diff ?? 0) < 0 ? C.danger : C.success,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              diff == null || !s.canSeeCost
+                                  ? ''
+                                  : Fx.money(
+                                      Fx.mulDiv(
+                                        r['avg'] as int,
+                                        diff,
+                                        Fx.qScale,
+                                      ),
+                                    ),
+                              textDirection: TextDirection.ltr,
+                              textAlign: TextAlign.end,
+                            ),
+                          ),
+                          Expanded(
+                            flex: 2,
+                            child: Padding(
+                              padding: const EdgeInsets.all(4),
+                              child: DD(
+                                label: '',
+                                options: [
+                                  for (final x in reasonList) Opt(x, x),
+                                ],
+                                value: reasons[id] ?? reasonList[0],
+                                onChanged: (v) => reasons[id] = v as String,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

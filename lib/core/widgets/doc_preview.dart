@@ -1,0 +1,127 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../app/theme.dart';
+import '../printing/export_service.dart';
+import 'common.dart';
+import 'fields.dart';
+import 'grid.dart';
+
+/// Read-only document view with Print / PDF / Excel and custom actions.
+Future<void> showDocPreview(
+  BuildContext context,
+  TableDoc doc, {
+  List<Widget> actions = const [],
+}) => showDialog(
+  context: context,
+  builder: (_) => DocPreview(doc, actions: actions),
+);
+
+class DocPreview extends StatelessWidget {
+  const DocPreview(this.doc, {super.key, this.actions = const []});
+  final TableDoc doc;
+  final List<Widget> actions;
+
+  Future<void> _export(BuildContext c, Future<String?> Function() f) async {
+    final ok = await guard(c, () async {
+      final p = await f();
+      if (p != null && c.mounted) toast(c, 'تم الحفظ: $p');
+    });
+    if (!ok) return;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cols = [
+      for (var i = 0; i < doc.headers.length; i++)
+        Col(
+          doc.headers[i],
+          '$i',
+          flex: i == 1 ? 3 : 1,
+          type: doc.numeric.contains(i) ? CT.int_ : CT.text,
+          fmt: (r) => '${r['$i'] ?? ''}',
+        ),
+    ];
+    DRow toRow(List<String> l) => {
+      for (var i = 0; i < l.length; i++) '$i': l[i],
+    };
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyP, control: true): () =>
+            _export(context, () async {
+              await ExportService.print(doc);
+              return null;
+            }),
+      },
+      child: Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 980, maxHeight: 660),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  doc.title,
+                  style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                    color: C.primary,
+                  ),
+                ),
+                for (final l in doc.info)
+                  Text(l, style: const TextStyle(color: C.muted)),
+                gap(8),
+                Expanded(
+                  child: DataGrid(
+                    cols: cols,
+                    rows: [for (final r in doc.rows) toRow(r)],
+                    footer: doc.totals == null ? null : toRow(doc.totals!),
+                  ),
+                ),
+                gap(8),
+                for (final l in doc.footer)
+                  Text(l, style: const TextStyle(fontWeight: FontWeight.w600)),
+                gap(10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () => _export(context, () async {
+                        await ExportService.print(doc);
+                        return null;
+                      }),
+                      icon: const Icon(Icons.print),
+                      label: const Text('طباعة (Ctrl+P)'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _export(
+                        context,
+                        () => ExportService.savePdf(doc, doc.title),
+                      ),
+                      icon: const Icon(Icons.picture_as_pdf),
+                      label: const Text('PDF'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _export(
+                        context,
+                        () => ExportService.saveXlsx(doc, doc.title),
+                      ),
+                      icon: const Icon(Icons.table_chart),
+                      label: const Text('Excel'),
+                    ),
+                    ...actions,
+                    OutlinedButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('إغلاق (Esc)'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

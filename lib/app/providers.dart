@@ -1,0 +1,65 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/permissions/permissions.dart';
+import '../core/services.dart';
+
+final servicesProvider = Provider<Services>(
+  (_) => throw UnimplementedError('override in main'),
+);
+
+class SessionNotifier extends Notifier<Session?> {
+  @override
+  Session? build() => null;
+  void set(Session? s) {
+    ref.read(servicesProvider).session = s;
+    state = s;
+  }
+}
+
+final sessionProvider = NotifierProvider<SessionNotifier, Session?>(
+  SessionNotifier.new,
+);
+
+/// Bumped after any posting so dashboards/lists reload.
+class TickNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+  void bump() => state++;
+}
+
+final tickProvider = NotifierProvider<TickNotifier, int>(TickNotifier.new);
+
+/// First-run flag.
+final firstRunProvider = NotifierProvider<FirstRunNotifier, bool>(
+  FirstRunNotifier.new,
+);
+
+class FirstRunNotifier extends Notifier<bool> {
+  @override
+  bool build() => true;
+  void set(bool v) => state = v;
+}
+
+typedef NavState = ({int section, int tab, int nonce});
+
+class NavNotifier extends Notifier<NavState> {
+  @override
+  NavState build() => (section: 0, tab: 0, nonce: 0);
+  void go(int section, [int tab = 0]) =>
+      state = (section: section, tab: tab, nonce: state.nonce + 1);
+}
+
+final navProvider = NotifierProvider<NavNotifier, NavState>(NavNotifier.new);
+
+/// Section indexes
+class Sec {
+  static const home = 0,
+      products = 1,
+      sales = 2,
+      purchases = 3,
+      accounts = 4,
+      treasury = 5,
+      workers = 6,
+      equipment = 7,
+      reports = 8,
+      settings = 9;
+}
