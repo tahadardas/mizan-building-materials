@@ -17,7 +17,8 @@ SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible
 ArchitecturesAllowed=x64compatible
 WizardStyle=modern
-SetupIconFile=..windowsunneresourcespp_icon.ico
+SetupIconFile=..\windows\runner\resources\app_icon.ico
+esourcespp_icon.ico
 UninstallDisplayIcon={app}\mizan.exe
 PrivilegesRequired=admin
 ; User data lives in %APPDATA% and is never touched by install/upgrade/uninstall.
