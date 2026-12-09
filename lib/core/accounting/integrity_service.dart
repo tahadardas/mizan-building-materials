@@ -119,6 +119,51 @@ class IntegrityService {
       for (final r in dups)
         '${r['doc_type']} ${r['fiscal_year']}-${r['number']} ×${r['c']}',
     ]);
+    // GRNI (2150) vs receipts still unbilled
+    final grni = -await db.scalarInt(
+      "SELECT COALESCE(SUM(l.debit_base-l.credit_base),0) FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.code='2150'",
+    );
+    final unbilled = await db.scalarInt(
+      "SELECT COALESCE(SUM(remaining_unbilled_cost),0) FROM goods_receipts WHERE status IN ('unbilled','partial')",
+    );
+    add(
+      'الاستلامات غير المفوترة مقابل حساب GRNI (2150)',
+      grni == unbilled
+          ? []
+          : ['الحساب ${m(grni)} ≠ الاستلامات غير المفوترة ${m(unbilled)}'],
+    );
+    final overBilled = await db.q(
+      'SELECT trip_id,qty_received,qty_invoiced FROM goods_receipts WHERE qty_invoiced>qty_received OR qty_invoiced<0',
+    );
+    add('كمية مفوترة أكبر من المستلمة', [
+      for (final r in overBilled) 'نقلة ${r['trip_id']}',
+    ]);
+    final dupSettle = await db.q(
+      'SELECT layer_id,in_source_type,in_source_id,in_item_id,COUNT(*) c FROM negative_stock_settlements GROUP BY 1,2,3,4 HAVING c>1',
+    );
+    add('تخصيص تكلفة مكرر لطبقة سالبة', [
+      for (final r in dupSettle)
+        'طبقة ${r['layer_id']} ← ${r['in_source_type']}/${r['in_source_id']}',
+    ]);
+    final settleJe = await db.q(
+      'SELECT s.id FROM negative_stock_settlements s WHERE s.cost_diff<>0 AND (s.journal_entry_id IS NULL OR NOT EXISTS(SELECT 1 FROM journal_entries e WHERE e.id=s.journal_entry_id))',
+    );
+    add('تسوية تكلفة بلا قيد محاسبي', [
+      for (final r in settleJe) 'تسوية ${r['id']}',
+    ]);
+    final cashBook = await db.q(
+      "SELECT c.name,SUM(l.debit_orig-l.credit_orig) o,SUM(l.debit_base-l.credit_base) b FROM journal_lines l JOIN cashboxes c ON c.id=l.cashbox_id JOIN accounts a ON a.id=l.account_id WHERE a.code='1010' GROUP BY l.cashbox_id HAVING o=0 AND b<>0",
+    );
+    add('قيمة دفترية لصندوق فارغ', [
+      for (final r in cashBook) '${r['name']}: ${m(r['b'] as int)}',
+    ]);
+    final noEntry = await db.q(
+      "SELECT 'invoice' k,id,number,fiscal_year FROM invoices WHERE status IN ('posted','cancelled') AND doc_type IN ('sale','purchase','sale_return','purchase_return') AND total>0 AND NOT EXISTS(SELECT 1 FROM journal_entries e WHERE e.source_type='invoice' AND e.source_id=invoices.id AND e.kind='orig') "
+      "UNION ALL SELECT 'voucher',id,number,fiscal_year FROM vouchers WHERE status IN ('posted','cancelled') AND amount>0 AND NOT EXISTS(SELECT 1 FROM journal_entries e WHERE e.source_type='voucher' AND e.source_id=vouchers.id AND e.kind='orig')",
+    );
+    add('مستند مرحّل بلا قيد', [
+      for (final r in noEntry) '${r['k']} ${r['fiscal_year']}-${r['number']}',
+    ]);
     // 15. foreign keys + sqlite integrity
     final fk = await db.q('PRAGMA foreign_key_check');
     add('سلامة المفاتيح الخارجية', [
