@@ -58,6 +58,22 @@ class MasterService {
       if (id != null && empty) values.remove('code');
       if (id == null && empty) values['code'] = await _nextCode(table);
     }
+    if (table == 'employees') {
+      final wd = values['workdays_per_week'];
+      final off = values['off_days'];
+      if (wd is int && off is String) {
+        final days = off.split(',').map((x) => int.tryParse(x.trim())).toList();
+        if (days.any((x) => x == null || x < 1 || x > 7)) {
+          throw AppException('أيام العطلة: أرقام من 1 إلى 7 مفصولة بفاصلة');
+        }
+        final n = days.toSet().length;
+        if (7 - n != wd) {
+          throw AppException(
+            'أيام العمل ($wd) لا تتوافق مع أيام العطلة ($n): المجموع يجب أن يكون 7',
+          );
+        }
+      }
+    }
     for (final r in required) {
       final v = values[r];
       if (v == null || (v is String && v.trim().isEmpty))

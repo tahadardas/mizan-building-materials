@@ -526,6 +526,10 @@ void main() {
       overtime: d('2'),
       short: d('1'),
     );
+    // the remaining scheduled days (Friday is the weekly off day) are full days
+    for (final dd in ['2026-03-02', '2026-03-05', '2026-03-07', '2026-03-08']) {
+      await sv.payroll.setAttendance(emp, dd, 'full');
+    }
     final c = await sv.payroll.calculate(emp, '2026-03-02', '2026-03-08');
     expect(c.dayWage, d('10'));
     expect(c.hourWage, d('1.25'));

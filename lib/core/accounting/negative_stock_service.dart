@@ -169,14 +169,19 @@ class NegativeStockService {
   /// (1) open layer remainder at its provisional unit cost, (2) the rest at the
   /// remaining effective cost of the item. The last return takes the exact
   /// remainder, so total returned cost never exceeds the actual cost.
-  Future<int> returnCost(DRow oi, int qb) async {
+  Future<int> returnCost(
+    DRow oi,
+    int qb, {
+    required int invoiceId,
+    required int itemId2,
+  }) async {
     final itemId = oi['id'] as int;
     final oq = oi['qty_base'] as int;
     var cv = oi['cost_value'] as int? ?? 0;
     if (cv <= 0) cv = Fx.mulDiv(oi['unit_cost_base'] as int, oq, Fx.qScale);
     final prior = await db.q1(
-      "SELECT COALESCE(SUM(ii.qty_base),0) q, COALESCE(SUM(ii.cost_value),0) c FROM invoice_items ii JOIN invoices v ON v.id=ii.invoice_id WHERE ii.original_item_id=? AND v.status='posted' AND v.doc_type IN ('sale_return','purchase_return')",
-      [itemId],
+      "SELECT COALESCE(SUM(ii.qty_base),0) q, COALESCE(SUM(ii.cost_value),0) c FROM invoice_items ii JOIN invoices v ON v.id=ii.invoice_id WHERE ii.original_item_id=? AND v.doc_type IN ('sale_return','purchase_return') AND (v.status='posted' OR (v.id=? AND ii.id<?))",
+      [itemId, invoiceId, itemId2],
     );
     final remQty = oq - (prior!['q'] as int);
     final remCost = cv - (prior['c'] as int);

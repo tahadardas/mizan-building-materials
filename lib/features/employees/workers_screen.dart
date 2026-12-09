@@ -78,6 +78,11 @@ const _cfg = MasterConfig(
       type: FT.int_,
       def: 6,
     ),
+    FieldSpec(
+      'off_days',
+      'أيام العطلة (1=الاثنين … 5=الجمعة … 7=الأحد، مفصولة بفاصلة)',
+      def: '5',
+    ),
     FieldSpec('hours_per_day', 'ساعات العمل اليومية', type: FT.qty, def: 80000),
     FieldSpec('notes', 'ملاحظات', type: FT.multiline),
   ],

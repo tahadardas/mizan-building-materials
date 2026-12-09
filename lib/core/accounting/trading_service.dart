@@ -194,7 +194,8 @@ class TradingService {
           'توجد سندات مرتبطة بهذه الفاتورة؛ ألغها أولاً أو أنشئ مستند تصحيح',
         );
       }
-      await cancel(id, 'تصحيح: $reason');
+      // reverse on the original date so the corrected document can keep it
+      await cancel(id, 'تصحيح: $reason', reverseDate: h['date'] as String);
       final nid = await _insert(i);
       await db.upd('UPDATE invoices SET corrects_id=? WHERE id=?', [id, nid]);
       await db.upd('UPDATE invoices SET corrected_by_id=? WHERE id=?', [
@@ -824,8 +825,8 @@ class TradingService {
     if (oi == null)
       throw AppException('بند المرتجع غير مرتبط بالفاتورة الأصلية');
     final returned = await db.scalarInt(
-      "SELECT COALESCE(SUM(ii.qty_base),0) FROM invoice_items ii JOIN invoices v ON v.id=ii.invoice_id WHERE ii.original_item_id=? AND v.status='posted' AND ii.invoice_id<>?",
-      [oi['id'], it['invoice_id']],
+      "SELECT COALESCE(SUM(ii.qty_base),0) FROM invoice_items ii JOIN invoices v ON v.id=ii.invoice_id WHERE ii.original_item_id=? AND (v.status='posted' OR (v.id=? AND ii.id<?))",
+      [oi['id'], it['invoice_id'], it['id']],
     );
     if ((it['qty_base'] as int) + returned > (oi['qty_base'] as int))
       throw AppException('كمية المرتجع تتجاوز الكمية المتبقية القابلة للإرجاع');
@@ -843,7 +844,12 @@ class TradingService {
     for (final it in items) {
       final oi = await _origItem(it, o['id'] as int);
       final qb = it['qty_base'] as int;
-      final c = await neg.returnCost(oi, qb);
+      final c = await neg.returnCost(
+        oi,
+        qb,
+        invoiceId: id,
+        itemId2: it['id'] as int,
+      );
       await db.upd('UPDATE invoice_items SET cost_value=? WHERE id=?', [
         c,
         it['id'],
@@ -916,7 +922,12 @@ class TradingService {
     for (final it in items) {
       final oi = await _origItem(it, o['id'] as int);
       final qb = it['qty_base'] as int;
-      final c = await neg.returnCost(oi, qb);
+      final c = await neg.returnCost(
+        oi,
+        qb,
+        invoiceId: id,
+        itemId2: it['id'] as int,
+      );
       await db.upd('UPDATE invoice_items SET cost_value=? WHERE id=?', [
         c,
         it['id'],
@@ -979,7 +990,7 @@ class TradingService {
   }
 
   /// Cancel a posted (or draft) document. Posted: reverses journal and stock.
-  Future<void> cancel(int id, String reason) async {
+  Future<void> cancel(int id, String reason, {String? reverseDate}) async {
     final h = await db.q1('SELECT * FROM invoices WHERE id=?', [id]);
     if (h == null) throw AppException('الفاتورة غير موجودة');
     _req('${_mod(h['doc_type'] as String)}:cancel');
@@ -995,7 +1006,8 @@ class TradingService {
           throw AppException(
             'لا يمكن إلغاء فاتورة لها مرتجعات مرحلة. ألغِ المرتجعات أولاً',
           );
-        final today = DateTime.now().toIso8601String().substring(0, 10);
+        final today = reverseDate ??
+            DateTime.now().toIso8601String().substring(0, 10);
         if (h['doc_type'] == 'purchase')
           await neg.guardReceiptCancel('invoice', id);
         if (h['doc_type'] == 'sale') await neg.onSaleCancel(id);
