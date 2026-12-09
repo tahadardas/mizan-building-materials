@@ -219,11 +219,25 @@ class AppDatabase extends _$AppDatabase {
     await customStatement(
       "INSERT OR IGNORE INTO accounts(code,name,type,is_system) VALUES('2150','مواد مستلمة غير مفوترة (GRNI)','liability',1)",
     );
+    // Detection only (never invents history, never posts corrections).
+    final now = DateTime.now().toIso8601String();
+    await customStatement(
+      "INSERT INTO migration_exceptions(kind,ref,detail,created_at) SELECT 'zero_qty_with_value','product:'||product_id,'رصيد صفري يحتفظ بقيمة '||value_base,? FROM stock_balances WHERE qty=0 AND value_base<>0",
+      [now],
+    );
+    await customStatement(
+      "INSERT INTO migration_exceptions(kind,ref,detail,created_at) SELECT 'balance_ledger_mismatch','product:'||p.id,'رصيد المخزون لا يطابق سجل الحركات',? FROM products p LEFT JOIN stock_balances b ON b.product_id=p.id LEFT JOIN (SELECT product_id, SUM(qty_base) q, SUM(value_base) v FROM inventory_movements GROUP BY product_id) m ON m.product_id=p.id WHERE COALESCE(b.qty,0)<>COALESCE(m.q,0) OR COALESCE(b.value_base,0)<>COALESCE(m.v,0)",
+      [now],
+    );
+    await customStatement(
+      "INSERT INTO migration_exceptions(kind,ref,detail,created_at) SELECT 'negative_without_layer','product:'||b.product_id,'رصيد سالب بلا طبقة سالبة مفتوحة',? FROM stock_balances b WHERE b.qty<0 AND NOT EXISTS(SELECT 1 FROM negative_stock_layers l WHERE l.product_id=b.product_id AND l.status IN ('open','partial'))",
+      [now],
+    );
     // Legacy zero-cost trip receipts cannot be costed without inventing
     // history: record them for the manager instead of guessing.
     await customStatement(
       "INSERT INTO migration_exceptions(kind,ref,detail,created_at) SELECT 'legacy_trip_zero_cost','trip:'||id,'نقلة مستلمة قبل V1.3 بتكلفة صفرية ولم تُفوتر؛ حدّد تكلفتها الفعلية عند الفوترة',? FROM equipment_trips WHERE stock_state='received'",
-      [Variable.withString(DateTime.now().toIso8601String())],
+      [now],
     );
   }
 
