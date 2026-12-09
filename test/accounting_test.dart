@@ -220,4 +220,67 @@ void main() {
     expect(ids.length, 2);
     await expectBalanced();
   });
+
+  Future<int> boxBook(int box) async => (await db.q1(
+    'SELECT COALESCE(SUM(debit_base-credit_base),0) b FROM journal_lines WHERE cashbox_id=?',
+    [box],
+  ))!['b'] as int;
+
+  test('B01 B06: paying out a whole foreign box books the carrying value, diff to 5500', () async {
+    await sv.treasury.create(
+      VoucherInput(
+        type: 'capital',
+        date: '2026-03-01',
+        cashboxId: sypBox,
+        amount: d('1000000'),
+        rate: Fx.parse('0.0001', Fx.rScale),
+      ),
+    );
+    expect(await boxBook(sypBox), d('100'));
+    final et = await id('SELECT id FROM expense_types LIMIT 1');
+    await sv.treasury.create(
+      VoucherInput(
+        type: 'expense',
+        date: '2026-03-05',
+        cashboxId: sypBox,
+        amount: d('1000000'),
+        rate: Fx.parse('0.00008', Fx.rScale),
+        expenseTypeId: et,
+      ),
+    );
+    expect(await sv.accounting.cashboxBalance(sypBox), 0);
+    expect(await boxBook(sypBox), 0);
+    expect(await bal('5500'), d('20'));
+    expect(await bal('5400'), d('80'));
+    await expectBalanced();
+  });
+
+  test('B04: same-currency transfer moves book value, no gain/loss', () async {
+    final box2 = await db.ins(
+      "INSERT INTO cashboxes(name,currency_code,opening_balance) VALUES('صندوق ليرة 2','SYP',0)",
+    );
+    await sv.treasury.create(
+      VoucherInput(
+        type: 'capital',
+        date: '2026-03-01',
+        cashboxId: sypBox,
+        amount: d('1000000'),
+        rate: Fx.parse('0.0001', Fx.rScale),
+      ),
+    );
+    await sv.treasury.create(
+      VoucherInput(
+        type: 'transfer',
+        date: '2026-03-02',
+        cashboxId: sypBox,
+        amount: d('400000'),
+        rate: Fx.parse('0.00005', Fx.rScale),
+        toCashboxId: box2,
+      ),
+    );
+    expect(await boxBook(sypBox), d('60'));
+    expect(await boxBook(box2), d('40'));
+    expect(await bal('5500'), 0);
+    await expectBalanced();
+  });
 }

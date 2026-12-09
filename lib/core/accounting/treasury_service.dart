@@ -300,15 +300,30 @@ class TreasuryService {
             );
           if (v.toCashboxId == v.cashboxId)
             throw AppException('اختر صندوقاً مختلفاً');
+          // same currency: the box's book value moves as is (no gain/loss)
+          final moved = await acc.cashBookValue(
+            v.cashboxId,
+            cur,
+            v.amount,
+            v.date,
+          );
           lines.addAll([
             JLine.dr(
               '1010',
               v.amount,
               currency: cur,
               rate: v.rate,
+              baseOverride: moved,
               cashboxId: v.toCashboxId,
             ),
-            cashCr(),
+            JLine.cr(
+              '1010',
+              v.amount,
+              currency: cur,
+              rate: v.rate,
+              baseOverride: moved,
+              cashboxId: v.cashboxId,
+            ),
           ]);
         case 'exchange':
           final to = await _box(v.toCashboxId ?? -1);

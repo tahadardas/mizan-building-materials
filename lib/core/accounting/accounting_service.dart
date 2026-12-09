@@ -288,9 +288,46 @@ class AccountingService {
       );
     var dr = 0, cr = 0;
     final rows = <(JLine, int)>[];
+    // Foreign cash leaves the box at its CARRYING value; the difference to the
+    // value of the other side of the entry is an exchange gain/loss (5500).
+    final baseCur = await baseCurrency();
+    final pend = <int, (int, int)>{}; // cashbox -> (orig, base) already leaving
+    final carried = <JLine, int>{};
+    var fxDiff = 0;
     for (final l in lines) {
+      if (l.isDebit ||
+          l.code != '1010' ||
+          l.cashboxId == null ||
+          l.currency == baseCur ||
+          l.baseOverride != null ||
+          l.amount <= 0) {
+        continue;
+      }
+      final pd = pend[l.cashboxId] ?? (0, 0);
+      final b = await cashBookValue(
+        l.cashboxId!,
+        l.currency,
+        l.amount,
+        date,
+        pendingOrig: pd.$1,
+        pendingBase: pd.$2,
+      );
+      if (b == null) continue;
+      carried[l] = b;
+      pend[l.cashboxId!] = (pd.$1 + l.amount, pd.$2 + b);
+      fxDiff += b - _toBase(l.amount, l.rate);
+    }
+    final ordered = [...lines];
+    if (fxDiff != 0) {
+      ordered.add(
+        fxDiff > 0
+            ? JLine.dr('5500', 0, currency: baseCur, baseOverride: fxDiff)
+            : JLine.cr('5500', 0, currency: baseCur, baseOverride: -fxDiff),
+      );
+    }
+    for (final l in ordered) {
       if (l.amount == 0 && (l.baseOverride ?? 0) == 0) continue;
-      final base = l.baseOverride ?? _toBase(l.amount, l.rate);
+      final base = carried[l] ?? l.baseOverride ?? _toBase(l.amount, l.rate);
       if (l.isDebit) {
         dr += base;
       } else {
@@ -372,6 +409,27 @@ class AccountingService {
       'SELECT ?,account_id,credit_base,debit_base,currency_code,credit_orig,debit_orig,rate,contact_id,cashbox_id,employee_id,equipment_id,memo FROM journal_lines WHERE entry_id=?',
       [eid, e['id']],
     );
+  }
+
+  /// Carrying (book) value in base currency of [amt] leaving a foreign cash
+  /// box, from the box's own ledger up to [asOf]. Null when the box does not
+  /// hold that much (negative cash falls back to the document rate).
+  Future<int?> cashBookValue(
+    int cashboxId,
+    String cur,
+    int amt,
+    String asOf, {
+    int pendingOrig = 0,
+    int pendingBase = 0,
+  }) async {
+    final r = await db.q1(
+      'SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) o, COALESCE(SUM(l.debit_base-l.credit_base),0) b FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id=? AND l.cashbox_id=? AND l.currency_code=? AND e.date<=?',
+      [await accountId('1010'), cashboxId, cur, asOf],
+    );
+    final held = (r!['o'] as int) - pendingOrig;
+    final heldBase = (r['b'] as int) - pendingBase;
+    if (held <= 0 || amt > held) return null;
+    return amt == held ? heldBase : Fx.mulDiv(amt, heldBase, held);
   }
 
   /// Base-currency carrying value of settling [amt] (original currency) of a
