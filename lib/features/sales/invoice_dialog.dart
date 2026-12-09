@@ -106,8 +106,8 @@ class _S extends ConsumerState<InvoiceDialog> {
       'SELECT p.id,p.name,p.code FROM products p WHERE p.active=1 ORDER BY p.name',
     )).map((r) => Opt(r['id']!, '${r['name']}  (${r['code']})')).toList();
     contacts = (await db.q(
-      'SELECT id,name,code FROM contacts WHERE active=1 AND ${isSale ? 'is_customer=1' : 'is_supplier=1'} ORDER BY name',
-    )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
+      'SELECT id,name,code,currency_code FROM contacts WHERE active=1 AND ${isSale ? 'is_customer=1' : 'is_supplier=1'} ORDER BY name',
+    )).map((r) => Opt(r['id']!, '${r['name']}', r['currency_code'])).toList();
     boxes = (await db.q(
       'SELECT id,name,currency_code FROM cashboxes WHERE active=1 ORDER BY id',
     )).map((r) => Opt(r['id']!, '${r['name']}', r['currency_code'])).toList();
@@ -572,9 +572,18 @@ class _S extends ConsumerState<InvoiceDialog> {
                                         : 'المورد',
                                     options: contacts,
                                     value: contactId,
-                                    onChanged: (o) => setState(
-                                      () => contactId = o?.id as int?,
-                                    ),
+                                    onChanged: (o) {
+                                      setState(() => contactId = o?.id as int?);
+                                      // The invoice follows the account's currency.
+                                      final c = o?.extra as String?;
+                                      if (c != null &&
+                                          c != cur &&
+                                          currencies.any(
+                                            (x) => x['code'] == c,
+                                          )) {
+                                        _onCur(c);
+                                      }
+                                    },
                                   ),
                           ),
                           gap(),

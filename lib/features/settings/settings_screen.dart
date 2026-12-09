@@ -104,7 +104,7 @@ class _CS extends ConsumerState<_Center> {
   final name = TextEditingController(),
       phone = TextEditingController(),
       addr = TextEditingController();
-  bool loaded = false;
+  bool loaded = false, negStock = false;
 
   @override
   void initState() {
@@ -114,6 +114,7 @@ class _CS extends ConsumerState<_Center> {
       name.text = await a.setting('center_name');
       phone.text = await a.setting('center_phone');
       addr.text = await a.setting('center_address');
+      negStock = await a.setting('allow_negative_stock', '0') == '1';
       if (mounted) setState(() => loaded = true);
     }();
   }
@@ -138,9 +139,17 @@ class _CS extends ConsumerState<_Center> {
                 gap(),
                 TF(addr, 'العنوان'),
                 gap(),
-                const Text(
-                  'المخزون السالب ممنوع في هذا الإصدار حفاظاً على دقة التكلفة.',
-                  style: TextStyle(color: C.muted, fontSize: 12),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'السماح بالبيع بالسالب (بيع كمية أكبر من المتوفر)',
+                  ),
+                  subtitle: const Text(
+                    'عند التفعيل يُسعَّر الجزء غير المتوفر بآخر تكلفة معروفة للمادة، ويظهر رصيدها بالسالب حتى يصل شراء جديد. يُنصح بتركه مغلقاً إلا للضرورة.',
+                    style: TextStyle(color: C.muted, fontSize: 12),
+                  ),
+                  value: negStock,
+                  onChanged: (v) => setState(() => negStock = v),
                 ),
                 gap(),
                 FilledButton(
@@ -158,7 +167,16 @@ class _CS extends ConsumerState<_Center> {
                       'center_address',
                       addr.text.trim(),
                     );
-                    await sv.accounting.audit('update', 'settings', 'center');
+                    await sv.accounting.setSetting(
+                      'allow_negative_stock',
+                      negStock ? '1' : '0',
+                    );
+                    await sv.accounting.audit(
+                      'update',
+                      'settings',
+                      'center',
+                      newData: {'allow_negative_stock': negStock},
+                    );
                   }, ok: 'تم الحفظ'),
                   child: const Text('حفظ'),
                 ),

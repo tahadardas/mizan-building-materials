@@ -97,6 +97,11 @@ class AppDatabase extends _$AppDatabase {
         await addCol('custody_txns', 'request_key', 'TEXT');
         await addCol('custody_txns', 'request_hash', 'TEXT');
         await addCol('vouchers', 'request_hash', 'TEXT');
+        await addCol(
+          'contacts',
+          'currency_code',
+          'TEXT REFERENCES currencies(code)',
+        );
         await addCol('employees', 'off_days', "TEXT NOT NULL DEFAULT '5'");
         await customStatement(
           'CREATE UNIQUE INDEX IF NOT EXISTS idx_rent_reqkey ON equipment_rentals(request_key) WHERE request_key IS NOT NULL',

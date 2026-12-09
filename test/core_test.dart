@@ -224,6 +224,42 @@ void main() {
     );
   });
 
+  test('v1.1: negative selling works only when the setting is on', () async {
+    await sv.trading.saveAndPost(purchase(sand, m3, '10', '5', paid: '50'));
+    InvoiceInput over() => sale([
+      ItemInput(productId: sand, unitId: m3, qty: d('15'), unitPrice: d('9')),
+    ], paid: '135');
+    expect(() => sv.trading.saveAndPost(over()), throwsA(isA<AppException>()));
+    await sv.accounting.setSetting('allow_negative_stock', '1');
+    await sv.trading.saveAndPost(over());
+    expect(await stock(sand), d('-5'));
+    expect(
+      await id("SELECT value_base FROM stock_balances WHERE product_id=?", [
+        sand,
+      ]),
+      -d('25'),
+    );
+    // a later purchase brings it back to positive stock
+    final p2 = purchase(sand, m3, '10', '5', paid: '50');
+    await sv.trading.saveAndPost(
+      InvoiceInput(
+        docType: 'purchase',
+        date: '2026-02-03',
+        currency: 'USD',
+        paid: d('50'),
+        cashboxId: usdBox,
+        items: p2.items,
+      ),
+    );
+    expect(await stock(sand), d('5'));
+    expect(
+      await id("SELECT value_base FROM stock_balances WHERE product_id=?", [
+        sand,
+      ]),
+      d('25'),
+    );
+  });
+
   test('1,5: cash purchase of 100 m3 raises stock, lowers cash', () async {
     await sv.trading.saveAndPost(purchase(sand, m3, '100', '8', paid: '800'));
     expect(await stock(sand), d('100'));

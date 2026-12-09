@@ -393,7 +393,10 @@ class _BS extends ConsumerState<BackupTab> {
     await guard(context, () async {
       ref.read(servicesProvider).session.need('backup:edit');
       await a.setSetting('backup_dir', dir.text.trim());
-      await a.setSetting('backup_keep', '${int.tryParse(keep.text) ?? 14}');
+      await a.setSetting(
+        'backup_keep',
+        '${int.tryParse(keep.text.replaceAll(',', '')) ?? 14}',
+      );
       await a.setSetting('backup_daily', daily ? '1' : '0');
       await a.setSetting('backup_on_exit', onExit ? '1' : '0');
     }, ok: 'تم حفظ إعدادات النسخ');

@@ -69,6 +69,11 @@ class InventoryService {
   }) async {
     if (qtyBase == 0) throw AppException('كمية صفرية');
     final b = await balance(productId);
+    final allowNeg =
+        qtyBase < 0 &&
+        costOverrideValue == null &&
+        type == 'sale' &&
+        await acc.setting('allow_negative_stock', '0') == '1';
     int value;
     if (qtyBase > 0) {
       value = valueBase ?? 0;
@@ -76,6 +81,14 @@ class InventoryService {
       final out = -qtyBase;
       if (costOverrideValue != null) {
         value = costOverrideValue;
+      } else if (allowNeg && out > b.qty) {
+        // Covered part at the running average; the uncovered part at the
+        // last known cost, so the balance goes negative with matching value.
+        final covered = b.qty > 0 ? b.qty : 0;
+        final last = await avgCost(productId);
+        value =
+            (covered > 0 ? b.value : 0) +
+            Fx.mulDiv(last, out - covered, Fx.qScale);
       } else if (b.qty > 0 && out >= b.qty) {
         value = b.value; // clears residual rounding
       } else {
@@ -83,7 +96,7 @@ class InventoryService {
       }
     }
     final newQty = b.qty + qtyBase;
-    if (newQty < 0) {
+    if (newQty < 0 && !allowNeg) {
       final p = await db.q1('SELECT name FROM products WHERE id=?', [
         productId,
       ]);
@@ -92,12 +105,14 @@ class InventoryService {
       );
     }
     final newValue = qtyBase > 0 ? b.value + value : b.value - value;
-    if (newValue < 0) {
+    if (newValue < 0 &&
+        !(allowNeg && newQty <= 0) &&
+        !(b.qty < 0 && newQty <= 0)) {
       throw AppException(
         'العملية تجعل قيمة المخزون سالبة؛ لا يمكن تنفيذها (استخدم مرتجعاً أو تسوية جرد معتمدة)',
       );
     }
-    if (newQty == 0 && newValue != 0) {
+    if (newQty == 0 && newValue != 0 && b.qty >= 0) {
       throw AppException(
         'العملية تترك قيمة مخزنية دون كمية؛ راجع التكلفة قبل التنفيذ',
       );

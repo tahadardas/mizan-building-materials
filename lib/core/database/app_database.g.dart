@@ -4918,6 +4918,17 @@ class Contacts extends Table with TableInfo<Contacts, Contact> {
     $customConstraints: 'NOT NULL DEFAULT 1',
     defaultValue: const CustomExpression('1'),
   );
+  static const VerificationMeta _currencyCodeMeta = const VerificationMeta(
+    'currencyCode',
+  );
+  late final GeneratedColumn<String> currencyCode = GeneratedColumn<String>(
+    'currency_code',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: 'REFERENCES currencies(code)',
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -4929,6 +4940,7 @@ class Contacts extends Table with TableInfo<Contacts, Contact> {
     isSupplier,
     notes,
     active,
+    currencyCode,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -4997,6 +5009,15 @@ class Contacts extends Table with TableInfo<Contacts, Contact> {
         active.isAcceptableOrUnknown(data['active']!, _activeMeta),
       );
     }
+    if (data.containsKey('currency_code')) {
+      context.handle(
+        _currencyCodeMeta,
+        currencyCode.isAcceptableOrUnknown(
+          data['currency_code']!,
+          _currencyCodeMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -5042,6 +5063,10 @@ class Contacts extends Table with TableInfo<Contacts, Contact> {
         DriftSqlType.int,
         data['${effectivePrefix}active'],
       )!,
+      currencyCode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}currency_code'],
+      ),
     );
   }
 
@@ -5064,6 +5089,7 @@ class Contact extends DataClass implements Insertable<Contact> {
   final int isSupplier;
   final String? notes;
   final int active;
+  final String? currencyCode;
   const Contact({
     required this.id,
     required this.code,
@@ -5074,6 +5100,7 @@ class Contact extends DataClass implements Insertable<Contact> {
     required this.isSupplier,
     this.notes,
     required this.active,
+    this.currencyCode,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -5093,6 +5120,9 @@ class Contact extends DataClass implements Insertable<Contact> {
       map['notes'] = Variable<String>(notes);
     }
     map['active'] = Variable<int>(active);
+    if (!nullToAbsent || currencyCode != null) {
+      map['currency_code'] = Variable<String>(currencyCode);
+    }
     return map;
   }
 
@@ -5113,6 +5143,9 @@ class Contact extends DataClass implements Insertable<Contact> {
           ? const Value.absent()
           : Value(notes),
       active: Value(active),
+      currencyCode: currencyCode == null && nullToAbsent
+          ? const Value.absent()
+          : Value(currencyCode),
     );
   }
 
@@ -5131,6 +5164,7 @@ class Contact extends DataClass implements Insertable<Contact> {
       isSupplier: serializer.fromJson<int>(json['is_supplier']),
       notes: serializer.fromJson<String?>(json['notes']),
       active: serializer.fromJson<int>(json['active']),
+      currencyCode: serializer.fromJson<String?>(json['currency_code']),
     );
   }
   @override
@@ -5146,6 +5180,7 @@ class Contact extends DataClass implements Insertable<Contact> {
       'is_supplier': serializer.toJson<int>(isSupplier),
       'notes': serializer.toJson<String?>(notes),
       'active': serializer.toJson<int>(active),
+      'currency_code': serializer.toJson<String?>(currencyCode),
     };
   }
 
@@ -5159,6 +5194,7 @@ class Contact extends DataClass implements Insertable<Contact> {
     int? isSupplier,
     Value<String?> notes = const Value.absent(),
     int? active,
+    Value<String?> currencyCode = const Value.absent(),
   }) => Contact(
     id: id ?? this.id,
     code: code ?? this.code,
@@ -5169,6 +5205,7 @@ class Contact extends DataClass implements Insertable<Contact> {
     isSupplier: isSupplier ?? this.isSupplier,
     notes: notes.present ? notes.value : this.notes,
     active: active ?? this.active,
+    currencyCode: currencyCode.present ? currencyCode.value : this.currencyCode,
   );
   Contact copyWithCompanion(ContactsCompanion data) {
     return Contact(
@@ -5185,6 +5222,9 @@ class Contact extends DataClass implements Insertable<Contact> {
           : this.isSupplier,
       notes: data.notes.present ? data.notes.value : this.notes,
       active: data.active.present ? data.active.value : this.active,
+      currencyCode: data.currencyCode.present
+          ? data.currencyCode.value
+          : this.currencyCode,
     );
   }
 
@@ -5199,7 +5239,8 @@ class Contact extends DataClass implements Insertable<Contact> {
           ..write('isCustomer: $isCustomer, ')
           ..write('isSupplier: $isSupplier, ')
           ..write('notes: $notes, ')
-          ..write('active: $active')
+          ..write('active: $active, ')
+          ..write('currencyCode: $currencyCode')
           ..write(')'))
         .toString();
   }
@@ -5215,6 +5256,7 @@ class Contact extends DataClass implements Insertable<Contact> {
     isSupplier,
     notes,
     active,
+    currencyCode,
   );
   @override
   bool operator ==(Object other) =>
@@ -5228,7 +5270,8 @@ class Contact extends DataClass implements Insertable<Contact> {
           other.isCustomer == this.isCustomer &&
           other.isSupplier == this.isSupplier &&
           other.notes == this.notes &&
-          other.active == this.active);
+          other.active == this.active &&
+          other.currencyCode == this.currencyCode);
 }
 
 class ContactsCompanion extends UpdateCompanion<Contact> {
@@ -5241,6 +5284,7 @@ class ContactsCompanion extends UpdateCompanion<Contact> {
   final Value<int> isSupplier;
   final Value<String?> notes;
   final Value<int> active;
+  final Value<String?> currencyCode;
   const ContactsCompanion({
     this.id = const Value.absent(),
     this.code = const Value.absent(),
@@ -5251,6 +5295,7 @@ class ContactsCompanion extends UpdateCompanion<Contact> {
     this.isSupplier = const Value.absent(),
     this.notes = const Value.absent(),
     this.active = const Value.absent(),
+    this.currencyCode = const Value.absent(),
   });
   ContactsCompanion.insert({
     this.id = const Value.absent(),
@@ -5262,6 +5307,7 @@ class ContactsCompanion extends UpdateCompanion<Contact> {
     this.isSupplier = const Value.absent(),
     this.notes = const Value.absent(),
     this.active = const Value.absent(),
+    this.currencyCode = const Value.absent(),
   }) : code = Value(code),
        name = Value(name);
   static Insertable<Contact> custom({
@@ -5274,6 +5320,7 @@ class ContactsCompanion extends UpdateCompanion<Contact> {
     Expression<int>? isSupplier,
     Expression<String>? notes,
     Expression<int>? active,
+    Expression<String>? currencyCode,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -5285,6 +5332,7 @@ class ContactsCompanion extends UpdateCompanion<Contact> {
       if (isSupplier != null) 'is_supplier': isSupplier,
       if (notes != null) 'notes': notes,
       if (active != null) 'active': active,
+      if (currencyCode != null) 'currency_code': currencyCode,
     });
   }
 
@@ -5298,6 +5346,7 @@ class ContactsCompanion extends UpdateCompanion<Contact> {
     Value<int>? isSupplier,
     Value<String?>? notes,
     Value<int>? active,
+    Value<String?>? currencyCode,
   }) {
     return ContactsCompanion(
       id: id ?? this.id,
@@ -5309,6 +5358,7 @@ class ContactsCompanion extends UpdateCompanion<Contact> {
       isSupplier: isSupplier ?? this.isSupplier,
       notes: notes ?? this.notes,
       active: active ?? this.active,
+      currencyCode: currencyCode ?? this.currencyCode,
     );
   }
 
@@ -5342,6 +5392,9 @@ class ContactsCompanion extends UpdateCompanion<Contact> {
     if (active.present) {
       map['active'] = Variable<int>(active.value);
     }
+    if (currencyCode.present) {
+      map['currency_code'] = Variable<String>(currencyCode.value);
+    }
     return map;
   }
 
@@ -5356,7 +5409,8 @@ class ContactsCompanion extends UpdateCompanion<Contact> {
           ..write('isCustomer: $isCustomer, ')
           ..write('isSupplier: $isSupplier, ')
           ..write('notes: $notes, ')
-          ..write('active: $active')
+          ..write('active: $active, ')
+          ..write('currencyCode: $currencyCode')
           ..write(')'))
         .toString();
   }
@@ -13114,6 +13168,17 @@ class Vouchers extends Table with TableInfo<Vouchers, Voucher> {
     requiredDuringInsert: false,
     $customConstraints: 'UNIQUE',
   );
+  static const VerificationMeta _requestHashMeta = const VerificationMeta(
+    'requestHash',
+  );
+  late final GeneratedColumn<String> requestHash = GeneratedColumn<String>(
+    'request_hash',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
   static const VerificationMeta _createdByMeta = const VerificationMeta(
     'createdBy',
   );
@@ -13173,6 +13238,7 @@ class Vouchers extends Table with TableInfo<Vouchers, Voucher> {
     invoiceId,
     description,
     requestKey,
+    requestHash,
     createdBy,
     createdAt,
     cancelledAt,
@@ -13363,6 +13429,15 @@ class Vouchers extends Table with TableInfo<Vouchers, Voucher> {
         requestKey.isAcceptableOrUnknown(data['request_key']!, _requestKeyMeta),
       );
     }
+    if (data.containsKey('request_hash')) {
+      context.handle(
+        _requestHashMeta,
+        requestHash.isAcceptableOrUnknown(
+          data['request_hash']!,
+          _requestHashMeta,
+        ),
+      );
+    }
     if (data.containsKey('created_by')) {
       context.handle(
         _createdByMeta,
@@ -13495,6 +13570,10 @@ class Vouchers extends Table with TableInfo<Vouchers, Voucher> {
         DriftSqlType.string,
         data['${effectivePrefix}request_key'],
       ),
+      requestHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}request_hash'],
+      ),
       createdBy: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}created_by'],
@@ -13548,6 +13627,7 @@ class Voucher extends DataClass implements Insertable<Voucher> {
   final int? invoiceId;
   final String? description;
   final String? requestKey;
+  final String? requestHash;
   final int? createdBy;
   final String createdAt;
   final String? cancelledAt;
@@ -13576,6 +13656,7 @@ class Voucher extends DataClass implements Insertable<Voucher> {
     this.invoiceId,
     this.description,
     this.requestKey,
+    this.requestHash,
     this.createdBy,
     required this.createdAt,
     this.cancelledAt,
@@ -13626,6 +13707,9 @@ class Voucher extends DataClass implements Insertable<Voucher> {
     }
     if (!nullToAbsent || requestKey != null) {
       map['request_key'] = Variable<String>(requestKey);
+    }
+    if (!nullToAbsent || requestHash != null) {
+      map['request_hash'] = Variable<String>(requestHash);
     }
     if (!nullToAbsent || createdBy != null) {
       map['created_by'] = Variable<int>(createdBy);
@@ -13683,6 +13767,9 @@ class Voucher extends DataClass implements Insertable<Voucher> {
       requestKey: requestKey == null && nullToAbsent
           ? const Value.absent()
           : Value(requestKey),
+      requestHash: requestHash == null && nullToAbsent
+          ? const Value.absent()
+          : Value(requestHash),
       createdBy: createdBy == null && nullToAbsent
           ? const Value.absent()
           : Value(createdBy),
@@ -13723,6 +13810,7 @@ class Voucher extends DataClass implements Insertable<Voucher> {
       invoiceId: serializer.fromJson<int?>(json['invoice_id']),
       description: serializer.fromJson<String?>(json['description']),
       requestKey: serializer.fromJson<String?>(json['request_key']),
+      requestHash: serializer.fromJson<String?>(json['request_hash']),
       createdBy: serializer.fromJson<int?>(json['created_by']),
       createdAt: serializer.fromJson<String>(json['created_at']),
       cancelledAt: serializer.fromJson<String?>(json['cancelled_at']),
@@ -13756,6 +13844,7 @@ class Voucher extends DataClass implements Insertable<Voucher> {
       'invoice_id': serializer.toJson<int?>(invoiceId),
       'description': serializer.toJson<String?>(description),
       'request_key': serializer.toJson<String?>(requestKey),
+      'request_hash': serializer.toJson<String?>(requestHash),
       'created_by': serializer.toJson<int?>(createdBy),
       'created_at': serializer.toJson<String>(createdAt),
       'cancelled_at': serializer.toJson<String?>(cancelledAt),
@@ -13787,6 +13876,7 @@ class Voucher extends DataClass implements Insertable<Voucher> {
     Value<int?> invoiceId = const Value.absent(),
     Value<String?> description = const Value.absent(),
     Value<String?> requestKey = const Value.absent(),
+    Value<String?> requestHash = const Value.absent(),
     Value<int?> createdBy = const Value.absent(),
     String? createdAt,
     Value<String?> cancelledAt = const Value.absent(),
@@ -13817,6 +13907,7 @@ class Voucher extends DataClass implements Insertable<Voucher> {
     invoiceId: invoiceId.present ? invoiceId.value : this.invoiceId,
     description: description.present ? description.value : this.description,
     requestKey: requestKey.present ? requestKey.value : this.requestKey,
+    requestHash: requestHash.present ? requestHash.value : this.requestHash,
     createdBy: createdBy.present ? createdBy.value : this.createdBy,
     createdAt: createdAt ?? this.createdAt,
     cancelledAt: cancelledAt.present ? cancelledAt.value : this.cancelledAt,
@@ -13869,6 +13960,9 @@ class Voucher extends DataClass implements Insertable<Voucher> {
       requestKey: data.requestKey.present
           ? data.requestKey.value
           : this.requestKey,
+      requestHash: data.requestHash.present
+          ? data.requestHash.value
+          : this.requestHash,
       createdBy: data.createdBy.present ? data.createdBy.value : this.createdBy,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       cancelledAt: data.cancelledAt.present
@@ -13904,6 +13998,7 @@ class Voucher extends DataClass implements Insertable<Voucher> {
           ..write('invoiceId: $invoiceId, ')
           ..write('description: $description, ')
           ..write('requestKey: $requestKey, ')
+          ..write('requestHash: $requestHash, ')
           ..write('createdBy: $createdBy, ')
           ..write('createdAt: $createdAt, ')
           ..write('cancelledAt: $cancelledAt')
@@ -13937,6 +14032,7 @@ class Voucher extends DataClass implements Insertable<Voucher> {
     invoiceId,
     description,
     requestKey,
+    requestHash,
     createdBy,
     createdAt,
     cancelledAt,
@@ -13969,6 +14065,7 @@ class Voucher extends DataClass implements Insertable<Voucher> {
           other.invoiceId == this.invoiceId &&
           other.description == this.description &&
           other.requestKey == this.requestKey &&
+          other.requestHash == this.requestHash &&
           other.createdBy == this.createdBy &&
           other.createdAt == this.createdAt &&
           other.cancelledAt == this.cancelledAt);
@@ -13999,6 +14096,7 @@ class VouchersCompanion extends UpdateCompanion<Voucher> {
   final Value<int?> invoiceId;
   final Value<String?> description;
   final Value<String?> requestKey;
+  final Value<String?> requestHash;
   final Value<int?> createdBy;
   final Value<String> createdAt;
   final Value<String?> cancelledAt;
@@ -14027,6 +14125,7 @@ class VouchersCompanion extends UpdateCompanion<Voucher> {
     this.invoiceId = const Value.absent(),
     this.description = const Value.absent(),
     this.requestKey = const Value.absent(),
+    this.requestHash = const Value.absent(),
     this.createdBy = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.cancelledAt = const Value.absent(),
@@ -14056,6 +14155,7 @@ class VouchersCompanion extends UpdateCompanion<Voucher> {
     this.invoiceId = const Value.absent(),
     this.description = const Value.absent(),
     this.requestKey = const Value.absent(),
+    this.requestHash = const Value.absent(),
     this.createdBy = const Value.absent(),
     required String createdAt,
     this.cancelledAt = const Value.absent(),
@@ -14091,6 +14191,7 @@ class VouchersCompanion extends UpdateCompanion<Voucher> {
     Expression<int>? invoiceId,
     Expression<String>? description,
     Expression<String>? requestKey,
+    Expression<String>? requestHash,
     Expression<int>? createdBy,
     Expression<String>? createdAt,
     Expression<String>? cancelledAt,
@@ -14120,6 +14221,7 @@ class VouchersCompanion extends UpdateCompanion<Voucher> {
       if (invoiceId != null) 'invoice_id': invoiceId,
       if (description != null) 'description': description,
       if (requestKey != null) 'request_key': requestKey,
+      if (requestHash != null) 'request_hash': requestHash,
       if (createdBy != null) 'created_by': createdBy,
       if (createdAt != null) 'created_at': createdAt,
       if (cancelledAt != null) 'cancelled_at': cancelledAt,
@@ -14151,6 +14253,7 @@ class VouchersCompanion extends UpdateCompanion<Voucher> {
     Value<int?>? invoiceId,
     Value<String?>? description,
     Value<String?>? requestKey,
+    Value<String?>? requestHash,
     Value<int?>? createdBy,
     Value<String>? createdAt,
     Value<String?>? cancelledAt,
@@ -14180,6 +14283,7 @@ class VouchersCompanion extends UpdateCompanion<Voucher> {
       invoiceId: invoiceId ?? this.invoiceId,
       description: description ?? this.description,
       requestKey: requestKey ?? this.requestKey,
+      requestHash: requestHash ?? this.requestHash,
       createdBy: createdBy ?? this.createdBy,
       createdAt: createdAt ?? this.createdAt,
       cancelledAt: cancelledAt ?? this.cancelledAt,
@@ -14261,6 +14365,9 @@ class VouchersCompanion extends UpdateCompanion<Voucher> {
     if (requestKey.present) {
       map['request_key'] = Variable<String>(requestKey.value);
     }
+    if (requestHash.present) {
+      map['request_hash'] = Variable<String>(requestHash.value);
+    }
     if (createdBy.present) {
       map['created_by'] = Variable<int>(createdBy.value);
     }
@@ -14300,6 +14407,7 @@ class VouchersCompanion extends UpdateCompanion<Voucher> {
           ..write('invoiceId: $invoiceId, ')
           ..write('description: $description, ')
           ..write('requestKey: $requestKey, ')
+          ..write('requestHash: $requestHash, ')
           ..write('createdBy: $createdBy, ')
           ..write('createdAt: $createdAt, ')
           ..write('cancelledAt: $cancelledAt')
@@ -24868,6 +24976,24 @@ final class $CurrenciesReferences
     );
   }
 
+  static MultiTypedResultKey<Contacts, List<Contact>> _contactsRefsTable(
+    _$AppDatabase db,
+  ) => MultiTypedResultKey.fromTable(
+    db.contacts,
+    aliasName: 'currencies__code__contacts__currency_code',
+  );
+
+  $ContactsProcessedTableManager get contactsRefs {
+    final manager = $ContactsTableManager($_db, $_db.contacts).filter(
+      (f) => f.currencyCode.code.sqlEquals($_itemColumn<String>('code')!),
+    );
+
+    final cache = $_typedResult.readTableOrNull(_contactsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
   static MultiTypedResultKey<ContactOpenings, List<ContactOpening>>
   _contactOpeningsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
     db.contactOpenings,
@@ -25157,6 +25283,31 @@ class $CurrenciesFilterComposer extends Composer<_$AppDatabase, Currencies> {
           }) => $ProductPricesFilterComposer(
             $db: $db,
             $table: $db.productPrices,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> contactsRefs(
+    Expression<bool> Function($ContactsFilterComposer f) f,
+  ) {
+    final $ContactsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.code,
+      referencedTable: $db.contacts,
+      getReferencedColumn: (t) => t.currencyCode,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ContactsFilterComposer(
+            $db: $db,
+            $table: $db.contacts,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -25558,6 +25709,31 @@ class $CurrenciesAnnotationComposer
     return f(composer);
   }
 
+  Expression<T> contactsRefs<T extends Object>(
+    Expression<T> Function($ContactsAnnotationComposer a) f,
+  ) {
+    final $ContactsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.code,
+      referencedTable: $db.contacts,
+      getReferencedColumn: (t) => t.currencyCode,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ContactsAnnotationComposer(
+            $db: $db,
+            $table: $db.contacts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
   Expression<T> contactOpeningsRefs<T extends Object>(
     Expression<T> Function($ContactOpeningsAnnotationComposer a) f,
   ) {
@@ -25826,6 +26002,7 @@ class $CurrenciesTableManager
             bool exchangeRatesRefs,
             bool cashboxesRefs,
             bool productPricesRefs,
+            bool contactsRefs,
             bool contactOpeningsRefs,
             bool serviceItemsRefs,
             bool invoicesRefs,
@@ -25898,6 +26075,7 @@ class $CurrenciesTableManager
                 exchangeRatesRefs = false,
                 cashboxesRefs = false,
                 productPricesRefs = false,
+                contactsRefs = false,
                 contactOpeningsRefs = false,
                 serviceItemsRefs = false,
                 invoicesRefs = false,
@@ -25915,6 +26093,7 @@ class $CurrenciesTableManager
                     if (exchangeRatesRefs) db.exchangeRates,
                     if (cashboxesRefs) db.cashboxes,
                     if (productPricesRefs) db.productPrices,
+                    if (contactsRefs) db.contacts,
                     if (contactOpeningsRefs) db.contactOpenings,
                     if (serviceItemsRefs) db.serviceItems,
                     if (invoicesRefs) db.invoices,
@@ -25982,6 +26161,22 @@ class $CurrenciesTableManager
                             table,
                             p0,
                           ).productPricesRefs,
+                          currentColumn: 'code',
+                          referencedColumn: 'currency_code',
+                          typedResults: items,
+                        ),
+                      if (contactsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          Currency,
+                          Currencies,
+                          Contact,
+                          Contacts
+                        >(
+                          currentTable: table,
+                          referencedTable: $CurrenciesReferences
+                              ._contactsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $CurrenciesReferences(db, table, p0).contactsRefs,
                           currentColumn: 'code',
                           referencedColumn: 'currency_code',
                           typedResults: items,
@@ -26194,6 +26389,7 @@ typedef $CurrenciesProcessedTableManager =
         bool exchangeRatesRefs,
         bool cashboxesRefs,
         bool productPricesRefs,
+        bool contactsRefs,
         bool contactOpeningsRefs,
         bool serviceItemsRefs,
         bool invoicesRefs,
@@ -30180,6 +30376,7 @@ typedef $ContactsCreateCompanionBuilder =
       Value<int> isSupplier,
       Value<String?> notes,
       Value<int> active,
+      Value<String?> currencyCode,
     });
 typedef $ContactsUpdateCompanionBuilder =
     ContactsCompanion Function({
@@ -30192,11 +30389,29 @@ typedef $ContactsUpdateCompanionBuilder =
       Value<int> isSupplier,
       Value<String?> notes,
       Value<int> active,
+      Value<String?> currencyCode,
     });
 
 final class $ContactsReferences
     extends BaseReferences<_$AppDatabase, Contacts, Contact> {
   $ContactsReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static Currencies _currencyCodeTable(_$AppDatabase db) =>
+      db.currencies.createAlias('contacts__currency_code__currencies__code');
+
+  $CurrenciesProcessedTableManager? get currencyCode {
+    final $_column = $_itemColumn<String>('currency_code');
+    if ($_column == null) return null;
+    final manager = $CurrenciesTableManager(
+      $_db,
+      $_db.currencies,
+    ).filter((f) => f.code.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_currencyCodeTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
 
   static MultiTypedResultKey<ContactOpenings, List<ContactOpening>>
   _contactOpeningsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
@@ -30331,6 +30546,29 @@ class $ContactsFilterComposer extends Composer<_$AppDatabase, Contacts> {
     column: $table.active,
     builder: (column) => ColumnFilters(column),
   );
+
+  $CurrenciesFilterComposer get currencyCode {
+    final $CurrenciesFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CurrenciesFilterComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
 
   Expression<bool> contactOpeningsRefs(
     Expression<bool> Function($ContactOpeningsFilterComposer f) f,
@@ -30485,6 +30723,29 @@ class $ContactsOrderingComposer extends Composer<_$AppDatabase, Contacts> {
     column: $table.active,
     builder: (column) => ColumnOrderings(column),
   );
+
+  $CurrenciesOrderingComposer get currencyCode {
+    final $CurrenciesOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CurrenciesOrderingComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
 }
 
 class $ContactsAnnotationComposer extends Composer<_$AppDatabase, Contacts> {
@@ -30525,6 +30786,29 @@ class $ContactsAnnotationComposer extends Composer<_$AppDatabase, Contacts> {
 
   GeneratedColumn<int> get active =>
       $composableBuilder(column: $table.active, builder: (column) => column);
+
+  $CurrenciesAnnotationComposer get currencyCode {
+    final $CurrenciesAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CurrenciesAnnotationComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
 
   Expression<T> contactOpeningsRefs<T extends Object>(
     Expression<T> Function($ContactOpeningsAnnotationComposer a) f,
@@ -30641,6 +30925,7 @@ class $ContactsTableManager
           (Contact, $ContactsReferences),
           Contact,
           PrefetchHooks Function({
+            bool currencyCode,
             bool contactOpeningsRefs,
             bool vouchersRefs,
             bool equipmentExpensesRefs,
@@ -30669,6 +30954,7 @@ class $ContactsTableManager
                 Value<int> isSupplier = const Value.absent(),
                 Value<String?> notes = const Value.absent(),
                 Value<int> active = const Value.absent(),
+                Value<String?> currencyCode = const Value.absent(),
               }) => ContactsCompanion(
                 id: id,
                 code: code,
@@ -30679,6 +30965,7 @@ class $ContactsTableManager
                 isSupplier: isSupplier,
                 notes: notes,
                 active: active,
+                currencyCode: currencyCode,
               ),
           createCompanionCallback:
               ({
@@ -30691,6 +30978,7 @@ class $ContactsTableManager
                 Value<int> isSupplier = const Value.absent(),
                 Value<String?> notes = const Value.absent(),
                 Value<int> active = const Value.absent(),
+                Value<String?> currencyCode = const Value.absent(),
               }) => ContactsCompanion.insert(
                 id: id,
                 code: code,
@@ -30701,6 +30989,7 @@ class $ContactsTableManager
                 isSupplier: isSupplier,
                 notes: notes,
                 active: active,
+                currencyCode: currencyCode,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -30712,6 +31001,7 @@ class $ContactsTableManager
               .toList(),
           prefetchHooksCallback:
               ({
+                currencyCode = false,
                 contactOpeningsRefs = false,
                 vouchersRefs = false,
                 equipmentExpensesRefs = false,
@@ -30725,7 +31015,38 @@ class $ContactsTableManager
                     if (equipmentExpensesRefs) db.equipmentExpenses,
                     if (equipmentRentalsRefs) db.equipmentRentals,
                   ],
-                  addJoins: null,
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (currencyCode) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.currencyCode,
+                                    referencedTable: $ContactsReferences
+                                        ._currencyCodeTable(db),
+                                    referencedColumn: $ContactsReferences
+                                        ._currencyCodeTable(db)
+                                        .code,
+                                  )
+                                  as T;
+                        }
+
+                        return state;
+                      },
                   getPrefetchedDataCallback: (items) async {
                     return [
                       if (contactOpeningsRefs)
@@ -30822,6 +31143,7 @@ typedef $ContactsProcessedTableManager =
       (Contact, $ContactsReferences),
       Contact,
       PrefetchHooks Function({
+        bool currencyCode,
         bool contactOpeningsRefs,
         bool vouchersRefs,
         bool equipmentExpensesRefs,
@@ -36973,6 +37295,7 @@ typedef $VouchersCreateCompanionBuilder =
       Value<int?> invoiceId,
       Value<String?> description,
       Value<String?> requestKey,
+      Value<String?> requestHash,
       Value<int?> createdBy,
       required String createdAt,
       Value<String?> cancelledAt,
@@ -37003,6 +37326,7 @@ typedef $VouchersUpdateCompanionBuilder =
       Value<int?> invoiceId,
       Value<String?> description,
       Value<String?> requestKey,
+      Value<String?> requestHash,
       Value<int?> createdBy,
       Value<String> createdAt,
       Value<String?> cancelledAt,
@@ -37198,6 +37522,11 @@ class $VouchersFilterComposer extends Composer<_$AppDatabase, Vouchers> {
 
   ColumnFilters<String> get requestKey => $composableBuilder(
     column: $table.requestKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get requestHash => $composableBuilder(
+    column: $table.requestHash,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -37435,6 +37764,11 @@ class $VouchersOrderingComposer extends Composer<_$AppDatabase, Vouchers> {
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get requestHash => $composableBuilder(
+    column: $table.requestHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get createdBy => $composableBuilder(
     column: $table.createdBy,
     builder: (column) => ColumnOrderings(column),
@@ -37647,6 +37981,11 @@ class $VouchersAnnotationComposer extends Composer<_$AppDatabase, Vouchers> {
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get requestHash => $composableBuilder(
+    column: $table.requestHash,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<int> get createdBy =>
       $composableBuilder(column: $table.createdBy, builder: (column) => column);
 
@@ -37832,6 +38171,7 @@ class $VouchersTableManager
                 Value<int?> invoiceId = const Value.absent(),
                 Value<String?> description = const Value.absent(),
                 Value<String?> requestKey = const Value.absent(),
+                Value<String?> requestHash = const Value.absent(),
                 Value<int?> createdBy = const Value.absent(),
                 Value<String> createdAt = const Value.absent(),
                 Value<String?> cancelledAt = const Value.absent(),
@@ -37860,6 +38200,7 @@ class $VouchersTableManager
                 invoiceId: invoiceId,
                 description: description,
                 requestKey: requestKey,
+                requestHash: requestHash,
                 createdBy: createdBy,
                 createdAt: createdAt,
                 cancelledAt: cancelledAt,
@@ -37890,6 +38231,7 @@ class $VouchersTableManager
                 Value<int?> invoiceId = const Value.absent(),
                 Value<String?> description = const Value.absent(),
                 Value<String?> requestKey = const Value.absent(),
+                Value<String?> requestHash = const Value.absent(),
                 Value<int?> createdBy = const Value.absent(),
                 required String createdAt,
                 Value<String?> cancelledAt = const Value.absent(),
@@ -37918,6 +38260,7 @@ class $VouchersTableManager
                 invoiceId: invoiceId,
                 description: description,
                 requestKey: requestKey,
+                requestHash: requestHash,
                 createdBy: createdBy,
                 createdAt: createdAt,
                 cancelledAt: cancelledAt,

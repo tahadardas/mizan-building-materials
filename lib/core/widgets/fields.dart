@@ -12,6 +12,38 @@ class Opt {
 
 final _numFmt = FilteringTextInputFormatter.allow(RegExp(r'[0-9٠-٩.,٫\-]'));
 
+/// Groups the integer part with thousands separators while typing
+/// (1234567.5 -> 1,234,567.5). The caret keeps its position relative to the end.
+class ThousandsFormatter extends TextInputFormatter {
+  const ThousandsFormatter();
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue old, TextEditingValue v) {
+    const ar = '٠١٢٣٤٥٦٧٨٩';
+    final raw = v.text.split('').map((c) {
+      final i = ar.indexOf(c);
+      return i >= 0 ? '$i' : (c == '٫' ? '.' : c);
+    }).join();
+    final neg = raw.startsWith('-');
+    var t = raw.replaceAll(RegExp(r'[^0-9.]'), '');
+    final dot = t.indexOf('.');
+    var whole = dot < 0 ? t : t.substring(0, dot);
+    final frac = dot < 0 ? null : t.substring(dot + 1).replaceAll('.', '');
+    final sb = StringBuffer();
+    for (var i = 0; i < whole.length; i++) {
+      if (i > 0 && (whole.length - i) % 3 == 0) sb.write(',');
+      sb.write(whole[i]);
+    }
+    final out = '${neg ? '-' : ''}$sb${frac == null ? '' : '.$frac'}';
+    // keep the caret at the same distance from the end of the text
+    final fromEnd = v.text.length - v.selection.end.clamp(0, v.text.length);
+    final pos = (out.length - fromEnd).clamp(0, out.length);
+    return TextEditingValue(
+      text: out,
+      selection: TextSelection.collapsed(offset: pos),
+    );
+  }
+}
+
 /// Text field; Enter moves to the next field.
 class TF extends StatelessWidget {
   const TF(
@@ -52,7 +84,7 @@ class TF extends StatelessWidget {
         ? const TextInputType.numberWithOptions(decimal: true, signed: true)
         : (lines > 1 ? TextInputType.multiline : TextInputType.text),
     textInputAction: lines > 1 ? TextInputAction.newline : TextInputAction.next,
-    inputFormatters: num ? [_numFmt] : null,
+    inputFormatters: num ? [_numFmt, const ThousandsFormatter()] : null,
     textAlign: num ? TextAlign.start : TextAlign.start,
     textDirection: num ? TextDirection.ltr : null,
     onChanged: onChanged,
