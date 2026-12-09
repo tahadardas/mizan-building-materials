@@ -1006,8 +1006,8 @@ class TradingService {
           throw AppException(
             'لا يمكن إلغاء فاتورة لها مرتجعات مرحلة. ألغِ المرتجعات أولاً',
           );
-        final today = reverseDate ??
-            DateTime.now().toIso8601String().substring(0, 10);
+        final today =
+            reverseDate ?? DateTime.now().toIso8601String().substring(0, 10);
         if (h['doc_type'] == 'purchase')
           await neg.guardReceiptCancel('invoice', id);
         if (h['doc_type'] == 'sale') await neg.onSaleCancel(id);

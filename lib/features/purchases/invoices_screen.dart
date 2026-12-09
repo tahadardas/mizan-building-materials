@@ -72,6 +72,48 @@ class _S extends ConsumerState<InvoicesScreen> {
             },
             child: const Text('ترحيل المسودة'),
           ),
+        if (kind == 'main' && r['status'] == 'draft' && s.can('$module:edit'))
+          OutlinedButton(
+            onPressed: () async {
+              Navigator.pop(context);
+              await showInvoiceDialog(
+                this.context,
+                r['doc_type'] as String,
+                editId: r['id'] as int,
+              );
+              reload();
+            },
+            child: const Text('تعديل المسودة'),
+          ),
+        if (posted && kind == 'main' && s.can('$module:edit'))
+          OutlinedButton(
+            onPressed: () async {
+              Navigator.pop(context);
+              await showInvoiceDialog(
+                this.context,
+                r['doc_type'] as String,
+                editId: r['id'] as int,
+                correct: true,
+              );
+              reload();
+            },
+            child: const Text('تصحيح'),
+          ),
+        if (kind == 'main' &&
+            !(r['doc_type'] as String).endsWith('_return') &&
+            s.can('$module:add'))
+          OutlinedButton(
+            onPressed: () async {
+              Navigator.pop(context);
+              await showInvoiceDialog(
+                this.context,
+                r['doc_type'] as String,
+                copyId: r['id'] as int,
+              );
+              reload();
+            },
+            child: const Text('نسخ'),
+          ),
         if (posted && kind == 'main' && s.can('$module:add'))
           OutlinedButton(
             onPressed: () async {
