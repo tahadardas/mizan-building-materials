@@ -608,44 +608,153 @@ void main() {
     final emp = await db.ins(
       "INSERT INTO employees(code,name,currency_code) VALUES('E9','محمد','USD')",
     );
-    final et = await id("SELECT id FROM expense_types WHERE category='general' LIMIT 1");
+    final et = await id(
+      "SELECT id FROM expense_types WHERE category='general' LIMIT 1",
+    );
     final cashBefore = await sv.accounting.cashboxBalance(usdBox);
-    await sv.custody.issue(employeeId: emp, cashboxId: usdBox, amount: d('100'), date: '2026-03-01');
+    await sv.custody.issue(
+      employeeId: emp,
+      cashboxId: usdBox,
+      amount: d('100'),
+      date: '2026-03-01',
+    );
     expect(await sv.custody.balance(emp, 'USD'), d('100'));
     expect(await sv.accounting.cashboxBalance(usdBox), cashBefore - d('100'));
     await sv.custody.settle(
       employeeId: emp,
       currency: 'USD',
       date: '2026-03-02',
-      expenses: [CustodyExpense(amount: d('60'), expenseTypeId: et, description: 'قطع')],
+      expenses: [
+        CustodyExpense(amount: d('60'), expenseTypeId: et, description: 'قطع'),
+      ],
       returnAmount: d('40'),
       returnCashboxId: usdBox,
     );
     expect(await sv.custody.balance(emp, 'USD'), 0);
     expect(await sv.accounting.cashboxBalance(usdBox), cashBefore - d('60'));
     // return more than held is refused
-    expect(() => sv.custody.returnCash(employeeId: emp, cashboxId: usdBox, amount: d('1'), date: '2026-03-03'), throwsA(isA<AppException>()));
+    expect(
+      () => sv.custody.returnCash(
+        employeeId: emp,
+        cashboxId: usdBox,
+        amount: d('1'),
+        date: '2026-03-03',
+      ),
+      throwsA(isA<AppException>()),
+    );
     // employee spends 25 from his pocket -> balance -25 -> reimburse
-    await sv.custody.settle(employeeId: emp, currency: 'USD', date: '2026-03-04', expenses: [CustodyExpense(amount: d('25'), expenseTypeId: et)]);
+    await sv.custody.settle(
+      employeeId: emp,
+      currency: 'USD',
+      date: '2026-03-04',
+      expenses: [CustodyExpense(amount: d('25'), expenseTypeId: et)],
+    );
     expect(await sv.custody.balance(emp, 'USD'), -d('25'));
-    await sv.custody.reimburse(employeeId: emp, cashboxId: usdBox, amount: d('25'), date: '2026-03-05');
+    await sv.custody.reimburse(
+      employeeId: emp,
+      cashboxId: usdBox,
+      amount: d('25'),
+      date: '2026-03-05',
+    );
     expect(await sv.custody.balance(emp, 'USD'), 0);
     final tb = await sv.accounting.trialBalance();
-    expect(tb.fold<int>(0, (a, r) => a + (r['debit'] as int)), tb.fold<int>(0, (a, r) => a + (r['credit'] as int)));
+    expect(
+      tb.fold<int>(0, (a, r) => a + (r['debit'] as int)),
+      tb.fold<int>(0, (a, r) => a + (r['credit'] as int)),
+    );
   });
 
+  test(
+    'custody: goods bought by employee enter stock and cancel reverses it',
+    () async {
+      final emp = await db.ins(
+        "INSERT INTO employees(code,name,currency_code) VALUES('E8','خالد','USD')",
+      );
+      await sv.custody.issue(
+        employeeId: emp,
+        cashboxId: usdBox,
+        amount: d('200'),
+        date: '2026-03-01',
+      );
+      final before = (await sv.inventory.balance(cement)).qty;
+      await sv.custody.settle(
+        employeeId: emp,
+        currency: 'USD',
+        date: '2026-03-02',
+        expenses: [
+          CustodyExpense.goods(
+            amount: d('150'),
+            productId: cement,
+            unitId: bag,
+            qty: d('30'),
+          ),
+        ],
+        returnAmount: d('50'),
+        returnCashboxId: usdBox,
+      );
+      final after = await sv.inventory.balance(cement);
+      expect(after.qty - before, d('30'));
+      expect(after.value, d('150'));
+      expect(await sv.custody.balance(emp, 'USD'), 0);
+      final tid = await id(
+        "SELECT id FROM custody_txns WHERE kind='expense' ORDER BY id DESC LIMIT 1",
+      );
+      await sv.custody.cancel(tid, 'x');
+      expect((await sv.inventory.balance(cement)).qty, before);
+      expect(await sv.custody.balance(emp, 'USD'), d('150'));
+      expect(await sv.inventory.verifyBalances(), isEmpty);
+    },
+  );
+
   test('aging: payments settle the oldest debts first', () async {
-    Future<void> sell(String date, String qty) => sv.trading.saveAndPost(InvoiceInput(
-      docType: 'sale', date: date, currency: 'USD', rate: r1, contactId: cust, paid: 0, cashboxId: usdBox,
-      items: [ItemInput(productId: sand, unitId: m3, qty: d(qty), unitPrice: d('10'))]));
+    Future<void> sell(String date, String qty) => sv.trading.saveAndPost(
+      InvoiceInput(
+        docType: 'sale',
+        date: date,
+        currency: 'USD',
+        rate: r1,
+        contactId: cust,
+        paid: 0,
+        cashboxId: usdBox,
+        items: [
+          ItemInput(
+            productId: sand,
+            unitId: m3,
+            qty: d(qty),
+            unitPrice: d('10'),
+          ),
+        ],
+      ),
+    );
     await sv.trading.saveAndPost(purchase(sand, m3, '500', '1', paid: '500'));
     await sell('2026-01-10', '10'); // 100 owed, old
     await sell('2026-03-20', '5'); // 50 owed, recent
-    await sv.treasury.create(VoucherInput(type: 'receipt', date: '2026-03-21', cashboxId: usdBox, amount: d('100'), contactId: cust, debtAmount: d('100')));
-    final a = await agingFor(db, await sv.accounting.accountId('1200'), cust, 'USD', '2026-04-01');
+    await sv.treasury.create(
+      VoucherInput(
+        type: 'receipt',
+        date: '2026-03-21',
+        cashboxId: usdBox,
+        amount: d('100'),
+        contactId: cust,
+        debtAmount: d('100'),
+      ),
+    );
+    final a = await agingFor(
+      db,
+      await sv.accounting.accountId('1200'),
+      cust,
+      'USD',
+      '2026-04-01',
+    );
     expect(a.total, d('50'));
     expect(a.current, d('50'));
-    final b = await agingFor(db, await sv.accounting.accountId('1200'), cust, 'USD', '2026-08-01');
+    final b = await agingFor(
+      db,
+      await sv.accounting.accountId('1200'),
+      cust,
+      'USD',
+      '2026-08-01',
+    );
     expect(b.over90 + b.d90, d('50'));
   });
 

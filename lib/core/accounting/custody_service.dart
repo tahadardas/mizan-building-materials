@@ -2,18 +2,35 @@ import '../database/app_database.dart';
 import '../fixed.dart';
 import '../permissions/permissions.dart';
 import 'accounting_service.dart';
+import 'inventory_service.dart';
 
 /// One expense reported by an employee against his custody.
 class CustodyExpense {
   CustodyExpense({
     required this.amount,
-    required this.expenseTypeId,
+    this.expenseTypeId,
     this.equipmentId,
     this.description,
+    this.productId,
+    this.unitId,
+    this.qty = 0,
   });
-  final int amount, expenseTypeId;
-  final int? equipmentId;
+
+  /// A purchase of goods for resale: adds stock at this cost instead of an expense.
+  CustodyExpense.goods({
+    required this.amount,
+    required int this.productId,
+    required int this.unitId,
+    required this.qty,
+    this.description,
+  }) : expenseTypeId = null,
+       equipmentId = null;
+
+  final int amount;
+  final int? expenseTypeId, equipmentId, productId, unitId;
+  final int qty; // scaled by qScale, in [unitId]
   final String? description;
+  bool get isGoods => productId != null;
 }
 
 /// "العهدة" (imprest): cash handed to an employee to buy goods/parts/expenses
@@ -22,9 +39,10 @@ class CustodyExpense {
 /// return (Dr cashbox / Cr 1310), reimburse (Dr 1310 / Cr cashbox, when the
 /// employee spent more than he received).
 class CustodyService {
-  CustodyService(this.db, this.acc, this.session);
+  CustodyService(this.db, this.acc, this.inv, this.session);
   final AppDatabase db;
   final AccountingService acc;
+  final InventoryService inv;
   final Session? Function() session;
 
   static const labels = {
@@ -198,6 +216,67 @@ class CustodyService {
   ) async {
     if (e.amount <= 0)
       throw AppException('مبلغ المصروف يجب أن يكون أكبر من صفر');
+    final base = await _carry(emp, cur, e.amount, rate, debitSide: true);
+    if (e.isGoods) {
+      if (e.qty <= 0) throw AppException('أدخل كمية البضاعة المشتراة');
+      final p = await db.q1('SELECT name FROM products WHERE id=?', [
+        e.productId,
+      ]);
+      if (p == null) throw AppException('المادة غير موجودة');
+      final u = await db.q1('SELECT name FROM units WHERE id=?', [e.unitId]);
+      final info = await inv.unitInfo(e.productId!, e.unitId!);
+      if (!info.canBuy) throw AppException('الوحدة غير مسموحة للشراء');
+      final qtyBase = Fx.toBaseQty(e.qty, info.factor);
+      final memo =
+          'بضاعة: ${p['name']} × ${Fx.qty(e.qty)} ${u?['name'] ?? ''} ${e.description ?? ''}'
+              .trim();
+      final id = await _insert(
+        'expense',
+        date,
+        emp,
+        null,
+        cur,
+        e.amount,
+        rate,
+        null,
+        null,
+        memo,
+      );
+      await inv.move(
+        productId: e.productId!,
+        date: date,
+        type: 'purchase',
+        qtyBase: qtyBase,
+        valueBase: base,
+        sourceType: 'custody',
+        sourceId: id,
+        docNo: 'عهدة',
+        notes: memo,
+      );
+      return _post(
+        id,
+        'expense',
+        date,
+        'مشتريات بضاعة من عهدة ${await _empName(emp)}: $memo',
+        [
+          JLine.dr(
+            '1100',
+            e.amount,
+            currency: cur,
+            baseOverride: base,
+            memo: memo,
+          ),
+          JLine.cr(
+            '1310',
+            e.amount,
+            currency: cur,
+            baseOverride: base,
+            employeeId: emp,
+            memo: memo,
+          ),
+        ],
+      );
+    }
     final et = await db.q1(
       'SELECT category,name FROM expense_types WHERE id=?',
       [e.expenseTypeId],
@@ -205,7 +284,6 @@ class CustodyService {
     if (et == null) throw AppException('نوع المصروف غير صحيح');
     final code =
         {'labor': '5200', 'equipment': '5300'}[et['category']] ?? '5400';
-    final base = await _carry(emp, cur, e.amount, rate, debitSide: true);
     final id = await _insert(
       'expense',
       date,
@@ -422,6 +500,11 @@ class CustodyService {
       if (t == null) throw AppException('الحركة غير موجودة');
       if (t['status'] == 'cancelled') throw AppException('الحركة ملغاة مسبقاً');
       final today = DateTime.now().toIso8601String().substring(0, 10);
+      final hasStock = await db.scalarInt(
+        "SELECT COUNT(*) FROM inventory_movements WHERE source_type='custody' AND source_id=?",
+        [id],
+      );
+      if (hasStock > 0) await inv.reverseSource('custody', id, today);
       await acc.reverse(
         'custody',
         id,

@@ -18,6 +18,16 @@ class CustodyTab extends ConsumerStatefulWidget {
   ConsumerState<CustodyTab> createState() => _CT();
 }
 
+class _Line {
+  _Line(this.type);
+  final amt = TextEditingController(),
+      note = TextEditingController(),
+      qty = TextEditingController();
+  bool goods = false;
+  int type, eq = 0;
+  int? product, unit;
+}
+
 class _CT extends ConsumerState<CustodyTab> {
   late Future<List<List<DRow>>> f;
   int? emp;
@@ -158,6 +168,15 @@ class _CT extends ConsumerState<CustodyTab> {
         'SELECT id,name FROM equipment WHERE active=1 ORDER BY name',
       )).map((r) => Opt(r['id']!, '${r['name']}')),
     ];
+    final prodOpts = (await sv.db.q(
+      'SELECT id,name FROM products WHERE active=1 ORDER BY name',
+    )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
+    final unitMap = <int, List<Opt>>{};
+    for (final r in await sv.db.q(
+      'SELECT pu.product_id p,u.id,u.name FROM product_units pu JOIN units u ON u.id=pu.unit_id WHERE pu.can_buy=1 ORDER BY u.name',
+    )) {
+      (unitMap[r['p'] as int] ??= []).add(Opt(r['id']!, '${r['name']}'));
+    }
     if (types.isEmpty) {
       if (mounted)
         toast(context, 'أضف أنواع مصاريف من الإعدادات أولاً', error: true);
@@ -169,21 +188,8 @@ class _CT extends ConsumerState<CustodyTab> {
     int? retBox;
     final date = TextEditingController(text: today()),
         ret = TextEditingController();
-    final lines =
-        <
-          ({
-            TextEditingController amt,
-            TextEditingController note,
-            List<int?> type,
-            List<int> eq,
-          })
-        >[];
-    void addLine() => lines.add((
-      amt: TextEditingController(),
-      note: TextEditingController(),
-      type: [types.first.id as int],
-      eq: [0],
-    ));
+    final lines = <_Line>[];
+    void addLine() => lines.add(_Line(types.first.id as int));
     addLine();
     final ok = await formDialog(
       context,
@@ -244,36 +250,83 @@ class _CT extends ConsumerState<CustodyTab> {
           gap(6),
           for (var i = 0; i < lines.length; i++)
             Padding(
-              padding: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.only(bottom: 10),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    flex: 3,
-                    child: TF(lines[i].note, 'ماذا اشترى (البيان)'),
-                  ),
-                  gap(),
-                  Expanded(
-                    flex: 2,
+                  SizedBox(
+                    width: 120,
                     child: DD(
-                      label: 'نوع المصروف',
-                      options: types,
-                      value: lines[i].type[0],
-                      onChanged: (v) => set(() => lines[i].type[0] = v as int?),
+                      label: 'النوع',
+                      options: const [Opt(0, 'مصروف'), Opt(1, 'بضاعة للبيع')],
+                      value: lines[i].goods ? 1 : 0,
+                      onChanged: (v) => set(() => lines[i].goods = v == 1),
                     ),
                   ),
                   gap(),
-                  SizedBox(
-                    width: 130,
-                    child: TF(lines[i].amt, 'المبلغ', num: true),
-                  ),
+                  if (lines[i].goods) ...[
+                    Expanded(
+                      flex: 3,
+                      child: Picker(
+                        label: 'المادة',
+                        options: prodOpts,
+                        value: lines[i].product,
+                        onChanged: (o) => set(() {
+                          lines[i].product = o?.id as int?;
+                          lines[i].unit =
+                              (unitMap[lines[i].product] ?? []).firstOrNull?.id
+                                  as int?;
+                        }),
+                      ),
+                    ),
+                    gap(),
+                    SizedBox(
+                      width: 110,
+                      child: DD(
+                        label: 'الوحدة',
+                        options: unitMap[lines[i].product] ?? const [],
+                        value: lines[i].unit,
+                        onChanged: (v) => set(() => lines[i].unit = v as int?),
+                      ),
+                    ),
+                    gap(),
+                    SizedBox(
+                      width: 100,
+                      child: TF(lines[i].qty, 'الكمية', num: true),
+                    ),
+                  ] else ...[
+                    Expanded(
+                      flex: 3,
+                      child: TF(lines[i].note, 'ماذا اشترى (البيان)'),
+                    ),
+                    gap(),
+                    Expanded(
+                      flex: 2,
+                      child: DD(
+                        label: 'نوع المصروف',
+                        options: types,
+                        value: lines[i].type,
+                        onChanged: (v) => set(() => lines[i].type = v as int),
+                      ),
+                    ),
+                    gap(),
+                    SizedBox(
+                      width: 120,
+                      child: DD(
+                        label: 'آلية',
+                        options: equips,
+                        value: lines[i].eq,
+                        onChanged: (v) => set(() => lines[i].eq = v as int),
+                      ),
+                    ),
+                  ],
                   gap(),
                   SizedBox(
-                    width: 130,
-                    child: DD(
-                      label: 'آلية',
-                      options: equips,
-                      value: lines[i].eq[0],
-                      onChanged: (v) => set(() => lines[i].eq[0] = v as int),
+                    width: 120,
+                    child: TF(
+                      lines[i].amt,
+                      lines[i].goods ? 'إجمالي المبلغ' : 'المبلغ',
+                      num: true,
                     ),
                   ),
                   IconButton(
@@ -321,14 +374,28 @@ class _CT extends ConsumerState<CustodyTab> {
         for (final l in lines) {
           final a = moneyOf(l.amt);
           if (a <= 0) continue;
-          ex.add(
-            CustodyExpense(
-              amount: a,
-              expenseTypeId: l.type[0]!,
-              equipmentId: l.eq[0] == 0 ? null : l.eq[0],
-              description: l.note.text.trim(),
-            ),
-          );
+          if (l.goods) {
+            if (l.product == null || l.unit == null)
+              throw AppException('اختر المادة ووحدتها');
+            ex.add(
+              CustodyExpense.goods(
+                amount: a,
+                productId: l.product!,
+                unitId: l.unit!,
+                qty: qtyOf(l.qty),
+                description: l.note.text.trim(),
+              ),
+            );
+          } else {
+            ex.add(
+              CustodyExpense(
+                amount: a,
+                expenseTypeId: l.type,
+                equipmentId: l.eq == 0 ? null : l.eq,
+                description: l.note.text.trim(),
+              ),
+            );
+          }
         }
         final rate = await sv.currency.latestRate(cur);
         if (rate == null)
