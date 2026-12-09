@@ -45,7 +45,7 @@ class AccountsScreen extends ConsumerWidget {
         const Col('العنوان', 'address', flex: 2),
       ],
       fields: const [
-        FieldSpec('code', 'الرمز', required: true),
+        FieldSpec('code', 'الرمز (تلقائي إن تُرك فارغاً)'),
         FieldSpec('name', 'الاسم', required: true),
         FieldSpec('phone', 'الهاتف'),
         FieldSpec('address', 'العنوان'),

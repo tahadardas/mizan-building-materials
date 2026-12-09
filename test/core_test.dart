@@ -196,6 +196,34 @@ void main() {
     );
   });
 
+  test('v1.1: party and employee codes are generated automatically', () async {
+    final a = await sv.master.save('contacts', 'contacts', null, {
+      'code': '',
+      'name': 'أ',
+      'is_customer': 1,
+    });
+    final b = await sv.master.save('contacts', 'contacts', null, {
+      'name': 'ب',
+      'is_customer': 1,
+    });
+    expect(
+      (await db.q1('SELECT code FROM contacts WHERE id=?', [a]))!['code'],
+      'C0002',
+    );
+    expect(
+      (await db.q1('SELECT code FROM contacts WHERE id=?', [b]))!['code'],
+      'C0003',
+    );
+    await sv.master.save('contacts', 'contacts', b, {
+      'code': null,
+      'name': 'ب2',
+    });
+    expect(
+      (await db.q1('SELECT code FROM contacts WHERE id=?', [b]))!['code'],
+      'C0003',
+    );
+  });
+
   test('1,5: cash purchase of 100 m3 raises stock, lowers cash', () async {
     await sv.trading.saveAndPost(purchase(sand, m3, '100', '8', paid: '800'));
     expect(await stock(sand), d('100'));

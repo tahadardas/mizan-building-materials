@@ -45,7 +45,7 @@ const _cfg = MasterConfig(
     Col('العملة', 'currency_code'),
   ],
   fields: [
-    FieldSpec('code', 'الرمز', required: true),
+    FieldSpec('code', 'الرمز (تلقائي إن تُرك فارغاً)'),
     FieldSpec('name', 'الاسم', required: true),
     FieldSpec('phone', 'الهاتف'),
     FieldSpec('job_title', 'الوظيفة'),
