@@ -167,6 +167,12 @@ class _CS extends ConsumerState<_Center> {
                       'center_address',
                       addr.text.trim(),
                     );
+                    final cur = await sv.accounting.setting(
+                      'allow_negative_stock',
+                      '0',
+                    );
+                    if (cur != (negStock ? '1' : '0'))
+                      sv.session.need('stock.negative');
                     await sv.accounting.setSetting(
                       'allow_negative_stock',
                       negStock ? '1' : '0',

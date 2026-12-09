@@ -138,7 +138,7 @@ void main() {
     );
     expect(await id("SELECT COUNT(*) FROM invoices WHERE request_key='k1'"), 1);
     expect(again, isPositive);
-    expect(
+    await expectLater(
       () => sv.trading.saveAndPost(
         purchase(sand, m3, '11', '5', paid: '55', key: 'k1'),
       ),
@@ -151,7 +151,7 @@ void main() {
       'UPDATE product_units SET factor_confirmed=0 WHERE product_id=? AND unit_id=?',
       [cement, bag],
     );
-    expect(
+    await expectLater(
       () =>
           sv.trading.saveAndPost(purchase(cement, bag, '10', '5', paid: '50')),
       throwsA(isA<AppException>()),
@@ -162,11 +162,11 @@ void main() {
     'v1.1: no session means every guarded action is denied (fail-closed)',
     () async {
       sv.session = null;
-      expect(
+      await expectLater(
         () => sv.trading.saveAndPost(purchase(sand, m3, '1', '5', paid: '5')),
         throwsA(isA<PermissionDenied>()),
       );
-      expect(
+      await expectLater(
         () => sv.treasury.create(
           VoucherInput(
             type: 'expense',
@@ -181,7 +181,7 @@ void main() {
   );
 
   test('v1.1: sale cannot drive stock negative', () async {
-    expect(
+    await expectLater(
       () => sv.trading.saveAndPost(
         sale([
           ItemInput(
@@ -229,7 +229,10 @@ void main() {
     InvoiceInput over() => sale([
       ItemInput(productId: sand, unitId: m3, qty: d('15'), unitPrice: d('9')),
     ], paid: '135');
-    expect(() => sv.trading.saveAndPost(over()), throwsA(isA<AppException>()));
+    await expectLater(
+      () => sv.trading.saveAndPost(over()),
+      throwsA(isA<AppException>()),
+    );
     await sv.accounting.setSetting('allow_negative_stock', '1');
     await sv.trading.saveAndPost(over());
     expect(await stock(sand), d('-5'));
@@ -442,7 +445,7 @@ void main() {
       d('95') * 8 ~/ 10000 * 10000 ~/ 1 * 1 == 0 ? 0 : (d('95') * 8),
     );
     await expectBalanced();
-    expect(
+    await expectLater(
       () => sv.trading.saveAndPost(
         InvoiceInput(
           docType: 'sale_return',
@@ -539,7 +542,7 @@ void main() {
     final e = (await db.q1('SELECT * FROM payroll_entries WHERE id=?', [pid]))!;
     expect(e['earned'], d('51.25'));
     expect(e['net'], d('41.25'));
-    expect(
+    await expectLater(
       () => sv.payroll.post(emp, '2026-03-05', '2026-03-10', rate: r1),
       throwsA(isA<AppException>()),
     );
@@ -668,11 +671,11 @@ void main() {
       expect(s.canSeeCost, false);
       expect(s.canSeeProfit, false);
       sv.session = s;
-      expect(
+      await expectLater(
         () => sv.payroll.setAttendance(1, '2026-01-01', 'full'),
         throwsA(isA<PermissionDenied>()),
       );
-      expect(
+      await expectLater(
         () => sv.trading.saveAndPost(purchase(sand, m3, '1', '1')),
         throwsA(isA<PermissionDenied>()),
       );
@@ -680,7 +683,7 @@ void main() {
         (await sv.auth.login('seller', 'Seller-pass1')).username,
         'seller',
       );
-      expect(
+      await expectLater(
         () => sv.auth.login('seller', 'wrong'),
         throwsA(isA<AppException>()),
       );
@@ -814,7 +817,7 @@ void main() {
     expect(await sv.custody.balance(emp, 'USD'), 0);
     expect(await sv.accounting.cashboxBalance(usdBox), cashBefore - d('60'));
     // return more than held is refused
-    expect(
+    await expectLater(
       () => sv.custody.returnCash(
         employeeId: emp,
         cashboxId: usdBox,

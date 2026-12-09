@@ -10320,6 +10320,17 @@ class InvoiceItems extends Table with TableInfo<InvoiceItems, InvoiceItem> {
     $customConstraints: 'NOT NULL DEFAULT 0',
     defaultValue: const CustomExpression('0'),
   );
+  static const VerificationMeta _estUnitCostMeta = const VerificationMeta(
+    'estUnitCost',
+  );
+  late final GeneratedColumn<int> estUnitCost = GeneratedColumn<int>(
+    'est_unit_cost',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
   static const VerificationMeta _costValueMeta = const VerificationMeta(
     'costValue',
   );
@@ -10347,6 +10358,7 @@ class InvoiceItems extends Table with TableInfo<InvoiceItems, InvoiceItem> {
     allocFreight,
     originalItemId,
     allocDiscount,
+    estUnitCost,
     costValue,
   ];
   @override
@@ -10464,6 +10476,15 @@ class InvoiceItems extends Table with TableInfo<InvoiceItems, InvoiceItem> {
         ),
       );
     }
+    if (data.containsKey('est_unit_cost')) {
+      context.handle(
+        _estUnitCostMeta,
+        estUnitCost.isAcceptableOrUnknown(
+          data['est_unit_cost']!,
+          _estUnitCostMeta,
+        ),
+      );
+    }
     if (data.containsKey('cost_value')) {
       context.handle(
         _costValueMeta,
@@ -10531,6 +10552,10 @@ class InvoiceItems extends Table with TableInfo<InvoiceItems, InvoiceItem> {
         DriftSqlType.int,
         data['${effectivePrefix}alloc_discount'],
       )!,
+      estUnitCost: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}est_unit_cost'],
+      ),
       costValue: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}cost_value'],
@@ -10561,6 +10586,7 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
   final int allocFreight;
   final int? originalItemId;
   final int allocDiscount;
+  final int? estUnitCost;
   final int costValue;
   const InvoiceItem({
     required this.id,
@@ -10576,6 +10602,7 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
     required this.allocFreight,
     this.originalItemId,
     required this.allocDiscount,
+    this.estUnitCost,
     required this.costValue,
   });
   @override
@@ -10596,6 +10623,9 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
       map['original_item_id'] = Variable<int>(originalItemId);
     }
     map['alloc_discount'] = Variable<int>(allocDiscount);
+    if (!nullToAbsent || estUnitCost != null) {
+      map['est_unit_cost'] = Variable<int>(estUnitCost);
+    }
     map['cost_value'] = Variable<int>(costValue);
     return map;
   }
@@ -10617,6 +10647,9 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
           ? const Value.absent()
           : Value(originalItemId),
       allocDiscount: Value(allocDiscount),
+      estUnitCost: estUnitCost == null && nullToAbsent
+          ? const Value.absent()
+          : Value(estUnitCost),
       costValue: Value(costValue),
     );
   }
@@ -10640,6 +10673,7 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
       allocFreight: serializer.fromJson<int>(json['alloc_freight']),
       originalItemId: serializer.fromJson<int?>(json['original_item_id']),
       allocDiscount: serializer.fromJson<int>(json['alloc_discount']),
+      estUnitCost: serializer.fromJson<int?>(json['est_unit_cost']),
       costValue: serializer.fromJson<int>(json['cost_value']),
     );
   }
@@ -10660,6 +10694,7 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
       'alloc_freight': serializer.toJson<int>(allocFreight),
       'original_item_id': serializer.toJson<int?>(originalItemId),
       'alloc_discount': serializer.toJson<int>(allocDiscount),
+      'est_unit_cost': serializer.toJson<int?>(estUnitCost),
       'cost_value': serializer.toJson<int>(costValue),
     };
   }
@@ -10678,6 +10713,7 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
     int? allocFreight,
     Value<int?> originalItemId = const Value.absent(),
     int? allocDiscount,
+    Value<int?> estUnitCost = const Value.absent(),
     int? costValue,
   }) => InvoiceItem(
     id: id ?? this.id,
@@ -10695,6 +10731,7 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
         ? originalItemId.value
         : this.originalItemId,
     allocDiscount: allocDiscount ?? this.allocDiscount,
+    estUnitCost: estUnitCost.present ? estUnitCost.value : this.estUnitCost,
     costValue: costValue ?? this.costValue,
   );
   InvoiceItem copyWithCompanion(InvoiceItemsCompanion data) {
@@ -10720,6 +10757,9 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
       allocDiscount: data.allocDiscount.present
           ? data.allocDiscount.value
           : this.allocDiscount,
+      estUnitCost: data.estUnitCost.present
+          ? data.estUnitCost.value
+          : this.estUnitCost,
       costValue: data.costValue.present ? data.costValue.value : this.costValue,
     );
   }
@@ -10740,6 +10780,7 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
           ..write('allocFreight: $allocFreight, ')
           ..write('originalItemId: $originalItemId, ')
           ..write('allocDiscount: $allocDiscount, ')
+          ..write('estUnitCost: $estUnitCost, ')
           ..write('costValue: $costValue')
           ..write(')'))
         .toString();
@@ -10760,6 +10801,7 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
     allocFreight,
     originalItemId,
     allocDiscount,
+    estUnitCost,
     costValue,
   );
   @override
@@ -10779,6 +10821,7 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
           other.allocFreight == this.allocFreight &&
           other.originalItemId == this.originalItemId &&
           other.allocDiscount == this.allocDiscount &&
+          other.estUnitCost == this.estUnitCost &&
           other.costValue == this.costValue);
 }
 
@@ -10796,6 +10839,7 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
   final Value<int> allocFreight;
   final Value<int?> originalItemId;
   final Value<int> allocDiscount;
+  final Value<int?> estUnitCost;
   final Value<int> costValue;
   const InvoiceItemsCompanion({
     this.id = const Value.absent(),
@@ -10811,6 +10855,7 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
     this.allocFreight = const Value.absent(),
     this.originalItemId = const Value.absent(),
     this.allocDiscount = const Value.absent(),
+    this.estUnitCost = const Value.absent(),
     this.costValue = const Value.absent(),
   });
   InvoiceItemsCompanion.insert({
@@ -10827,6 +10872,7 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
     this.allocFreight = const Value.absent(),
     this.originalItemId = const Value.absent(),
     this.allocDiscount = const Value.absent(),
+    this.estUnitCost = const Value.absent(),
     this.costValue = const Value.absent(),
   }) : invoiceId = Value(invoiceId),
        productId = Value(productId),
@@ -10850,6 +10896,7 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
     Expression<int>? allocFreight,
     Expression<int>? originalItemId,
     Expression<int>? allocDiscount,
+    Expression<int>? estUnitCost,
     Expression<int>? costValue,
   }) {
     return RawValuesInsertable({
@@ -10866,6 +10913,7 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
       if (allocFreight != null) 'alloc_freight': allocFreight,
       if (originalItemId != null) 'original_item_id': originalItemId,
       if (allocDiscount != null) 'alloc_discount': allocDiscount,
+      if (estUnitCost != null) 'est_unit_cost': estUnitCost,
       if (costValue != null) 'cost_value': costValue,
     });
   }
@@ -10884,6 +10932,7 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
     Value<int>? allocFreight,
     Value<int?>? originalItemId,
     Value<int>? allocDiscount,
+    Value<int?>? estUnitCost,
     Value<int>? costValue,
   }) {
     return InvoiceItemsCompanion(
@@ -10900,6 +10949,7 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
       allocFreight: allocFreight ?? this.allocFreight,
       originalItemId: originalItemId ?? this.originalItemId,
       allocDiscount: allocDiscount ?? this.allocDiscount,
+      estUnitCost: estUnitCost ?? this.estUnitCost,
       costValue: costValue ?? this.costValue,
     );
   }
@@ -10946,6 +10996,9 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
     if (allocDiscount.present) {
       map['alloc_discount'] = Variable<int>(allocDiscount.value);
     }
+    if (estUnitCost.present) {
+      map['est_unit_cost'] = Variable<int>(estUnitCost.value);
+    }
     if (costValue.present) {
       map['cost_value'] = Variable<int>(costValue.value);
     }
@@ -10968,6 +11021,7 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
           ..write('allocFreight: $allocFreight, ')
           ..write('originalItemId: $originalItemId, ')
           ..write('allocDiscount: $allocDiscount, ')
+          ..write('estUnitCost: $estUnitCost, ')
           ..write('costValue: $costValue')
           ..write(')'))
         .toString();
@@ -11018,7 +11072,7 @@ class InventoryMovements extends Table
     type: DriftSqlType.string,
     requiredDuringInsert: true,
     $customConstraints:
-        'NOT NULL CHECK (type IN (\'opening\', \'purchase\', \'sale\', \'purchase_return\', \'sale_return\', \'count_gain\', \'count_loss\', \'waste\', \'reversal\'))',
+        'NOT NULL CHECK (type IN (\'opening\', \'purchase\', \'sale\', \'purchase_return\', \'sale_return\', \'count_gain\', \'count_loss\', \'waste\', \'reversal\', \'cost_adjustment\'))',
   );
   static const VerificationMeta _qtyBaseMeta = const VerificationMeta(
     'qtyBase',
@@ -23376,6 +23430,1588 @@ class CustodyTxnsCompanion extends UpdateCompanion<CustodyTxn> {
   }
 }
 
+class NegativeStockLayers extends Table
+    with TableInfo<NegativeStockLayers, NegativeStockLayer> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  NegativeStockLayers(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'PRIMARY KEY AUTOINCREMENT',
+  );
+  static const VerificationMeta _productIdMeta = const VerificationMeta(
+    'productId',
+  );
+  late final GeneratedColumn<int> productId = GeneratedColumn<int>(
+    'product_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL REFERENCES products(id)',
+  );
+  static const VerificationMeta _sourceInvoiceIdMeta = const VerificationMeta(
+    'sourceInvoiceId',
+  );
+  late final GeneratedColumn<int> sourceInvoiceId = GeneratedColumn<int>(
+    'source_invoice_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'REFERENCES invoices(id)',
+  );
+  static const VerificationMeta _sourceInvoiceItemIdMeta =
+      const VerificationMeta('sourceInvoiceItemId');
+  late final GeneratedColumn<int> sourceInvoiceItemId = GeneratedColumn<int>(
+    'source_invoice_item_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'REFERENCES invoice_items(id)',
+  );
+  static const VerificationMeta _sourceMovementIdMeta = const VerificationMeta(
+    'sourceMovementId',
+  );
+  late final GeneratedColumn<int> sourceMovementId = GeneratedColumn<int>(
+    'source_movement_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  static const VerificationMeta _saleDateMeta = const VerificationMeta(
+    'saleDate',
+  );
+  late final GeneratedColumn<String> saleDate = GeneratedColumn<String>(
+    'sale_date',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _originalNegativeQtyMeta =
+      const VerificationMeta('originalNegativeQty');
+  late final GeneratedColumn<int> originalNegativeQty = GeneratedColumn<int>(
+    'original_negative_qty',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL CHECK (original_negative_qty > 0)',
+  );
+  static const VerificationMeta _remainingNegativeQtyMeta =
+      const VerificationMeta('remainingNegativeQty');
+  late final GeneratedColumn<int> remainingNegativeQty = GeneratedColumn<int>(
+    'remaining_negative_qty',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL CHECK (remaining_negative_qty >= 0)',
+  );
+  static const VerificationMeta _provisionalUnitCostMeta =
+      const VerificationMeta('provisionalUnitCost');
+  late final GeneratedColumn<int> provisionalUnitCost = GeneratedColumn<int>(
+    'provisional_unit_cost',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT 0',
+    defaultValue: const CustomExpression('0'),
+  );
+  static const VerificationMeta _provisionalTotalCostMeta =
+      const VerificationMeta('provisionalTotalCost');
+  late final GeneratedColumn<int> provisionalTotalCost = GeneratedColumn<int>(
+    'provisional_total_cost',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT 0',
+    defaultValue: const CustomExpression('0'),
+  );
+  static const VerificationMeta _remainingProvisionalCostMeta =
+      const VerificationMeta('remainingProvisionalCost');
+  late final GeneratedColumn<int> remainingProvisionalCost =
+      GeneratedColumn<int>(
+        'remaining_provisional_cost',
+        aliasedName,
+        false,
+        type: DriftSqlType.int,
+        requiredDuringInsert: false,
+        $customConstraints: 'NOT NULL DEFAULT 0',
+        defaultValue: const CustomExpression('0'),
+      );
+  static const VerificationMeta _costSourceMeta = const VerificationMeta(
+    'costSource',
+  );
+  late final GeneratedColumn<String> costSource = GeneratedColumn<String>(
+    'cost_source',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT \'last_cost\'',
+    defaultValue: const CustomExpression('\'last_cost\''),
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints:
+        'NOT NULL DEFAULT \'open\' CHECK (status IN (\'open\', \'partial\', \'settled\', \'cancelled\'))',
+    defaultValue: const CustomExpression('\'open\''),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  late final GeneratedColumn<String> createdAt = GeneratedColumn<String>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _createdByMeta = const VerificationMeta(
+    'createdBy',
+  );
+  late final GeneratedColumn<int> createdBy = GeneratedColumn<int>(
+    'created_by',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    productId,
+    sourceInvoiceId,
+    sourceInvoiceItemId,
+    sourceMovementId,
+    saleDate,
+    originalNegativeQty,
+    remainingNegativeQty,
+    provisionalUnitCost,
+    provisionalTotalCost,
+    remainingProvisionalCost,
+    costSource,
+    status,
+    createdAt,
+    createdBy,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'negative_stock_layers';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<NegativeStockLayer> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('product_id')) {
+      context.handle(
+        _productIdMeta,
+        productId.isAcceptableOrUnknown(data['product_id']!, _productIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_productIdMeta);
+    }
+    if (data.containsKey('source_invoice_id')) {
+      context.handle(
+        _sourceInvoiceIdMeta,
+        sourceInvoiceId.isAcceptableOrUnknown(
+          data['source_invoice_id']!,
+          _sourceInvoiceIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('source_invoice_item_id')) {
+      context.handle(
+        _sourceInvoiceItemIdMeta,
+        sourceInvoiceItemId.isAcceptableOrUnknown(
+          data['source_invoice_item_id']!,
+          _sourceInvoiceItemIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('source_movement_id')) {
+      context.handle(
+        _sourceMovementIdMeta,
+        sourceMovementId.isAcceptableOrUnknown(
+          data['source_movement_id']!,
+          _sourceMovementIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('sale_date')) {
+      context.handle(
+        _saleDateMeta,
+        saleDate.isAcceptableOrUnknown(data['sale_date']!, _saleDateMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_saleDateMeta);
+    }
+    if (data.containsKey('original_negative_qty')) {
+      context.handle(
+        _originalNegativeQtyMeta,
+        originalNegativeQty.isAcceptableOrUnknown(
+          data['original_negative_qty']!,
+          _originalNegativeQtyMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_originalNegativeQtyMeta);
+    }
+    if (data.containsKey('remaining_negative_qty')) {
+      context.handle(
+        _remainingNegativeQtyMeta,
+        remainingNegativeQty.isAcceptableOrUnknown(
+          data['remaining_negative_qty']!,
+          _remainingNegativeQtyMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_remainingNegativeQtyMeta);
+    }
+    if (data.containsKey('provisional_unit_cost')) {
+      context.handle(
+        _provisionalUnitCostMeta,
+        provisionalUnitCost.isAcceptableOrUnknown(
+          data['provisional_unit_cost']!,
+          _provisionalUnitCostMeta,
+        ),
+      );
+    }
+    if (data.containsKey('provisional_total_cost')) {
+      context.handle(
+        _provisionalTotalCostMeta,
+        provisionalTotalCost.isAcceptableOrUnknown(
+          data['provisional_total_cost']!,
+          _provisionalTotalCostMeta,
+        ),
+      );
+    }
+    if (data.containsKey('remaining_provisional_cost')) {
+      context.handle(
+        _remainingProvisionalCostMeta,
+        remainingProvisionalCost.isAcceptableOrUnknown(
+          data['remaining_provisional_cost']!,
+          _remainingProvisionalCostMeta,
+        ),
+      );
+    }
+    if (data.containsKey('cost_source')) {
+      context.handle(
+        _costSourceMeta,
+        costSource.isAcceptableOrUnknown(data['cost_source']!, _costSourceMeta),
+      );
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('created_by')) {
+      context.handle(
+        _createdByMeta,
+        createdBy.isAcceptableOrUnknown(data['created_by']!, _createdByMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  NegativeStockLayer map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return NegativeStockLayer(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      productId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}product_id'],
+      )!,
+      sourceInvoiceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}source_invoice_id'],
+      ),
+      sourceInvoiceItemId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}source_invoice_item_id'],
+      ),
+      sourceMovementId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}source_movement_id'],
+      ),
+      saleDate: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sale_date'],
+      )!,
+      originalNegativeQty: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}original_negative_qty'],
+      )!,
+      remainingNegativeQty: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}remaining_negative_qty'],
+      )!,
+      provisionalUnitCost: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}provisional_unit_cost'],
+      )!,
+      provisionalTotalCost: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}provisional_total_cost'],
+      )!,
+      remainingProvisionalCost: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}remaining_provisional_cost'],
+      )!,
+      costSource: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cost_source'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}created_at'],
+      )!,
+      createdBy: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_by'],
+      ),
+    );
+  }
+
+  @override
+  NegativeStockLayers createAlias(String alias) {
+    return NegativeStockLayers(attachedDatabase, alias);
+  }
+
+  @override
+  bool get dontWriteConstraints => true;
+}
+
+class NegativeStockLayer extends DataClass
+    implements Insertable<NegativeStockLayer> {
+  final int id;
+  final int productId;
+  final int? sourceInvoiceId;
+  final int? sourceInvoiceItemId;
+  final int? sourceMovementId;
+  final String saleDate;
+  final int originalNegativeQty;
+  final int remainingNegativeQty;
+  final int provisionalUnitCost;
+  final int provisionalTotalCost;
+  final int remainingProvisionalCost;
+  final String costSource;
+  final String status;
+  final String createdAt;
+  final int? createdBy;
+  const NegativeStockLayer({
+    required this.id,
+    required this.productId,
+    this.sourceInvoiceId,
+    this.sourceInvoiceItemId,
+    this.sourceMovementId,
+    required this.saleDate,
+    required this.originalNegativeQty,
+    required this.remainingNegativeQty,
+    required this.provisionalUnitCost,
+    required this.provisionalTotalCost,
+    required this.remainingProvisionalCost,
+    required this.costSource,
+    required this.status,
+    required this.createdAt,
+    this.createdBy,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['product_id'] = Variable<int>(productId);
+    if (!nullToAbsent || sourceInvoiceId != null) {
+      map['source_invoice_id'] = Variable<int>(sourceInvoiceId);
+    }
+    if (!nullToAbsent || sourceInvoiceItemId != null) {
+      map['source_invoice_item_id'] = Variable<int>(sourceInvoiceItemId);
+    }
+    if (!nullToAbsent || sourceMovementId != null) {
+      map['source_movement_id'] = Variable<int>(sourceMovementId);
+    }
+    map['sale_date'] = Variable<String>(saleDate);
+    map['original_negative_qty'] = Variable<int>(originalNegativeQty);
+    map['remaining_negative_qty'] = Variable<int>(remainingNegativeQty);
+    map['provisional_unit_cost'] = Variable<int>(provisionalUnitCost);
+    map['provisional_total_cost'] = Variable<int>(provisionalTotalCost);
+    map['remaining_provisional_cost'] = Variable<int>(remainingProvisionalCost);
+    map['cost_source'] = Variable<String>(costSource);
+    map['status'] = Variable<String>(status);
+    map['created_at'] = Variable<String>(createdAt);
+    if (!nullToAbsent || createdBy != null) {
+      map['created_by'] = Variable<int>(createdBy);
+    }
+    return map;
+  }
+
+  NegativeStockLayersCompanion toCompanion(bool nullToAbsent) {
+    return NegativeStockLayersCompanion(
+      id: Value(id),
+      productId: Value(productId),
+      sourceInvoiceId: sourceInvoiceId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sourceInvoiceId),
+      sourceInvoiceItemId: sourceInvoiceItemId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sourceInvoiceItemId),
+      sourceMovementId: sourceMovementId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sourceMovementId),
+      saleDate: Value(saleDate),
+      originalNegativeQty: Value(originalNegativeQty),
+      remainingNegativeQty: Value(remainingNegativeQty),
+      provisionalUnitCost: Value(provisionalUnitCost),
+      provisionalTotalCost: Value(provisionalTotalCost),
+      remainingProvisionalCost: Value(remainingProvisionalCost),
+      costSource: Value(costSource),
+      status: Value(status),
+      createdAt: Value(createdAt),
+      createdBy: createdBy == null && nullToAbsent
+          ? const Value.absent()
+          : Value(createdBy),
+    );
+  }
+
+  factory NegativeStockLayer.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return NegativeStockLayer(
+      id: serializer.fromJson<int>(json['id']),
+      productId: serializer.fromJson<int>(json['product_id']),
+      sourceInvoiceId: serializer.fromJson<int?>(json['source_invoice_id']),
+      sourceInvoiceItemId: serializer.fromJson<int?>(
+        json['source_invoice_item_id'],
+      ),
+      sourceMovementId: serializer.fromJson<int?>(json['source_movement_id']),
+      saleDate: serializer.fromJson<String>(json['sale_date']),
+      originalNegativeQty: serializer.fromJson<int>(
+        json['original_negative_qty'],
+      ),
+      remainingNegativeQty: serializer.fromJson<int>(
+        json['remaining_negative_qty'],
+      ),
+      provisionalUnitCost: serializer.fromJson<int>(
+        json['provisional_unit_cost'],
+      ),
+      provisionalTotalCost: serializer.fromJson<int>(
+        json['provisional_total_cost'],
+      ),
+      remainingProvisionalCost: serializer.fromJson<int>(
+        json['remaining_provisional_cost'],
+      ),
+      costSource: serializer.fromJson<String>(json['cost_source']),
+      status: serializer.fromJson<String>(json['status']),
+      createdAt: serializer.fromJson<String>(json['created_at']),
+      createdBy: serializer.fromJson<int?>(json['created_by']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'product_id': serializer.toJson<int>(productId),
+      'source_invoice_id': serializer.toJson<int?>(sourceInvoiceId),
+      'source_invoice_item_id': serializer.toJson<int?>(sourceInvoiceItemId),
+      'source_movement_id': serializer.toJson<int?>(sourceMovementId),
+      'sale_date': serializer.toJson<String>(saleDate),
+      'original_negative_qty': serializer.toJson<int>(originalNegativeQty),
+      'remaining_negative_qty': serializer.toJson<int>(remainingNegativeQty),
+      'provisional_unit_cost': serializer.toJson<int>(provisionalUnitCost),
+      'provisional_total_cost': serializer.toJson<int>(provisionalTotalCost),
+      'remaining_provisional_cost': serializer.toJson<int>(
+        remainingProvisionalCost,
+      ),
+      'cost_source': serializer.toJson<String>(costSource),
+      'status': serializer.toJson<String>(status),
+      'created_at': serializer.toJson<String>(createdAt),
+      'created_by': serializer.toJson<int?>(createdBy),
+    };
+  }
+
+  NegativeStockLayer copyWith({
+    int? id,
+    int? productId,
+    Value<int?> sourceInvoiceId = const Value.absent(),
+    Value<int?> sourceInvoiceItemId = const Value.absent(),
+    Value<int?> sourceMovementId = const Value.absent(),
+    String? saleDate,
+    int? originalNegativeQty,
+    int? remainingNegativeQty,
+    int? provisionalUnitCost,
+    int? provisionalTotalCost,
+    int? remainingProvisionalCost,
+    String? costSource,
+    String? status,
+    String? createdAt,
+    Value<int?> createdBy = const Value.absent(),
+  }) => NegativeStockLayer(
+    id: id ?? this.id,
+    productId: productId ?? this.productId,
+    sourceInvoiceId: sourceInvoiceId.present
+        ? sourceInvoiceId.value
+        : this.sourceInvoiceId,
+    sourceInvoiceItemId: sourceInvoiceItemId.present
+        ? sourceInvoiceItemId.value
+        : this.sourceInvoiceItemId,
+    sourceMovementId: sourceMovementId.present
+        ? sourceMovementId.value
+        : this.sourceMovementId,
+    saleDate: saleDate ?? this.saleDate,
+    originalNegativeQty: originalNegativeQty ?? this.originalNegativeQty,
+    remainingNegativeQty: remainingNegativeQty ?? this.remainingNegativeQty,
+    provisionalUnitCost: provisionalUnitCost ?? this.provisionalUnitCost,
+    provisionalTotalCost: provisionalTotalCost ?? this.provisionalTotalCost,
+    remainingProvisionalCost:
+        remainingProvisionalCost ?? this.remainingProvisionalCost,
+    costSource: costSource ?? this.costSource,
+    status: status ?? this.status,
+    createdAt: createdAt ?? this.createdAt,
+    createdBy: createdBy.present ? createdBy.value : this.createdBy,
+  );
+  NegativeStockLayer copyWithCompanion(NegativeStockLayersCompanion data) {
+    return NegativeStockLayer(
+      id: data.id.present ? data.id.value : this.id,
+      productId: data.productId.present ? data.productId.value : this.productId,
+      sourceInvoiceId: data.sourceInvoiceId.present
+          ? data.sourceInvoiceId.value
+          : this.sourceInvoiceId,
+      sourceInvoiceItemId: data.sourceInvoiceItemId.present
+          ? data.sourceInvoiceItemId.value
+          : this.sourceInvoiceItemId,
+      sourceMovementId: data.sourceMovementId.present
+          ? data.sourceMovementId.value
+          : this.sourceMovementId,
+      saleDate: data.saleDate.present ? data.saleDate.value : this.saleDate,
+      originalNegativeQty: data.originalNegativeQty.present
+          ? data.originalNegativeQty.value
+          : this.originalNegativeQty,
+      remainingNegativeQty: data.remainingNegativeQty.present
+          ? data.remainingNegativeQty.value
+          : this.remainingNegativeQty,
+      provisionalUnitCost: data.provisionalUnitCost.present
+          ? data.provisionalUnitCost.value
+          : this.provisionalUnitCost,
+      provisionalTotalCost: data.provisionalTotalCost.present
+          ? data.provisionalTotalCost.value
+          : this.provisionalTotalCost,
+      remainingProvisionalCost: data.remainingProvisionalCost.present
+          ? data.remainingProvisionalCost.value
+          : this.remainingProvisionalCost,
+      costSource: data.costSource.present
+          ? data.costSource.value
+          : this.costSource,
+      status: data.status.present ? data.status.value : this.status,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      createdBy: data.createdBy.present ? data.createdBy.value : this.createdBy,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('NegativeStockLayer(')
+          ..write('id: $id, ')
+          ..write('productId: $productId, ')
+          ..write('sourceInvoiceId: $sourceInvoiceId, ')
+          ..write('sourceInvoiceItemId: $sourceInvoiceItemId, ')
+          ..write('sourceMovementId: $sourceMovementId, ')
+          ..write('saleDate: $saleDate, ')
+          ..write('originalNegativeQty: $originalNegativeQty, ')
+          ..write('remainingNegativeQty: $remainingNegativeQty, ')
+          ..write('provisionalUnitCost: $provisionalUnitCost, ')
+          ..write('provisionalTotalCost: $provisionalTotalCost, ')
+          ..write('remainingProvisionalCost: $remainingProvisionalCost, ')
+          ..write('costSource: $costSource, ')
+          ..write('status: $status, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('createdBy: $createdBy')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    productId,
+    sourceInvoiceId,
+    sourceInvoiceItemId,
+    sourceMovementId,
+    saleDate,
+    originalNegativeQty,
+    remainingNegativeQty,
+    provisionalUnitCost,
+    provisionalTotalCost,
+    remainingProvisionalCost,
+    costSource,
+    status,
+    createdAt,
+    createdBy,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is NegativeStockLayer &&
+          other.id == this.id &&
+          other.productId == this.productId &&
+          other.sourceInvoiceId == this.sourceInvoiceId &&
+          other.sourceInvoiceItemId == this.sourceInvoiceItemId &&
+          other.sourceMovementId == this.sourceMovementId &&
+          other.saleDate == this.saleDate &&
+          other.originalNegativeQty == this.originalNegativeQty &&
+          other.remainingNegativeQty == this.remainingNegativeQty &&
+          other.provisionalUnitCost == this.provisionalUnitCost &&
+          other.provisionalTotalCost == this.provisionalTotalCost &&
+          other.remainingProvisionalCost == this.remainingProvisionalCost &&
+          other.costSource == this.costSource &&
+          other.status == this.status &&
+          other.createdAt == this.createdAt &&
+          other.createdBy == this.createdBy);
+}
+
+class NegativeStockLayersCompanion extends UpdateCompanion<NegativeStockLayer> {
+  final Value<int> id;
+  final Value<int> productId;
+  final Value<int?> sourceInvoiceId;
+  final Value<int?> sourceInvoiceItemId;
+  final Value<int?> sourceMovementId;
+  final Value<String> saleDate;
+  final Value<int> originalNegativeQty;
+  final Value<int> remainingNegativeQty;
+  final Value<int> provisionalUnitCost;
+  final Value<int> provisionalTotalCost;
+  final Value<int> remainingProvisionalCost;
+  final Value<String> costSource;
+  final Value<String> status;
+  final Value<String> createdAt;
+  final Value<int?> createdBy;
+  const NegativeStockLayersCompanion({
+    this.id = const Value.absent(),
+    this.productId = const Value.absent(),
+    this.sourceInvoiceId = const Value.absent(),
+    this.sourceInvoiceItemId = const Value.absent(),
+    this.sourceMovementId = const Value.absent(),
+    this.saleDate = const Value.absent(),
+    this.originalNegativeQty = const Value.absent(),
+    this.remainingNegativeQty = const Value.absent(),
+    this.provisionalUnitCost = const Value.absent(),
+    this.provisionalTotalCost = const Value.absent(),
+    this.remainingProvisionalCost = const Value.absent(),
+    this.costSource = const Value.absent(),
+    this.status = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.createdBy = const Value.absent(),
+  });
+  NegativeStockLayersCompanion.insert({
+    this.id = const Value.absent(),
+    required int productId,
+    this.sourceInvoiceId = const Value.absent(),
+    this.sourceInvoiceItemId = const Value.absent(),
+    this.sourceMovementId = const Value.absent(),
+    required String saleDate,
+    required int originalNegativeQty,
+    required int remainingNegativeQty,
+    this.provisionalUnitCost = const Value.absent(),
+    this.provisionalTotalCost = const Value.absent(),
+    this.remainingProvisionalCost = const Value.absent(),
+    this.costSource = const Value.absent(),
+    this.status = const Value.absent(),
+    required String createdAt,
+    this.createdBy = const Value.absent(),
+  }) : productId = Value(productId),
+       saleDate = Value(saleDate),
+       originalNegativeQty = Value(originalNegativeQty),
+       remainingNegativeQty = Value(remainingNegativeQty),
+       createdAt = Value(createdAt);
+  static Insertable<NegativeStockLayer> custom({
+    Expression<int>? id,
+    Expression<int>? productId,
+    Expression<int>? sourceInvoiceId,
+    Expression<int>? sourceInvoiceItemId,
+    Expression<int>? sourceMovementId,
+    Expression<String>? saleDate,
+    Expression<int>? originalNegativeQty,
+    Expression<int>? remainingNegativeQty,
+    Expression<int>? provisionalUnitCost,
+    Expression<int>? provisionalTotalCost,
+    Expression<int>? remainingProvisionalCost,
+    Expression<String>? costSource,
+    Expression<String>? status,
+    Expression<String>? createdAt,
+    Expression<int>? createdBy,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (productId != null) 'product_id': productId,
+      if (sourceInvoiceId != null) 'source_invoice_id': sourceInvoiceId,
+      if (sourceInvoiceItemId != null)
+        'source_invoice_item_id': sourceInvoiceItemId,
+      if (sourceMovementId != null) 'source_movement_id': sourceMovementId,
+      if (saleDate != null) 'sale_date': saleDate,
+      if (originalNegativeQty != null)
+        'original_negative_qty': originalNegativeQty,
+      if (remainingNegativeQty != null)
+        'remaining_negative_qty': remainingNegativeQty,
+      if (provisionalUnitCost != null)
+        'provisional_unit_cost': provisionalUnitCost,
+      if (provisionalTotalCost != null)
+        'provisional_total_cost': provisionalTotalCost,
+      if (remainingProvisionalCost != null)
+        'remaining_provisional_cost': remainingProvisionalCost,
+      if (costSource != null) 'cost_source': costSource,
+      if (status != null) 'status': status,
+      if (createdAt != null) 'created_at': createdAt,
+      if (createdBy != null) 'created_by': createdBy,
+    });
+  }
+
+  NegativeStockLayersCompanion copyWith({
+    Value<int>? id,
+    Value<int>? productId,
+    Value<int?>? sourceInvoiceId,
+    Value<int?>? sourceInvoiceItemId,
+    Value<int?>? sourceMovementId,
+    Value<String>? saleDate,
+    Value<int>? originalNegativeQty,
+    Value<int>? remainingNegativeQty,
+    Value<int>? provisionalUnitCost,
+    Value<int>? provisionalTotalCost,
+    Value<int>? remainingProvisionalCost,
+    Value<String>? costSource,
+    Value<String>? status,
+    Value<String>? createdAt,
+    Value<int?>? createdBy,
+  }) {
+    return NegativeStockLayersCompanion(
+      id: id ?? this.id,
+      productId: productId ?? this.productId,
+      sourceInvoiceId: sourceInvoiceId ?? this.sourceInvoiceId,
+      sourceInvoiceItemId: sourceInvoiceItemId ?? this.sourceInvoiceItemId,
+      sourceMovementId: sourceMovementId ?? this.sourceMovementId,
+      saleDate: saleDate ?? this.saleDate,
+      originalNegativeQty: originalNegativeQty ?? this.originalNegativeQty,
+      remainingNegativeQty: remainingNegativeQty ?? this.remainingNegativeQty,
+      provisionalUnitCost: provisionalUnitCost ?? this.provisionalUnitCost,
+      provisionalTotalCost: provisionalTotalCost ?? this.provisionalTotalCost,
+      remainingProvisionalCost:
+          remainingProvisionalCost ?? this.remainingProvisionalCost,
+      costSource: costSource ?? this.costSource,
+      status: status ?? this.status,
+      createdAt: createdAt ?? this.createdAt,
+      createdBy: createdBy ?? this.createdBy,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (productId.present) {
+      map['product_id'] = Variable<int>(productId.value);
+    }
+    if (sourceInvoiceId.present) {
+      map['source_invoice_id'] = Variable<int>(sourceInvoiceId.value);
+    }
+    if (sourceInvoiceItemId.present) {
+      map['source_invoice_item_id'] = Variable<int>(sourceInvoiceItemId.value);
+    }
+    if (sourceMovementId.present) {
+      map['source_movement_id'] = Variable<int>(sourceMovementId.value);
+    }
+    if (saleDate.present) {
+      map['sale_date'] = Variable<String>(saleDate.value);
+    }
+    if (originalNegativeQty.present) {
+      map['original_negative_qty'] = Variable<int>(originalNegativeQty.value);
+    }
+    if (remainingNegativeQty.present) {
+      map['remaining_negative_qty'] = Variable<int>(remainingNegativeQty.value);
+    }
+    if (provisionalUnitCost.present) {
+      map['provisional_unit_cost'] = Variable<int>(provisionalUnitCost.value);
+    }
+    if (provisionalTotalCost.present) {
+      map['provisional_total_cost'] = Variable<int>(provisionalTotalCost.value);
+    }
+    if (remainingProvisionalCost.present) {
+      map['remaining_provisional_cost'] = Variable<int>(
+        remainingProvisionalCost.value,
+      );
+    }
+    if (costSource.present) {
+      map['cost_source'] = Variable<String>(costSource.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<String>(createdAt.value);
+    }
+    if (createdBy.present) {
+      map['created_by'] = Variable<int>(createdBy.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('NegativeStockLayersCompanion(')
+          ..write('id: $id, ')
+          ..write('productId: $productId, ')
+          ..write('sourceInvoiceId: $sourceInvoiceId, ')
+          ..write('sourceInvoiceItemId: $sourceInvoiceItemId, ')
+          ..write('sourceMovementId: $sourceMovementId, ')
+          ..write('saleDate: $saleDate, ')
+          ..write('originalNegativeQty: $originalNegativeQty, ')
+          ..write('remainingNegativeQty: $remainingNegativeQty, ')
+          ..write('provisionalUnitCost: $provisionalUnitCost, ')
+          ..write('provisionalTotalCost: $provisionalTotalCost, ')
+          ..write('remainingProvisionalCost: $remainingProvisionalCost, ')
+          ..write('costSource: $costSource, ')
+          ..write('status: $status, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('createdBy: $createdBy')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class NegativeStockSettlements extends Table
+    with TableInfo<NegativeStockSettlements, NegativeStockSettlement> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  NegativeStockSettlements(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'PRIMARY KEY AUTOINCREMENT',
+  );
+  static const VerificationMeta _layerIdMeta = const VerificationMeta(
+    'layerId',
+  );
+  late final GeneratedColumn<int> layerId = GeneratedColumn<int>(
+    'layer_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL REFERENCES negative_stock_layers(id)',
+  );
+  static const VerificationMeta _inSourceTypeMeta = const VerificationMeta(
+    'inSourceType',
+  );
+  late final GeneratedColumn<String> inSourceType = GeneratedColumn<String>(
+    'in_source_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _inSourceIdMeta = const VerificationMeta(
+    'inSourceId',
+  );
+  late final GeneratedColumn<int> inSourceId = GeneratedColumn<int>(
+    'in_source_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _qtyMeta = const VerificationMeta('qty');
+  late final GeneratedColumn<int> qty = GeneratedColumn<int>(
+    'qty',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL CHECK (qty > 0)',
+  );
+  static const VerificationMeta _provisionalCostMeta = const VerificationMeta(
+    'provisionalCost',
+  );
+  late final GeneratedColumn<int> provisionalCost = GeneratedColumn<int>(
+    'provisional_cost',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _actualCostMeta = const VerificationMeta(
+    'actualCost',
+  );
+  late final GeneratedColumn<int> actualCost = GeneratedColumn<int>(
+    'actual_cost',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _costDiffMeta = const VerificationMeta(
+    'costDiff',
+  );
+  late final GeneratedColumn<int> costDiff = GeneratedColumn<int>(
+    'cost_diff',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _journalEntryIdMeta = const VerificationMeta(
+    'journalEntryId',
+  );
+  late final GeneratedColumn<int> journalEntryId = GeneratedColumn<int>(
+    'journal_entry_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  static const VerificationMeta _settledAtMeta = const VerificationMeta(
+    'settledAt',
+  );
+  late final GeneratedColumn<String> settledAt = GeneratedColumn<String>(
+    'settled_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  late final GeneratedColumn<int> userId = GeneratedColumn<int>(
+    'user_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    layerId,
+    inSourceType,
+    inSourceId,
+    qty,
+    provisionalCost,
+    actualCost,
+    costDiff,
+    journalEntryId,
+    settledAt,
+    userId,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'negative_stock_settlements';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<NegativeStockSettlement> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('layer_id')) {
+      context.handle(
+        _layerIdMeta,
+        layerId.isAcceptableOrUnknown(data['layer_id']!, _layerIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_layerIdMeta);
+    }
+    if (data.containsKey('in_source_type')) {
+      context.handle(
+        _inSourceTypeMeta,
+        inSourceType.isAcceptableOrUnknown(
+          data['in_source_type']!,
+          _inSourceTypeMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_inSourceTypeMeta);
+    }
+    if (data.containsKey('in_source_id')) {
+      context.handle(
+        _inSourceIdMeta,
+        inSourceId.isAcceptableOrUnknown(
+          data['in_source_id']!,
+          _inSourceIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_inSourceIdMeta);
+    }
+    if (data.containsKey('qty')) {
+      context.handle(
+        _qtyMeta,
+        qty.isAcceptableOrUnknown(data['qty']!, _qtyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_qtyMeta);
+    }
+    if (data.containsKey('provisional_cost')) {
+      context.handle(
+        _provisionalCostMeta,
+        provisionalCost.isAcceptableOrUnknown(
+          data['provisional_cost']!,
+          _provisionalCostMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_provisionalCostMeta);
+    }
+    if (data.containsKey('actual_cost')) {
+      context.handle(
+        _actualCostMeta,
+        actualCost.isAcceptableOrUnknown(data['actual_cost']!, _actualCostMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_actualCostMeta);
+    }
+    if (data.containsKey('cost_diff')) {
+      context.handle(
+        _costDiffMeta,
+        costDiff.isAcceptableOrUnknown(data['cost_diff']!, _costDiffMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_costDiffMeta);
+    }
+    if (data.containsKey('journal_entry_id')) {
+      context.handle(
+        _journalEntryIdMeta,
+        journalEntryId.isAcceptableOrUnknown(
+          data['journal_entry_id']!,
+          _journalEntryIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('settled_at')) {
+      context.handle(
+        _settledAtMeta,
+        settledAt.isAcceptableOrUnknown(data['settled_at']!, _settledAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_settledAtMeta);
+    }
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {layerId, inSourceType, inSourceId},
+  ];
+  @override
+  NegativeStockSettlement map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return NegativeStockSettlement(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      layerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}layer_id'],
+      )!,
+      inSourceType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}in_source_type'],
+      )!,
+      inSourceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}in_source_id'],
+      )!,
+      qty: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}qty'],
+      )!,
+      provisionalCost: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}provisional_cost'],
+      )!,
+      actualCost: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}actual_cost'],
+      )!,
+      costDiff: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}cost_diff'],
+      )!,
+      journalEntryId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}journal_entry_id'],
+      ),
+      settledAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}settled_at'],
+      )!,
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}user_id'],
+      ),
+    );
+  }
+
+  @override
+  NegativeStockSettlements createAlias(String alias) {
+    return NegativeStockSettlements(attachedDatabase, alias);
+  }
+
+  @override
+  List<String> get customConstraints => const [
+    'UNIQUE(layer_id, in_source_type, in_source_id)',
+  ];
+  @override
+  bool get dontWriteConstraints => true;
+}
+
+class NegativeStockSettlement extends DataClass
+    implements Insertable<NegativeStockSettlement> {
+  final int id;
+  final int layerId;
+  final String inSourceType;
+  final int inSourceId;
+  final int qty;
+  final int provisionalCost;
+  final int actualCost;
+  final int costDiff;
+  final int? journalEntryId;
+  final String settledAt;
+  final int? userId;
+  const NegativeStockSettlement({
+    required this.id,
+    required this.layerId,
+    required this.inSourceType,
+    required this.inSourceId,
+    required this.qty,
+    required this.provisionalCost,
+    required this.actualCost,
+    required this.costDiff,
+    this.journalEntryId,
+    required this.settledAt,
+    this.userId,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['layer_id'] = Variable<int>(layerId);
+    map['in_source_type'] = Variable<String>(inSourceType);
+    map['in_source_id'] = Variable<int>(inSourceId);
+    map['qty'] = Variable<int>(qty);
+    map['provisional_cost'] = Variable<int>(provisionalCost);
+    map['actual_cost'] = Variable<int>(actualCost);
+    map['cost_diff'] = Variable<int>(costDiff);
+    if (!nullToAbsent || journalEntryId != null) {
+      map['journal_entry_id'] = Variable<int>(journalEntryId);
+    }
+    map['settled_at'] = Variable<String>(settledAt);
+    if (!nullToAbsent || userId != null) {
+      map['user_id'] = Variable<int>(userId);
+    }
+    return map;
+  }
+
+  NegativeStockSettlementsCompanion toCompanion(bool nullToAbsent) {
+    return NegativeStockSettlementsCompanion(
+      id: Value(id),
+      layerId: Value(layerId),
+      inSourceType: Value(inSourceType),
+      inSourceId: Value(inSourceId),
+      qty: Value(qty),
+      provisionalCost: Value(provisionalCost),
+      actualCost: Value(actualCost),
+      costDiff: Value(costDiff),
+      journalEntryId: journalEntryId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(journalEntryId),
+      settledAt: Value(settledAt),
+      userId: userId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(userId),
+    );
+  }
+
+  factory NegativeStockSettlement.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return NegativeStockSettlement(
+      id: serializer.fromJson<int>(json['id']),
+      layerId: serializer.fromJson<int>(json['layer_id']),
+      inSourceType: serializer.fromJson<String>(json['in_source_type']),
+      inSourceId: serializer.fromJson<int>(json['in_source_id']),
+      qty: serializer.fromJson<int>(json['qty']),
+      provisionalCost: serializer.fromJson<int>(json['provisional_cost']),
+      actualCost: serializer.fromJson<int>(json['actual_cost']),
+      costDiff: serializer.fromJson<int>(json['cost_diff']),
+      journalEntryId: serializer.fromJson<int?>(json['journal_entry_id']),
+      settledAt: serializer.fromJson<String>(json['settled_at']),
+      userId: serializer.fromJson<int?>(json['user_id']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'layer_id': serializer.toJson<int>(layerId),
+      'in_source_type': serializer.toJson<String>(inSourceType),
+      'in_source_id': serializer.toJson<int>(inSourceId),
+      'qty': serializer.toJson<int>(qty),
+      'provisional_cost': serializer.toJson<int>(provisionalCost),
+      'actual_cost': serializer.toJson<int>(actualCost),
+      'cost_diff': serializer.toJson<int>(costDiff),
+      'journal_entry_id': serializer.toJson<int?>(journalEntryId),
+      'settled_at': serializer.toJson<String>(settledAt),
+      'user_id': serializer.toJson<int?>(userId),
+    };
+  }
+
+  NegativeStockSettlement copyWith({
+    int? id,
+    int? layerId,
+    String? inSourceType,
+    int? inSourceId,
+    int? qty,
+    int? provisionalCost,
+    int? actualCost,
+    int? costDiff,
+    Value<int?> journalEntryId = const Value.absent(),
+    String? settledAt,
+    Value<int?> userId = const Value.absent(),
+  }) => NegativeStockSettlement(
+    id: id ?? this.id,
+    layerId: layerId ?? this.layerId,
+    inSourceType: inSourceType ?? this.inSourceType,
+    inSourceId: inSourceId ?? this.inSourceId,
+    qty: qty ?? this.qty,
+    provisionalCost: provisionalCost ?? this.provisionalCost,
+    actualCost: actualCost ?? this.actualCost,
+    costDiff: costDiff ?? this.costDiff,
+    journalEntryId: journalEntryId.present
+        ? journalEntryId.value
+        : this.journalEntryId,
+    settledAt: settledAt ?? this.settledAt,
+    userId: userId.present ? userId.value : this.userId,
+  );
+  NegativeStockSettlement copyWithCompanion(
+    NegativeStockSettlementsCompanion data,
+  ) {
+    return NegativeStockSettlement(
+      id: data.id.present ? data.id.value : this.id,
+      layerId: data.layerId.present ? data.layerId.value : this.layerId,
+      inSourceType: data.inSourceType.present
+          ? data.inSourceType.value
+          : this.inSourceType,
+      inSourceId: data.inSourceId.present
+          ? data.inSourceId.value
+          : this.inSourceId,
+      qty: data.qty.present ? data.qty.value : this.qty,
+      provisionalCost: data.provisionalCost.present
+          ? data.provisionalCost.value
+          : this.provisionalCost,
+      actualCost: data.actualCost.present
+          ? data.actualCost.value
+          : this.actualCost,
+      costDiff: data.costDiff.present ? data.costDiff.value : this.costDiff,
+      journalEntryId: data.journalEntryId.present
+          ? data.journalEntryId.value
+          : this.journalEntryId,
+      settledAt: data.settledAt.present ? data.settledAt.value : this.settledAt,
+      userId: data.userId.present ? data.userId.value : this.userId,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('NegativeStockSettlement(')
+          ..write('id: $id, ')
+          ..write('layerId: $layerId, ')
+          ..write('inSourceType: $inSourceType, ')
+          ..write('inSourceId: $inSourceId, ')
+          ..write('qty: $qty, ')
+          ..write('provisionalCost: $provisionalCost, ')
+          ..write('actualCost: $actualCost, ')
+          ..write('costDiff: $costDiff, ')
+          ..write('journalEntryId: $journalEntryId, ')
+          ..write('settledAt: $settledAt, ')
+          ..write('userId: $userId')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    layerId,
+    inSourceType,
+    inSourceId,
+    qty,
+    provisionalCost,
+    actualCost,
+    costDiff,
+    journalEntryId,
+    settledAt,
+    userId,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is NegativeStockSettlement &&
+          other.id == this.id &&
+          other.layerId == this.layerId &&
+          other.inSourceType == this.inSourceType &&
+          other.inSourceId == this.inSourceId &&
+          other.qty == this.qty &&
+          other.provisionalCost == this.provisionalCost &&
+          other.actualCost == this.actualCost &&
+          other.costDiff == this.costDiff &&
+          other.journalEntryId == this.journalEntryId &&
+          other.settledAt == this.settledAt &&
+          other.userId == this.userId);
+}
+
+class NegativeStockSettlementsCompanion
+    extends UpdateCompanion<NegativeStockSettlement> {
+  final Value<int> id;
+  final Value<int> layerId;
+  final Value<String> inSourceType;
+  final Value<int> inSourceId;
+  final Value<int> qty;
+  final Value<int> provisionalCost;
+  final Value<int> actualCost;
+  final Value<int> costDiff;
+  final Value<int?> journalEntryId;
+  final Value<String> settledAt;
+  final Value<int?> userId;
+  const NegativeStockSettlementsCompanion({
+    this.id = const Value.absent(),
+    this.layerId = const Value.absent(),
+    this.inSourceType = const Value.absent(),
+    this.inSourceId = const Value.absent(),
+    this.qty = const Value.absent(),
+    this.provisionalCost = const Value.absent(),
+    this.actualCost = const Value.absent(),
+    this.costDiff = const Value.absent(),
+    this.journalEntryId = const Value.absent(),
+    this.settledAt = const Value.absent(),
+    this.userId = const Value.absent(),
+  });
+  NegativeStockSettlementsCompanion.insert({
+    this.id = const Value.absent(),
+    required int layerId,
+    required String inSourceType,
+    required int inSourceId,
+    required int qty,
+    required int provisionalCost,
+    required int actualCost,
+    required int costDiff,
+    this.journalEntryId = const Value.absent(),
+    required String settledAt,
+    this.userId = const Value.absent(),
+  }) : layerId = Value(layerId),
+       inSourceType = Value(inSourceType),
+       inSourceId = Value(inSourceId),
+       qty = Value(qty),
+       provisionalCost = Value(provisionalCost),
+       actualCost = Value(actualCost),
+       costDiff = Value(costDiff),
+       settledAt = Value(settledAt);
+  static Insertable<NegativeStockSettlement> custom({
+    Expression<int>? id,
+    Expression<int>? layerId,
+    Expression<String>? inSourceType,
+    Expression<int>? inSourceId,
+    Expression<int>? qty,
+    Expression<int>? provisionalCost,
+    Expression<int>? actualCost,
+    Expression<int>? costDiff,
+    Expression<int>? journalEntryId,
+    Expression<String>? settledAt,
+    Expression<int>? userId,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (layerId != null) 'layer_id': layerId,
+      if (inSourceType != null) 'in_source_type': inSourceType,
+      if (inSourceId != null) 'in_source_id': inSourceId,
+      if (qty != null) 'qty': qty,
+      if (provisionalCost != null) 'provisional_cost': provisionalCost,
+      if (actualCost != null) 'actual_cost': actualCost,
+      if (costDiff != null) 'cost_diff': costDiff,
+      if (journalEntryId != null) 'journal_entry_id': journalEntryId,
+      if (settledAt != null) 'settled_at': settledAt,
+      if (userId != null) 'user_id': userId,
+    });
+  }
+
+  NegativeStockSettlementsCompanion copyWith({
+    Value<int>? id,
+    Value<int>? layerId,
+    Value<String>? inSourceType,
+    Value<int>? inSourceId,
+    Value<int>? qty,
+    Value<int>? provisionalCost,
+    Value<int>? actualCost,
+    Value<int>? costDiff,
+    Value<int?>? journalEntryId,
+    Value<String>? settledAt,
+    Value<int?>? userId,
+  }) {
+    return NegativeStockSettlementsCompanion(
+      id: id ?? this.id,
+      layerId: layerId ?? this.layerId,
+      inSourceType: inSourceType ?? this.inSourceType,
+      inSourceId: inSourceId ?? this.inSourceId,
+      qty: qty ?? this.qty,
+      provisionalCost: provisionalCost ?? this.provisionalCost,
+      actualCost: actualCost ?? this.actualCost,
+      costDiff: costDiff ?? this.costDiff,
+      journalEntryId: journalEntryId ?? this.journalEntryId,
+      settledAt: settledAt ?? this.settledAt,
+      userId: userId ?? this.userId,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (layerId.present) {
+      map['layer_id'] = Variable<int>(layerId.value);
+    }
+    if (inSourceType.present) {
+      map['in_source_type'] = Variable<String>(inSourceType.value);
+    }
+    if (inSourceId.present) {
+      map['in_source_id'] = Variable<int>(inSourceId.value);
+    }
+    if (qty.present) {
+      map['qty'] = Variable<int>(qty.value);
+    }
+    if (provisionalCost.present) {
+      map['provisional_cost'] = Variable<int>(provisionalCost.value);
+    }
+    if (actualCost.present) {
+      map['actual_cost'] = Variable<int>(actualCost.value);
+    }
+    if (costDiff.present) {
+      map['cost_diff'] = Variable<int>(costDiff.value);
+    }
+    if (journalEntryId.present) {
+      map['journal_entry_id'] = Variable<int>(journalEntryId.value);
+    }
+    if (settledAt.present) {
+      map['settled_at'] = Variable<String>(settledAt.value);
+    }
+    if (userId.present) {
+      map['user_id'] = Variable<int>(userId.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('NegativeStockSettlementsCompanion(')
+          ..write('id: $id, ')
+          ..write('layerId: $layerId, ')
+          ..write('inSourceType: $inSourceType, ')
+          ..write('inSourceId: $inSourceId, ')
+          ..write('qty: $qty, ')
+          ..write('provisionalCost: $provisionalCost, ')
+          ..write('actualCost: $actualCost, ')
+          ..write('costDiff: $costDiff, ')
+          ..write('journalEntryId: $journalEntryId, ')
+          ..write('settledAt: $settledAt, ')
+          ..write('userId: $userId')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -23474,6 +25110,23 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_custody_reqkey',
     'CREATE UNIQUE INDEX idx_custody_reqkey ON custody_txns (request_key) WHERE request_key IS NOT NULL',
   );
+  late final NegativeStockLayers negativeStockLayers = NegativeStockLayers(
+    this,
+  );
+  late final Index idxNslProd = Index(
+    'idx_nsl_prod',
+    'CREATE INDEX idx_nsl_prod ON negative_stock_layers (product_id, status, sale_date, id)',
+  );
+  late final Index idxNslItem = Index(
+    'idx_nsl_item',
+    'CREATE INDEX idx_nsl_item ON negative_stock_layers (source_invoice_item_id)',
+  );
+  late final NegativeStockSettlements negativeStockSettlements =
+      NegativeStockSettlements(this);
+  late final Index idxNssSrc = Index(
+    'idx_nss_src',
+    'CREATE INDEX idx_nss_src ON negative_stock_settlements (in_source_type, in_source_id)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -23532,6 +25185,11 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     idxCustodyEmp,
     idxRentReqkey,
     idxCustodyReqkey,
+    negativeStockLayers,
+    idxNslProd,
+    idxNslItem,
+    negativeStockSettlements,
+    idxNssSrc,
   ];
 }
 
@@ -28519,6 +30177,27 @@ final class $ProductsReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<NegativeStockLayers, List<NegativeStockLayer>>
+  _negativeStockLayersRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.negativeStockLayers,
+        aliasName: 'products__id__negative_stock_layers__product_id',
+      );
+
+  $NegativeStockLayersProcessedTableManager get negativeStockLayersRefs {
+    final manager = $NegativeStockLayersTableManager(
+      $_db,
+      $_db.negativeStockLayers,
+    ).filter((f) => f.productId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _negativeStockLayersRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $ProductsFilterComposer extends Composer<_$AppDatabase, Products> {
@@ -28776,6 +30455,31 @@ class $ProductsFilterComposer extends Composer<_$AppDatabase, Products> {
           }) => $EquipmentTripsFilterComposer(
             $db: $db,
             $table: $db.equipmentTrips,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> negativeStockLayersRefs(
+    Expression<bool> Function($NegativeStockLayersFilterComposer f) f,
+  ) {
+    final $NegativeStockLayersFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.negativeStockLayers,
+      getReferencedColumn: (t) => t.productId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $NegativeStockLayersFilterComposer(
+            $db: $db,
+            $table: $db.negativeStockLayers,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -29125,6 +30829,31 @@ class $ProductsAnnotationComposer extends Composer<_$AppDatabase, Products> {
     );
     return f(composer);
   }
+
+  Expression<T> negativeStockLayersRefs<T extends Object>(
+    Expression<T> Function($NegativeStockLayersAnnotationComposer a) f,
+  ) {
+    final $NegativeStockLayersAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.negativeStockLayers,
+      getReferencedColumn: (t) => t.productId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $NegativeStockLayersAnnotationComposer(
+            $db: $db,
+            $table: $db.negativeStockLayers,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $ProductsTableManager
@@ -29150,6 +30879,7 @@ class $ProductsTableManager
             bool stockBalancesRefs,
             bool stockCountItemsRefs,
             bool equipmentTripsRefs,
+            bool negativeStockLayersRefs,
           })
         > {
   $ProductsTableManager(_$AppDatabase db, Products table)
@@ -29226,6 +30956,7 @@ class $ProductsTableManager
                 stockBalancesRefs = false,
                 stockCountItemsRefs = false,
                 equipmentTripsRefs = false,
+                negativeStockLayersRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
@@ -29237,6 +30968,7 @@ class $ProductsTableManager
                     if (stockBalancesRefs) db.stockBalances,
                     if (stockCountItemsRefs) db.stockCountItems,
                     if (equipmentTripsRefs) db.equipmentTrips,
+                    if (negativeStockLayersRefs) db.negativeStockLayers,
                   ],
                   addJoins:
                       <
@@ -29418,6 +31150,25 @@ class $ProductsTableManager
                           referencedColumn: 'product_id',
                           typedResults: items,
                         ),
+                      if (negativeStockLayersRefs)
+                        await $_getPrefetchedDataByColumns<
+                          Product,
+                          Products,
+                          NegativeStockLayer,
+                          NegativeStockLayers
+                        >(
+                          currentTable: table,
+                          referencedTable: $ProductsReferences
+                              ._negativeStockLayersRefsTable(db),
+                          managerFromTypedResult: (p0) => $ProductsReferences(
+                            db,
+                            table,
+                            p0,
+                          ).negativeStockLayersRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'product_id',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -29448,6 +31199,7 @@ typedef $ProductsProcessedTableManager =
         bool stockBalancesRefs,
         bool stockCountItemsRefs,
         bool equipmentTripsRefs,
+        bool negativeStockLayersRefs,
       })
     >;
 typedef $ProductUnitsCreateCompanionBuilder =
@@ -33860,6 +35612,27 @@ final class $InvoicesReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<NegativeStockLayers, List<NegativeStockLayer>>
+  _negativeStockLayersRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.negativeStockLayers,
+        aliasName: 'invoices__id__negative_stock_layers__source_invoice_id',
+      );
+
+  $NegativeStockLayersProcessedTableManager get negativeStockLayersRefs {
+    final manager = $NegativeStockLayersTableManager(
+      $_db,
+      $_db.negativeStockLayers,
+    ).filter((f) => f.sourceInvoiceId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _negativeStockLayersRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $InvoicesFilterComposer extends Composer<_$AppDatabase, Invoices> {
@@ -34146,6 +35919,31 @@ class $InvoicesFilterComposer extends Composer<_$AppDatabase, Invoices> {
           }) => $InvoiceItemsFilterComposer(
             $db: $db,
             $table: $db.invoiceItems,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> negativeStockLayersRefs(
+    Expression<bool> Function($NegativeStockLayersFilterComposer f) f,
+  ) {
+    final $NegativeStockLayersFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.negativeStockLayers,
+      getReferencedColumn: (t) => t.sourceInvoiceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $NegativeStockLayersFilterComposer(
+            $db: $db,
+            $table: $db.negativeStockLayers,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -34687,6 +36485,31 @@ class $InvoicesAnnotationComposer extends Composer<_$AppDatabase, Invoices> {
     );
     return f(composer);
   }
+
+  Expression<T> negativeStockLayersRefs<T extends Object>(
+    Expression<T> Function($NegativeStockLayersAnnotationComposer a) f,
+  ) {
+    final $NegativeStockLayersAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.negativeStockLayers,
+      getReferencedColumn: (t) => t.sourceInvoiceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $NegativeStockLayersAnnotationComposer(
+            $db: $db,
+            $table: $db.negativeStockLayers,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $InvoicesTableManager
@@ -34709,6 +36532,7 @@ class $InvoicesTableManager
             bool originalInvoiceId,
             bool freightCarrierId,
             bool invoiceItemsRefs,
+            bool negativeStockLayersRefs,
           })
         > {
   $InvoicesTableManager(_$AppDatabase db, Invoices table)
@@ -34882,11 +36706,13 @@ class $InvoicesTableManager
                 originalInvoiceId = false,
                 freightCarrierId = false,
                 invoiceItemsRefs = false,
+                negativeStockLayersRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
                   explicitlyWatchedTables: [
                     if (invoiceItemsRefs) db.invoiceItems,
+                    if (negativeStockLayersRefs) db.negativeStockLayers,
                   ],
                   addJoins:
                       <
@@ -34993,6 +36819,25 @@ class $InvoicesTableManager
                           referencedColumn: 'invoice_id',
                           typedResults: items,
                         ),
+                      if (negativeStockLayersRefs)
+                        await $_getPrefetchedDataByColumns<
+                          Invoice,
+                          Invoices,
+                          NegativeStockLayer,
+                          NegativeStockLayers
+                        >(
+                          currentTable: table,
+                          referencedTable: $InvoicesReferences
+                              ._negativeStockLayersRefsTable(db),
+                          managerFromTypedResult: (p0) => $InvoicesReferences(
+                            db,
+                            table,
+                            p0,
+                          ).negativeStockLayersRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'source_invoice_id',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -35020,6 +36865,7 @@ typedef $InvoicesProcessedTableManager =
         bool originalInvoiceId,
         bool freightCarrierId,
         bool invoiceItemsRefs,
+        bool negativeStockLayersRefs,
       })
     >;
 typedef $InvoiceItemsCreateCompanionBuilder =
@@ -35037,6 +36883,7 @@ typedef $InvoiceItemsCreateCompanionBuilder =
       Value<int> allocFreight,
       Value<int?> originalItemId,
       Value<int> allocDiscount,
+      Value<int?> estUnitCost,
       Value<int> costValue,
     });
 typedef $InvoiceItemsUpdateCompanionBuilder =
@@ -35054,6 +36901,7 @@ typedef $InvoiceItemsUpdateCompanionBuilder =
       Value<int> allocFreight,
       Value<int?> originalItemId,
       Value<int> allocDiscount,
+      Value<int?> estUnitCost,
       Value<int> costValue,
     });
 
@@ -35128,6 +36976,28 @@ final class $InvoiceItemsReferences
       manager.$state.copyWith(prefetchedData: [item]),
     );
   }
+
+  static MultiTypedResultKey<NegativeStockLayers, List<NegativeStockLayer>>
+  _negativeStockLayersRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.negativeStockLayers,
+        aliasName:
+            'invoice_items__id__negative_stock_layers__source_invoice_item_id',
+      );
+
+  $NegativeStockLayersProcessedTableManager get negativeStockLayersRefs {
+    final manager =
+        $NegativeStockLayersTableManager($_db, $_db.negativeStockLayers).filter(
+          (f) => f.sourceInvoiceItemId.id.sqlEquals($_itemColumn<int>('id')!),
+        );
+
+    final cache = $_typedResult.readTableOrNull(
+      _negativeStockLayersRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $InvoiceItemsFilterComposer
@@ -35181,6 +37051,11 @@ class $InvoiceItemsFilterComposer
 
   ColumnFilters<int> get allocDiscount => $composableBuilder(
     column: $table.allocDiscount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get estUnitCost => $composableBuilder(
+    column: $table.estUnitCost,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -35280,6 +37155,31 @@ class $InvoiceItemsFilterComposer
     );
     return composer;
   }
+
+  Expression<bool> negativeStockLayersRefs(
+    Expression<bool> Function($NegativeStockLayersFilterComposer f) f,
+  ) {
+    final $NegativeStockLayersFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.negativeStockLayers,
+      getReferencedColumn: (t) => t.sourceInvoiceItemId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $NegativeStockLayersFilterComposer(
+            $db: $db,
+            $table: $db.negativeStockLayers,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $InvoiceItemsOrderingComposer
@@ -35333,6 +37233,11 @@ class $InvoiceItemsOrderingComposer
 
   ColumnOrderings<int> get allocDiscount => $composableBuilder(
     column: $table.allocDiscount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get estUnitCost => $composableBuilder(
+    column: $table.estUnitCost,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -35476,6 +37381,11 @@ class $InvoiceItemsAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<int> get estUnitCost => $composableBuilder(
+    column: $table.estUnitCost,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<int> get costValue =>
       $composableBuilder(column: $table.costValue, builder: (column) => column);
 
@@ -35570,6 +37480,31 @@ class $InvoiceItemsAnnotationComposer
     );
     return composer;
   }
+
+  Expression<T> negativeStockLayersRefs<T extends Object>(
+    Expression<T> Function($NegativeStockLayersAnnotationComposer a) f,
+  ) {
+    final $NegativeStockLayersAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.negativeStockLayers,
+      getReferencedColumn: (t) => t.sourceInvoiceItemId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $NegativeStockLayersAnnotationComposer(
+            $db: $db,
+            $table: $db.negativeStockLayers,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $InvoiceItemsTableManager
@@ -35590,6 +37525,7 @@ class $InvoiceItemsTableManager
             bool productId,
             bool unitId,
             bool originalItemId,
+            bool negativeStockLayersRefs,
           })
         > {
   $InvoiceItemsTableManager(_$AppDatabase db, InvoiceItems table)
@@ -35618,6 +37554,7 @@ class $InvoiceItemsTableManager
                 Value<int> allocFreight = const Value.absent(),
                 Value<int?> originalItemId = const Value.absent(),
                 Value<int> allocDiscount = const Value.absent(),
+                Value<int?> estUnitCost = const Value.absent(),
                 Value<int> costValue = const Value.absent(),
               }) => InvoiceItemsCompanion(
                 id: id,
@@ -35633,6 +37570,7 @@ class $InvoiceItemsTableManager
                 allocFreight: allocFreight,
                 originalItemId: originalItemId,
                 allocDiscount: allocDiscount,
+                estUnitCost: estUnitCost,
                 costValue: costValue,
               ),
           createCompanionCallback:
@@ -35650,6 +37588,7 @@ class $InvoiceItemsTableManager
                 Value<int> allocFreight = const Value.absent(),
                 Value<int?> originalItemId = const Value.absent(),
                 Value<int> allocDiscount = const Value.absent(),
+                Value<int?> estUnitCost = const Value.absent(),
                 Value<int> costValue = const Value.absent(),
               }) => InvoiceItemsCompanion.insert(
                 id: id,
@@ -35665,6 +37604,7 @@ class $InvoiceItemsTableManager
                 allocFreight: allocFreight,
                 originalItemId: originalItemId,
                 allocDiscount: allocDiscount,
+                estUnitCost: estUnitCost,
                 costValue: costValue,
               ),
           withReferenceMapper: (p0) => p0
@@ -35681,10 +37621,13 @@ class $InvoiceItemsTableManager
                 productId = false,
                 unitId = false,
                 originalItemId = false,
+                negativeStockLayersRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
-                  explicitlyWatchedTables: [],
+                  explicitlyWatchedTables: [
+                    if (negativeStockLayersRefs) db.negativeStockLayers,
+                  ],
                   addJoins:
                       <
                         T extends TableManagerState<
@@ -35757,7 +37700,28 @@ class $InvoiceItemsTableManager
                         return state;
                       },
                   getPrefetchedDataCallback: (items) async {
-                    return [];
+                    return [
+                      if (negativeStockLayersRefs)
+                        await $_getPrefetchedDataByColumns<
+                          InvoiceItem,
+                          InvoiceItems,
+                          NegativeStockLayer,
+                          NegativeStockLayers
+                        >(
+                          currentTable: table,
+                          referencedTable: $InvoiceItemsReferences
+                              ._negativeStockLayersRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $InvoiceItemsReferences(
+                                db,
+                                table,
+                                p0,
+                              ).negativeStockLayersRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'source_invoice_item_id',
+                          typedResults: items,
+                        ),
+                    ];
                   },
                 );
               },
@@ -35782,6 +37746,7 @@ typedef $InvoiceItemsProcessedTableManager =
         bool productId,
         bool unitId,
         bool originalItemId,
+        bool negativeStockLayersRefs,
       })
     >;
 typedef $InventoryMovementsCreateCompanionBuilder =
@@ -45633,6 +47598,1280 @@ typedef $CustodyTxnsProcessedTableManager =
         bool expenseTypeId,
       })
     >;
+typedef $NegativeStockLayersCreateCompanionBuilder =
+    NegativeStockLayersCompanion Function({
+      Value<int> id,
+      required int productId,
+      Value<int?> sourceInvoiceId,
+      Value<int?> sourceInvoiceItemId,
+      Value<int?> sourceMovementId,
+      required String saleDate,
+      required int originalNegativeQty,
+      required int remainingNegativeQty,
+      Value<int> provisionalUnitCost,
+      Value<int> provisionalTotalCost,
+      Value<int> remainingProvisionalCost,
+      Value<String> costSource,
+      Value<String> status,
+      required String createdAt,
+      Value<int?> createdBy,
+    });
+typedef $NegativeStockLayersUpdateCompanionBuilder =
+    NegativeStockLayersCompanion Function({
+      Value<int> id,
+      Value<int> productId,
+      Value<int?> sourceInvoiceId,
+      Value<int?> sourceInvoiceItemId,
+      Value<int?> sourceMovementId,
+      Value<String> saleDate,
+      Value<int> originalNegativeQty,
+      Value<int> remainingNegativeQty,
+      Value<int> provisionalUnitCost,
+      Value<int> provisionalTotalCost,
+      Value<int> remainingProvisionalCost,
+      Value<String> costSource,
+      Value<String> status,
+      Value<String> createdAt,
+      Value<int?> createdBy,
+    });
+
+final class $NegativeStockLayersReferences
+    extends
+        BaseReferences<_$AppDatabase, NegativeStockLayers, NegativeStockLayer> {
+  $NegativeStockLayersReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static Products _productIdTable(_$AppDatabase db) => db.products.createAlias(
+    'negative_stock_layers__product_id__products__id',
+  );
+
+  $ProductsProcessedTableManager get productId {
+    final $_column = $_itemColumn<int>('product_id')!;
+
+    final manager = $ProductsTableManager(
+      $_db,
+      $_db.products,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_productIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static Invoices _sourceInvoiceIdTable(_$AppDatabase db) => db.invoices
+      .createAlias('negative_stock_layers__source_invoice_id__invoices__id');
+
+  $InvoicesProcessedTableManager? get sourceInvoiceId {
+    final $_column = $_itemColumn<int>('source_invoice_id');
+    if ($_column == null) return null;
+    final manager = $InvoicesTableManager(
+      $_db,
+      $_db.invoices,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_sourceInvoiceIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static InvoiceItems _sourceInvoiceItemIdTable(_$AppDatabase db) =>
+      db.invoiceItems.createAlias(
+        'negative_stock_layers__source_invoice_item_id__invoice_items__id',
+      );
+
+  $InvoiceItemsProcessedTableManager? get sourceInvoiceItemId {
+    final $_column = $_itemColumn<int>('source_invoice_item_id');
+    if ($_column == null) return null;
+    final manager = $InvoiceItemsTableManager(
+      $_db,
+      $_db.invoiceItems,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_sourceInvoiceItemIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static MultiTypedResultKey<
+    NegativeStockSettlements,
+    List<NegativeStockSettlement>
+  >
+  _negativeStockSettlementsRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.negativeStockSettlements,
+        aliasName:
+            'negative_stock_layers__id__negative_stock_settlements__layer_id',
+      );
+
+  $NegativeStockSettlementsProcessedTableManager
+  get negativeStockSettlementsRefs {
+    final manager = $NegativeStockSettlementsTableManager(
+      $_db,
+      $_db.negativeStockSettlements,
+    ).filter((f) => f.layerId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _negativeStockSettlementsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $NegativeStockLayersFilterComposer
+    extends Composer<_$AppDatabase, NegativeStockLayers> {
+  $NegativeStockLayersFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sourceMovementId => $composableBuilder(
+    column: $table.sourceMovementId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get saleDate => $composableBuilder(
+    column: $table.saleDate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get originalNegativeQty => $composableBuilder(
+    column: $table.originalNegativeQty,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get remainingNegativeQty => $composableBuilder(
+    column: $table.remainingNegativeQty,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get provisionalUnitCost => $composableBuilder(
+    column: $table.provisionalUnitCost,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get provisionalTotalCost => $composableBuilder(
+    column: $table.provisionalTotalCost,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get remainingProvisionalCost => $composableBuilder(
+    column: $table.remainingProvisionalCost,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get costSource => $composableBuilder(
+    column: $table.costSource,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdBy => $composableBuilder(
+    column: $table.createdBy,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $ProductsFilterComposer get productId {
+    final $ProductsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.productId,
+      referencedTable: $db.products,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ProductsFilterComposer(
+            $db: $db,
+            $table: $db.products,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $InvoicesFilterComposer get sourceInvoiceId {
+    final $InvoicesFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.sourceInvoiceId,
+      referencedTable: $db.invoices,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoicesFilterComposer(
+            $db: $db,
+            $table: $db.invoices,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $InvoiceItemsFilterComposer get sourceInvoiceItemId {
+    final $InvoiceItemsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.sourceInvoiceItemId,
+      referencedTable: $db.invoiceItems,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoiceItemsFilterComposer(
+            $db: $db,
+            $table: $db.invoiceItems,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<bool> negativeStockSettlementsRefs(
+    Expression<bool> Function($NegativeStockSettlementsFilterComposer f) f,
+  ) {
+    final $NegativeStockSettlementsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.negativeStockSettlements,
+      getReferencedColumn: (t) => t.layerId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $NegativeStockSettlementsFilterComposer(
+            $db: $db,
+            $table: $db.negativeStockSettlements,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $NegativeStockLayersOrderingComposer
+    extends Composer<_$AppDatabase, NegativeStockLayers> {
+  $NegativeStockLayersOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sourceMovementId => $composableBuilder(
+    column: $table.sourceMovementId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get saleDate => $composableBuilder(
+    column: $table.saleDate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get originalNegativeQty => $composableBuilder(
+    column: $table.originalNegativeQty,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get remainingNegativeQty => $composableBuilder(
+    column: $table.remainingNegativeQty,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get provisionalUnitCost => $composableBuilder(
+    column: $table.provisionalUnitCost,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get provisionalTotalCost => $composableBuilder(
+    column: $table.provisionalTotalCost,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get remainingProvisionalCost => $composableBuilder(
+    column: $table.remainingProvisionalCost,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get costSource => $composableBuilder(
+    column: $table.costSource,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdBy => $composableBuilder(
+    column: $table.createdBy,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $ProductsOrderingComposer get productId {
+    final $ProductsOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.productId,
+      referencedTable: $db.products,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ProductsOrderingComposer(
+            $db: $db,
+            $table: $db.products,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $InvoicesOrderingComposer get sourceInvoiceId {
+    final $InvoicesOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.sourceInvoiceId,
+      referencedTable: $db.invoices,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoicesOrderingComposer(
+            $db: $db,
+            $table: $db.invoices,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $InvoiceItemsOrderingComposer get sourceInvoiceItemId {
+    final $InvoiceItemsOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.sourceInvoiceItemId,
+      referencedTable: $db.invoiceItems,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoiceItemsOrderingComposer(
+            $db: $db,
+            $table: $db.invoiceItems,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $NegativeStockLayersAnnotationComposer
+    extends Composer<_$AppDatabase, NegativeStockLayers> {
+  $NegativeStockLayersAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get sourceMovementId => $composableBuilder(
+    column: $table.sourceMovementId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get saleDate =>
+      $composableBuilder(column: $table.saleDate, builder: (column) => column);
+
+  GeneratedColumn<int> get originalNegativeQty => $composableBuilder(
+    column: $table.originalNegativeQty,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get remainingNegativeQty => $composableBuilder(
+    column: $table.remainingNegativeQty,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get provisionalUnitCost => $composableBuilder(
+    column: $table.provisionalUnitCost,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get provisionalTotalCost => $composableBuilder(
+    column: $table.provisionalTotalCost,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get remainingProvisionalCost => $composableBuilder(
+    column: $table.remainingProvisionalCost,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get costSource => $composableBuilder(
+    column: $table.costSource,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get createdBy =>
+      $composableBuilder(column: $table.createdBy, builder: (column) => column);
+
+  $ProductsAnnotationComposer get productId {
+    final $ProductsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.productId,
+      referencedTable: $db.products,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ProductsAnnotationComposer(
+            $db: $db,
+            $table: $db.products,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $InvoicesAnnotationComposer get sourceInvoiceId {
+    final $InvoicesAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.sourceInvoiceId,
+      referencedTable: $db.invoices,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoicesAnnotationComposer(
+            $db: $db,
+            $table: $db.invoices,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $InvoiceItemsAnnotationComposer get sourceInvoiceItemId {
+    final $InvoiceItemsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.sourceInvoiceItemId,
+      referencedTable: $db.invoiceItems,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoiceItemsAnnotationComposer(
+            $db: $db,
+            $table: $db.invoiceItems,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<T> negativeStockSettlementsRefs<T extends Object>(
+    Expression<T> Function($NegativeStockSettlementsAnnotationComposer a) f,
+  ) {
+    final $NegativeStockSettlementsAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.negativeStockSettlements,
+          getReferencedColumn: (t) => t.layerId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $NegativeStockSettlementsAnnotationComposer(
+                $db: $db,
+                $table: $db.negativeStockSettlements,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+}
+
+class $NegativeStockLayersTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          NegativeStockLayers,
+          NegativeStockLayer,
+          $NegativeStockLayersFilterComposer,
+          $NegativeStockLayersOrderingComposer,
+          $NegativeStockLayersAnnotationComposer,
+          $NegativeStockLayersCreateCompanionBuilder,
+          $NegativeStockLayersUpdateCompanionBuilder,
+          (NegativeStockLayer, $NegativeStockLayersReferences),
+          NegativeStockLayer,
+          PrefetchHooks Function({
+            bool productId,
+            bool sourceInvoiceId,
+            bool sourceInvoiceItemId,
+            bool negativeStockSettlementsRefs,
+          })
+        > {
+  $NegativeStockLayersTableManager(_$AppDatabase db, NegativeStockLayers table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $NegativeStockLayersFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $NegativeStockLayersOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $NegativeStockLayersAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> productId = const Value.absent(),
+                Value<int?> sourceInvoiceId = const Value.absent(),
+                Value<int?> sourceInvoiceItemId = const Value.absent(),
+                Value<int?> sourceMovementId = const Value.absent(),
+                Value<String> saleDate = const Value.absent(),
+                Value<int> originalNegativeQty = const Value.absent(),
+                Value<int> remainingNegativeQty = const Value.absent(),
+                Value<int> provisionalUnitCost = const Value.absent(),
+                Value<int> provisionalTotalCost = const Value.absent(),
+                Value<int> remainingProvisionalCost = const Value.absent(),
+                Value<String> costSource = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String> createdAt = const Value.absent(),
+                Value<int?> createdBy = const Value.absent(),
+              }) => NegativeStockLayersCompanion(
+                id: id,
+                productId: productId,
+                sourceInvoiceId: sourceInvoiceId,
+                sourceInvoiceItemId: sourceInvoiceItemId,
+                sourceMovementId: sourceMovementId,
+                saleDate: saleDate,
+                originalNegativeQty: originalNegativeQty,
+                remainingNegativeQty: remainingNegativeQty,
+                provisionalUnitCost: provisionalUnitCost,
+                provisionalTotalCost: provisionalTotalCost,
+                remainingProvisionalCost: remainingProvisionalCost,
+                costSource: costSource,
+                status: status,
+                createdAt: createdAt,
+                createdBy: createdBy,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int productId,
+                Value<int?> sourceInvoiceId = const Value.absent(),
+                Value<int?> sourceInvoiceItemId = const Value.absent(),
+                Value<int?> sourceMovementId = const Value.absent(),
+                required String saleDate,
+                required int originalNegativeQty,
+                required int remainingNegativeQty,
+                Value<int> provisionalUnitCost = const Value.absent(),
+                Value<int> provisionalTotalCost = const Value.absent(),
+                Value<int> remainingProvisionalCost = const Value.absent(),
+                Value<String> costSource = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                required String createdAt,
+                Value<int?> createdBy = const Value.absent(),
+              }) => NegativeStockLayersCompanion.insert(
+                id: id,
+                productId: productId,
+                sourceInvoiceId: sourceInvoiceId,
+                sourceInvoiceItemId: sourceInvoiceItemId,
+                sourceMovementId: sourceMovementId,
+                saleDate: saleDate,
+                originalNegativeQty: originalNegativeQty,
+                remainingNegativeQty: remainingNegativeQty,
+                provisionalUnitCost: provisionalUnitCost,
+                provisionalTotalCost: provisionalTotalCost,
+                remainingProvisionalCost: remainingProvisionalCost,
+                costSource: costSource,
+                status: status,
+                createdAt: createdAt,
+                createdBy: createdBy,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<NegativeStockLayers, NegativeStockLayer>(table),
+                  $NegativeStockLayersReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback:
+              ({
+                productId = false,
+                sourceInvoiceId = false,
+                sourceInvoiceItemId = false,
+                negativeStockSettlementsRefs = false,
+              }) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [
+                    if (negativeStockSettlementsRefs)
+                      db.negativeStockSettlements,
+                  ],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (productId) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.productId,
+                                    referencedTable:
+                                        $NegativeStockLayersReferences
+                                            ._productIdTable(db),
+                                    referencedColumn:
+                                        $NegativeStockLayersReferences
+                                            ._productIdTable(db)
+                                            .id,
+                                  )
+                                  as T;
+                        }
+                        if (sourceInvoiceId) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.sourceInvoiceId,
+                                    referencedTable:
+                                        $NegativeStockLayersReferences
+                                            ._sourceInvoiceIdTable(db),
+                                    referencedColumn:
+                                        $NegativeStockLayersReferences
+                                            ._sourceInvoiceIdTable(db)
+                                            .id,
+                                  )
+                                  as T;
+                        }
+                        if (sourceInvoiceItemId) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.sourceInvoiceItemId,
+                                    referencedTable:
+                                        $NegativeStockLayersReferences
+                                            ._sourceInvoiceItemIdTable(db),
+                                    referencedColumn:
+                                        $NegativeStockLayersReferences
+                                            ._sourceInvoiceItemIdTable(db)
+                                            .id,
+                                  )
+                                  as T;
+                        }
+
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [
+                      if (negativeStockSettlementsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          NegativeStockLayer,
+                          NegativeStockLayers,
+                          NegativeStockSettlement,
+                          NegativeStockSettlements
+                        >(
+                          currentTable: table,
+                          referencedTable: $NegativeStockLayersReferences
+                              ._negativeStockSettlementsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $NegativeStockLayersReferences(
+                                db,
+                                table,
+                                p0,
+                              ).negativeStockSettlementsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'layer_id',
+                          typedResults: items,
+                        ),
+                    ];
+                  },
+                );
+              },
+        ),
+      );
+}
+
+typedef $NegativeStockLayersProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      NegativeStockLayers,
+      NegativeStockLayer,
+      $NegativeStockLayersFilterComposer,
+      $NegativeStockLayersOrderingComposer,
+      $NegativeStockLayersAnnotationComposer,
+      $NegativeStockLayersCreateCompanionBuilder,
+      $NegativeStockLayersUpdateCompanionBuilder,
+      (NegativeStockLayer, $NegativeStockLayersReferences),
+      NegativeStockLayer,
+      PrefetchHooks Function({
+        bool productId,
+        bool sourceInvoiceId,
+        bool sourceInvoiceItemId,
+        bool negativeStockSettlementsRefs,
+      })
+    >;
+typedef $NegativeStockSettlementsCreateCompanionBuilder =
+    NegativeStockSettlementsCompanion Function({
+      Value<int> id,
+      required int layerId,
+      required String inSourceType,
+      required int inSourceId,
+      required int qty,
+      required int provisionalCost,
+      required int actualCost,
+      required int costDiff,
+      Value<int?> journalEntryId,
+      required String settledAt,
+      Value<int?> userId,
+    });
+typedef $NegativeStockSettlementsUpdateCompanionBuilder =
+    NegativeStockSettlementsCompanion Function({
+      Value<int> id,
+      Value<int> layerId,
+      Value<String> inSourceType,
+      Value<int> inSourceId,
+      Value<int> qty,
+      Value<int> provisionalCost,
+      Value<int> actualCost,
+      Value<int> costDiff,
+      Value<int?> journalEntryId,
+      Value<String> settledAt,
+      Value<int?> userId,
+    });
+
+final class $NegativeStockSettlementsReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          NegativeStockSettlements,
+          NegativeStockSettlement
+        > {
+  $NegativeStockSettlementsReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static NegativeStockLayers _layerIdTable(_$AppDatabase db) =>
+      db.negativeStockLayers.createAlias(
+        'negative_stock_settlements__layer_id__negative_stock_layers__id',
+      );
+
+  $NegativeStockLayersProcessedTableManager get layerId {
+    final $_column = $_itemColumn<int>('layer_id')!;
+
+    final manager = $NegativeStockLayersTableManager(
+      $_db,
+      $_db.negativeStockLayers,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_layerIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $NegativeStockSettlementsFilterComposer
+    extends Composer<_$AppDatabase, NegativeStockSettlements> {
+  $NegativeStockSettlementsFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get inSourceType => $composableBuilder(
+    column: $table.inSourceType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get inSourceId => $composableBuilder(
+    column: $table.inSourceId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get qty => $composableBuilder(
+    column: $table.qty,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get provisionalCost => $composableBuilder(
+    column: $table.provisionalCost,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get actualCost => $composableBuilder(
+    column: $table.actualCost,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get costDiff => $composableBuilder(
+    column: $table.costDiff,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get journalEntryId => $composableBuilder(
+    column: $table.journalEntryId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get settledAt => $composableBuilder(
+    column: $table.settledAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $NegativeStockLayersFilterComposer get layerId {
+    final $NegativeStockLayersFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.layerId,
+      referencedTable: $db.negativeStockLayers,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $NegativeStockLayersFilterComposer(
+            $db: $db,
+            $table: $db.negativeStockLayers,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $NegativeStockSettlementsOrderingComposer
+    extends Composer<_$AppDatabase, NegativeStockSettlements> {
+  $NegativeStockSettlementsOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get inSourceType => $composableBuilder(
+    column: $table.inSourceType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get inSourceId => $composableBuilder(
+    column: $table.inSourceId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get qty => $composableBuilder(
+    column: $table.qty,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get provisionalCost => $composableBuilder(
+    column: $table.provisionalCost,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get actualCost => $composableBuilder(
+    column: $table.actualCost,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get costDiff => $composableBuilder(
+    column: $table.costDiff,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get journalEntryId => $composableBuilder(
+    column: $table.journalEntryId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get settledAt => $composableBuilder(
+    column: $table.settledAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $NegativeStockLayersOrderingComposer get layerId {
+    final $NegativeStockLayersOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.layerId,
+      referencedTable: $db.negativeStockLayers,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $NegativeStockLayersOrderingComposer(
+            $db: $db,
+            $table: $db.negativeStockLayers,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $NegativeStockSettlementsAnnotationComposer
+    extends Composer<_$AppDatabase, NegativeStockSettlements> {
+  $NegativeStockSettlementsAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get inSourceType => $composableBuilder(
+    column: $table.inSourceType,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get inSourceId => $composableBuilder(
+    column: $table.inSourceId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get qty =>
+      $composableBuilder(column: $table.qty, builder: (column) => column);
+
+  GeneratedColumn<int> get provisionalCost => $composableBuilder(
+    column: $table.provisionalCost,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get actualCost => $composableBuilder(
+    column: $table.actualCost,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get costDiff =>
+      $composableBuilder(column: $table.costDiff, builder: (column) => column);
+
+  GeneratedColumn<int> get journalEntryId => $composableBuilder(
+    column: $table.journalEntryId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get settledAt =>
+      $composableBuilder(column: $table.settledAt, builder: (column) => column);
+
+  GeneratedColumn<int> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  $NegativeStockLayersAnnotationComposer get layerId {
+    final $NegativeStockLayersAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.layerId,
+      referencedTable: $db.negativeStockLayers,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $NegativeStockLayersAnnotationComposer(
+            $db: $db,
+            $table: $db.negativeStockLayers,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $NegativeStockSettlementsTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          NegativeStockSettlements,
+          NegativeStockSettlement,
+          $NegativeStockSettlementsFilterComposer,
+          $NegativeStockSettlementsOrderingComposer,
+          $NegativeStockSettlementsAnnotationComposer,
+          $NegativeStockSettlementsCreateCompanionBuilder,
+          $NegativeStockSettlementsUpdateCompanionBuilder,
+          (NegativeStockSettlement, $NegativeStockSettlementsReferences),
+          NegativeStockSettlement,
+          PrefetchHooks Function({bool layerId})
+        > {
+  $NegativeStockSettlementsTableManager(
+    _$AppDatabase db,
+    NegativeStockSettlements table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $NegativeStockSettlementsFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $NegativeStockSettlementsOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $NegativeStockSettlementsAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> layerId = const Value.absent(),
+                Value<String> inSourceType = const Value.absent(),
+                Value<int> inSourceId = const Value.absent(),
+                Value<int> qty = const Value.absent(),
+                Value<int> provisionalCost = const Value.absent(),
+                Value<int> actualCost = const Value.absent(),
+                Value<int> costDiff = const Value.absent(),
+                Value<int?> journalEntryId = const Value.absent(),
+                Value<String> settledAt = const Value.absent(),
+                Value<int?> userId = const Value.absent(),
+              }) => NegativeStockSettlementsCompanion(
+                id: id,
+                layerId: layerId,
+                inSourceType: inSourceType,
+                inSourceId: inSourceId,
+                qty: qty,
+                provisionalCost: provisionalCost,
+                actualCost: actualCost,
+                costDiff: costDiff,
+                journalEntryId: journalEntryId,
+                settledAt: settledAt,
+                userId: userId,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int layerId,
+                required String inSourceType,
+                required int inSourceId,
+                required int qty,
+                required int provisionalCost,
+                required int actualCost,
+                required int costDiff,
+                Value<int?> journalEntryId = const Value.absent(),
+                required String settledAt,
+                Value<int?> userId = const Value.absent(),
+              }) => NegativeStockSettlementsCompanion.insert(
+                id: id,
+                layerId: layerId,
+                inSourceType: inSourceType,
+                inSourceId: inSourceId,
+                qty: qty,
+                provisionalCost: provisionalCost,
+                actualCost: actualCost,
+                costDiff: costDiff,
+                journalEntryId: journalEntryId,
+                settledAt: settledAt,
+                userId: userId,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    NegativeStockSettlements,
+                    NegativeStockSettlement
+                  >(table),
+                  $NegativeStockSettlementsReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({layerId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (layerId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.layerId,
+                                referencedTable:
+                                    $NegativeStockSettlementsReferences
+                                        ._layerIdTable(db),
+                                referencedColumn:
+                                    $NegativeStockSettlementsReferences
+                                        ._layerIdTable(db)
+                                        .id,
+                              )
+                              as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $NegativeStockSettlementsProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      NegativeStockSettlements,
+      NegativeStockSettlement,
+      $NegativeStockSettlementsFilterComposer,
+      $NegativeStockSettlementsOrderingComposer,
+      $NegativeStockSettlementsAnnotationComposer,
+      $NegativeStockSettlementsCreateCompanionBuilder,
+      $NegativeStockSettlementsUpdateCompanionBuilder,
+      (NegativeStockSettlement, $NegativeStockSettlementsReferences),
+      NegativeStockSettlement,
+      PrefetchHooks Function({bool layerId})
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -45712,4 +48951,8 @@ class $AppDatabaseManager {
       $EquipmentRentalsTableManager(_db, _db.equipmentRentals);
   $CustodyTxnsTableManager get custodyTxns =>
       $CustodyTxnsTableManager(_db, _db.custodyTxns);
+  $NegativeStockLayersTableManager get negativeStockLayers =>
+      $NegativeStockLayersTableManager(_db, _db.negativeStockLayers);
+  $NegativeStockSettlementsTableManager get negativeStockSettlements =>
+      $NegativeStockSettlementsTableManager(_db, _db.negativeStockSettlements);
 }

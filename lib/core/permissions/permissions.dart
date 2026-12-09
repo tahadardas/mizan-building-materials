@@ -26,10 +26,11 @@ class Perm {
   static const extras = <String, String>{
     'cost.view': 'الاطلاع على التكلفة',
     'profit.view': 'الاطلاع على الأرباح',
-    'stock.negative': 'السماح بالمخزون السالب',
+    'stock.negative': 'تغيير إعداد البيع بالسالب',
     'period.close': 'إغلاق الفترات المالية',
     'reports.financial': 'التقارير المالية',
     'units.approve': 'اعتماد معاملات تحويل الوحدات',
+    'stock.sell_negative': 'البيع والإخراج بالسالب',
     'treasury.receipt': 'الصندوق: سند قبض',
     'treasury.payment': 'الصندوق: سند دفع لمورد',
     'treasury.expense': 'الصندوق: سند مصروف',

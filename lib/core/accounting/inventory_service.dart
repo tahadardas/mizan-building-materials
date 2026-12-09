@@ -4,6 +4,17 @@ import '../fixed.dart';
 import 'accounting_service.dart';
 
 /// Unit conversion + stock movements (moving weighted average cost).
+/// Thrown when stock would go negative for a product that has no reliable
+/// historical cost: an authorized user must supply an estimated unit cost.
+class NeedEstimatedCost extends AppException {
+  NeedEstimatedCost(this.productId, this.productName)
+    : super(
+        'لا توجد تكلفة سابقة للمادة $productName؛ أدخل تكلفة تقديرية للبيع بالسالب',
+      );
+  final int productId;
+  final String productName;
+}
+
 class InventoryService {
   InventoryService(this.db, this.acc);
   final AppDatabase db;
@@ -46,7 +57,7 @@ class InventoryService {
     final b = await balance(productId);
     if (b.qty > 0) return Fx.mulDiv(b.value, Fx.qScale, b.qty);
     final r = await db.q1(
-      "SELECT unit_cost_base FROM inventory_movements WHERE product_id=? AND qty_base>0 ORDER BY id DESC LIMIT 1",
+      "SELECT unit_cost_base FROM inventory_movements WHERE product_id=? AND qty_base>0 AND value_base>0 AND type IN ('purchase','opening','sale_return','count_gain') ORDER BY id DESC LIMIT 1",
       [productId],
     );
     return (r?['unit_cost_base'] as int?) ?? 0;
@@ -66,6 +77,10 @@ class InventoryService {
     required int sourceId,
     String? docNo,
     String? notes,
+    bool allowNegative = false,
+    int? estUnitCost,
+    void Function(int uncoveredQty, int uncoveredCost, String costSource)?
+    onUncovered,
   }) async {
     if (qtyBase == 0) throw AppException('كمية صفرية');
     final b = await balance(productId);
@@ -73,7 +88,7 @@ class InventoryService {
         qtyBase < 0 &&
         costOverrideValue == null &&
         type == 'sale' &&
-        await acc.setting('allow_negative_stock', '0') == '1';
+        allowNegative;
     int value;
     if (qtyBase > 0) {
       value = valueBase ?? 0;
@@ -82,13 +97,24 @@ class InventoryService {
       if (costOverrideValue != null) {
         value = costOverrideValue;
       } else if (allowNeg && out > b.qty) {
-        // Covered part at the running average; the uncovered part at the
-        // last known cost, so the balance goes negative with matching value.
+        // Covered part at the running average; the uncovered part at the last
+        // reliable cost (or an authorized estimate) as a PROVISIONAL cost.
         final covered = b.qty > 0 ? b.qty : 0;
-        final last = await avgCost(productId);
-        value =
-            (covered > 0 ? b.value : 0) +
-            Fx.mulDiv(last, out - covered, Fx.qScale);
+        var last = await avgCost(productId);
+        var src = 'last_cost';
+        if (last <= 0) {
+          if (estUnitCost == null || estUnitCost <= 0) {
+            final p = await db.q1('SELECT name FROM products WHERE id=?', [
+              productId,
+            ]);
+            throw NeedEstimatedCost(productId, '${p?['name']}');
+          }
+          last = estUnitCost;
+          src = 'estimated';
+        }
+        final unc = Fx.mulDiv(last, out - covered, Fx.qScale);
+        value = (covered > 0 ? b.value : 0) + unc;
+        onUncovered?.call(out - covered, unc, src);
       } else if (b.qty > 0 && out >= b.qty) {
         value = b.value; // clears residual rounding
       } else {
@@ -96,7 +122,7 @@ class InventoryService {
       }
     }
     final newQty = b.qty + qtyBase;
-    if (newQty < 0 && !allowNeg) {
+    if (qtyBase < 0 && newQty < 0 && !allowNeg) {
       final p = await db.q1('SELECT name FROM products WHERE id=?', [
         productId,
       ]);
@@ -152,6 +178,39 @@ class InventoryService {
       ],
     );
     return value;
+  }
+
+  /// Value-only movement (quantity 0) used exclusively by the negative-stock
+  /// cost reconciliation. Not reachable from regular screens.
+  Future<void> adjustValue({
+    required int productId,
+    required String date,
+    required int delta,
+    required String sourceType,
+    required int sourceId,
+    String? docNo,
+    String? notes,
+  }) async {
+    if (delta == 0) return;
+    final b = await balance(productId);
+    await db.ins(
+      'INSERT INTO stock_balances(product_id,qty,value_base) VALUES(?,?,?) ON CONFLICT(product_id) DO UPDATE SET value_base=excluded.value_base',
+      [productId, b.qty, b.value + delta],
+    );
+    await db.ins(
+      "INSERT INTO inventory_movements(product_id,date,type,qty_base,unit_cost_base,value_base,source_type,source_id,doc_no,notes,user_id,ts) VALUES(?,?,'cost_adjustment',0,0,?,?,?,?,?,?,?)",
+      [
+        productId,
+        date,
+        delta,
+        sourceType,
+        sourceId,
+        docNo,
+        notes,
+        acc.userId,
+        DateTime.now().toIso8601String(),
+      ],
+    );
   }
 
   /// Mirror every movement of a source document (document cancellation).

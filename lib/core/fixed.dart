@@ -17,6 +17,40 @@ class Fx {
     return _fit(_divRound(n, d));
   }
 
+  /// Splits [total] over [weights] with the Largest Remainder Method: the parts
+  /// always sum to [total] exactly and none is negative when total >= 0.
+  static List<int> largestRemainder(int total, List<int> weights) {
+    final n = weights.length;
+    if (n == 0) return [];
+    final sum = weights.fold<BigInt>(BigInt.zero, (a, b) => a + BigInt.from(b));
+    if (sum == BigInt.zero || total <= 0) {
+      final out = List<int>.filled(n, 0);
+      out[n - 1] = total;
+      return out;
+    }
+    final t = BigInt.from(total);
+    final base = <int>[];
+    final rem = <BigInt>[];
+    var used = 0;
+    for (final w in weights) {
+      final num = t * BigInt.from(w);
+      final q = (num ~/ sum).toInt();
+      base.add(q);
+      rem.add(num % sum);
+      used += q;
+    }
+    var left = total - used;
+    final order = List<int>.generate(n, (i) => i)
+      ..sort((a, b) {
+        final c = rem[b].compareTo(rem[a]);
+        return c != 0 ? c : a.compareTo(b);
+      });
+    for (var k = 0; left > 0 && k < n; k++, left--) {
+      base[order[k]]++;
+    }
+    return base;
+  }
+
   static final BigInt _max = BigInt.parse('9223372036854775807');
   static final BigInt _min = BigInt.parse('-9223372036854775808');
 

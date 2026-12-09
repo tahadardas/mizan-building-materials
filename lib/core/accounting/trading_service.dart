@@ -5,6 +5,7 @@ import '../fixed.dart';
 import '../permissions/permissions.dart';
 import 'accounting_service.dart';
 import 'inventory_service.dart';
+import 'negative_stock_service.dart';
 
 class ItemInput {
   ItemInput({
@@ -13,7 +14,9 @@ class ItemInput {
     required this.qty,
     required this.unitPrice,
     this.originalItemId,
+    this.estUnitCost,
   });
+  final int? estUnitCost; // authorized estimate when no prior cost exists
   final int productId, unitId;
   final int qty; // scaled 1e4, in the transaction unit
   final int unitPrice; // scaled 1e4
@@ -90,10 +93,11 @@ class InvoiceInput {
 }
 
 class TradingService {
-  TradingService(this.db, this.acc, this.inv, this.session);
+  TradingService(this.db, this.acc, this.inv, this.neg, this.session);
   final AppDatabase db;
   final AccountingService acc;
   final InventoryService inv;
+  final NegativeStockService neg;
   final Session? Function() session;
 
   String _mod(String t) => t.startsWith('sale') ? 'sales' : 'purchases';
@@ -464,7 +468,7 @@ class TradingService {
     );
     for (final l in lines) {
       await db.ins(
-        'INSERT INTO invoice_items(invoice_id,product_id,unit_id,qty,factor,qty_base,unit_price,line_total,original_item_id,alloc_discount) VALUES(?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO invoice_items(invoice_id,product_id,unit_id,qty,factor,qty_base,unit_price,line_total,original_item_id,alloc_discount,est_unit_cost) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
         [
           id,
           l.it.productId,
@@ -476,6 +480,7 @@ class TradingService {
           l.lt,
           l.it.originalItemId,
           l.disc,
+          l.it.estUnitCost,
         ],
       );
     }
@@ -664,6 +669,15 @@ class TradingService {
     for (var k = 0; k < items.length; k++) {
       final it = items[k];
       final qb = it['qty_base'] as int;
+      await neg.settle(
+        productId: it['product_id'] as int,
+        qtyIn: qb,
+        actualValue: shares[k],
+        date: date,
+        inSourceType: 'invoice',
+        inSourceId: id,
+        docNo: 'ش-$no',
+      );
       await inv.move(
         productId: it['product_id'] as int,
         date: date,
@@ -712,8 +726,13 @@ class TradingService {
     final contact = h['contact_id'] as int?, cashbox = h['cashbox_id'] as int?;
     final base = await acc.baseCurrency();
     var cogs = 0;
+    final negOk =
+        await acc.setting('allow_negative_stock', '0') == '1' &&
+        session().allows('stock.sell_negative');
     for (final it in items) {
       final qb = it['qty_base'] as int;
+      int? uncQty, uncCost;
+      var uncSrc = 'last_cost';
       final cost = await inv.move(
         productId: it['product_id'] as int,
         date: date,
@@ -722,7 +741,25 @@ class TradingService {
         sourceType: 'invoice',
         sourceId: id,
         docNo: 'ب-$no',
+        allowNegative: negOk,
+        estUnitCost: it['est_unit_cost'] as int?,
+        onUncovered: (q, c, src) {
+          uncQty = q;
+          uncCost = c;
+          uncSrc = src;
+        },
       );
+      if (uncQty != null && uncQty! > 0) {
+        await neg.openLayer(
+          productId: it['product_id'] as int,
+          invoiceId: id,
+          itemId: it['id'] as int,
+          date: date,
+          qty: uncQty!,
+          cost: uncCost!,
+          source: uncSrc,
+        );
+      }
       cogs += cost;
       await db.upd(
         'UPDATE invoice_items SET unit_cost_base=?, cost_value=? WHERE id=?',
@@ -779,15 +816,6 @@ class TradingService {
     return o;
   }
 
-  /// Cost of the returned quantity from the ACTUAL movement value of the
-  /// original item (falls back to unit cost for legacy rows).
-  int _returnCost(DRow oi, int qb) {
-    final cv = oi['cost_value'] as int? ?? 0;
-    final oq = oi['qty_base'] as int;
-    if (cv > 0 && oq > 0) return qb == oq ? cv : Fx.mulDiv(cv, qb, oq);
-    return Fx.mulDiv(oi['unit_cost_base'] as int, qb, Fx.qScale);
-  }
-
   Future<DRow> _origItem(DRow it, int origInvoice) async {
     final oi = await db.q1(
       'SELECT * FROM invoice_items WHERE id=? AND invoice_id=?',
@@ -815,7 +843,11 @@ class TradingService {
     for (final it in items) {
       final oi = await _origItem(it, o['id'] as int);
       final qb = it['qty_base'] as int;
-      final c = _returnCost(oi, qb);
+      final c = await neg.returnCost(oi, qb);
+      await db.upd('UPDATE invoice_items SET cost_value=? WHERE id=?', [
+        c,
+        it['id'],
+      ]);
       await inv.move(
         productId: it['product_id'] as int,
         date: date,
@@ -884,7 +916,11 @@ class TradingService {
     for (final it in items) {
       final oi = await _origItem(it, o['id'] as int);
       final qb = it['qty_base'] as int;
-      final c = _returnCost(oi, qb);
+      final c = await neg.returnCost(oi, qb);
+      await db.upd('UPDATE invoice_items SET cost_value=? WHERE id=?', [
+        c,
+        it['id'],
+      ]);
       final used = await inv.move(
         productId: it['product_id'] as int,
         date: date,
@@ -960,6 +996,9 @@ class TradingService {
             'لا يمكن إلغاء فاتورة لها مرتجعات مرحلة. ألغِ المرتجعات أولاً',
           );
         final today = DateTime.now().toIso8601String().substring(0, 10);
+        if (h['doc_type'] == 'purchase')
+          await neg.guardReceiptCancel('invoice', id);
+        if (h['doc_type'] == 'sale') await neg.onSaleCancel(id);
         await inv.reverseSource('invoice', id, today);
         await acc.reverse(
           'invoice',

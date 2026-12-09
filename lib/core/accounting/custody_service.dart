@@ -3,6 +3,7 @@ import '../fixed.dart';
 import '../permissions/permissions.dart';
 import 'accounting_service.dart';
 import 'inventory_service.dart';
+import 'negative_stock_service.dart';
 
 /// One expense reported by an employee against his custody.
 class CustodyExpense {
@@ -39,10 +40,11 @@ class CustodyExpense {
 /// return (Dr cashbox / Cr 1310), reimburse (Dr 1310 / Cr cashbox, when the
 /// employee spent more than he received).
 class CustodyService {
-  CustodyService(this.db, this.acc, this.inv, this.session);
+  CustodyService(this.db, this.acc, this.inv, this.neg, this.session);
   final AppDatabase db;
   final AccountingService acc;
   final InventoryService inv;
+  final NegativeStockService neg;
   final Session? Function() session;
 
   static const labels = {
@@ -244,6 +246,15 @@ class CustodyService {
         null,
         null,
         memo,
+      );
+      await neg.settle(
+        productId: e.productId!,
+        qtyIn: qtyBase,
+        actualValue: base,
+        date: date,
+        inSourceType: 'custody',
+        inSourceId: id,
+        docNo: 'عهدة',
       );
       await inv.move(
         productId: e.productId!,
@@ -507,7 +518,10 @@ class CustodyService {
         "SELECT COUNT(*) FROM inventory_movements WHERE source_type='custody' AND source_id=?",
         [id],
       );
-      if (hasStock > 0) await inv.reverseSource('custody', id, today);
+      if (hasStock > 0) {
+        await neg.guardReceiptCancel('custody', id);
+        await inv.reverseSource('custody', id, today);
+      }
       await acc.reverse(
         'custody',
         id,

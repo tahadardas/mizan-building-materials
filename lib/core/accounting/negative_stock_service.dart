@@ -1,0 +1,252 @@
+import '../database/app_database.dart';
+import '../fixed.dart';
+import 'accounting_service.dart';
+import 'inventory_service.dart';
+
+/// Negative-stock costing: a sale above the available balance opens a layer
+/// (provisional cost). Incoming stock settles layers oldest-first (FIFO order
+/// for settlement only; valuation stays moving average) and the cost difference
+/// is posted as a value-only movement + a 5100/1100 journal entry.
+class NegativeStockService {
+  NegativeStockService(this.db, this.acc, this.inv);
+  final AppDatabase db;
+  final AccountingService acc;
+  final InventoryService inv;
+
+  Future<int> openLayer({
+    required int productId,
+    required int invoiceId,
+    required int itemId,
+    required String date,
+    required int qty,
+    required int cost,
+    required String source,
+  }) => db.ins(
+    "INSERT INTO negative_stock_layers(product_id,source_invoice_id,source_invoice_item_id,sale_date,original_negative_qty,remaining_negative_qty,provisional_unit_cost,provisional_total_cost,remaining_provisional_cost,cost_source,status,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,'open',?,?)",
+    [
+      productId,
+      invoiceId,
+      itemId,
+      date,
+      qty,
+      qty,
+      Fx.mulDiv(cost, Fx.qScale, qty),
+      cost,
+      cost,
+      source,
+      DateTime.now().toIso8601String(),
+      acc.userId,
+    ],
+  );
+
+  Future<int> openQty(int productId) => db.scalarInt(
+    "SELECT COALESCE(SUM(remaining_negative_qty),0) FROM negative_stock_layers WHERE product_id=? AND status IN ('open','partial')",
+    [productId],
+  );
+
+  /// Called BEFORE the incoming movement is posted. [qtyIn]/[actualValue] are
+  /// the base-unit quantity and the actual (post-discount, incl. inbound
+  /// freight) base-currency value of the receipt.
+  Future<void> settle({
+    required int productId,
+    required int qtyIn,
+    required int actualValue,
+    required String date,
+    required String inSourceType,
+    required int inSourceId,
+    String? docNo,
+  }) async {
+    if (qtyIn <= 0) return;
+    final layers = await db.q(
+      "SELECT * FROM negative_stock_layers WHERE product_id=? AND status IN ('open','partial') ORDER BY sale_date,id",
+      [productId],
+    );
+    if (layers.isEmpty) return;
+    final totalOpen = layers.fold<int>(
+      0,
+      (a, l) => a + (l['remaining_negative_qty'] as int),
+    );
+    final covered = qtyIn < totalOpen ? qtyIn : totalOpen;
+    if (covered <= 0) return;
+    final actualCovered = covered == qtyIn
+        ? actualValue
+        : Fx.mulDiv(actualValue, covered, qtyIn);
+    // consume layers oldest first
+    final takes = <(DRow, int)>[];
+    var left = covered;
+    for (final l in layers) {
+      if (left <= 0) break;
+      final q = (l['remaining_negative_qty'] as int) < left
+          ? l['remaining_negative_qty'] as int
+          : left;
+      takes.add((l, q));
+      left -= q;
+    }
+    final actuals = Fx.largestRemainder(actualCovered, [
+      for (final t in takes) t.$2,
+    ]);
+    var diffSum = 0;
+    final rows = <(int, int)>[]; // (settlementId, diff)
+    for (var k = 0; k < takes.length; k++) {
+      final l = takes[k].$1, q = takes[k].$2;
+      final rem = l['remaining_negative_qty'] as int;
+      final remProv = l['remaining_provisional_cost'] as int;
+      final prov = q == rem ? remProv : Fx.mulDiv(remProv, q, rem);
+      final diff = actuals[k] - prov;
+      diffSum += diff;
+      final dup = await db.scalarInt(
+        'SELECT COUNT(*) FROM negative_stock_settlements WHERE layer_id=? AND in_source_type=? AND in_source_id=?',
+        [l['id'], inSourceType, inSourceId],
+      );
+      if (dup > 0)
+        throw AppException('هذه الحركة سوّت الطبقة السالبة نفسها مسبقاً');
+      final sid = await db.ins(
+        'INSERT INTO negative_stock_settlements(layer_id,in_source_type,in_source_id,qty,provisional_cost,actual_cost,cost_diff,settled_at,user_id) VALUES(?,?,?,?,?,?,?,?,?)',
+        [
+          l['id'],
+          inSourceType,
+          inSourceId,
+          q,
+          prov,
+          actuals[k],
+          diff,
+          DateTime.now().toIso8601String(),
+          acc.userId,
+        ],
+      );
+      rows.add((sid, diff));
+      final newRem = rem - q;
+      await db.upd(
+        'UPDATE negative_stock_layers SET remaining_negative_qty=?, remaining_provisional_cost=?, status=? WHERE id=?',
+        [newRem, remProv - prov, newRem == 0 ? 'settled' : 'partial', l['id']],
+      );
+      // analytic profitability: the sold item now carries its actual cost
+      if (l['source_invoice_item_id'] != null) {
+        await db.upd(
+          'UPDATE invoice_items SET cost_value=cost_value+? WHERE id=?',
+          [diff, l['source_invoice_item_id']],
+        );
+      }
+    }
+    if (diffSum == 0) return;
+    // value-only movement (reprices the negative quantity to the actual cost)
+    await inv.adjustValue(
+      productId: productId,
+      date: date,
+      delta: -diffSum,
+      sourceType: 'neg_settle',
+      sourceId: rows.first.$1,
+      docNo: docNo,
+      notes: 'تسوية تكلفة مخزون سالب',
+    );
+    final base = await acc.baseCurrency();
+    final amt = diffSum.abs();
+    final jid = await acc.post(
+      date: date,
+      sourceType: 'neg_settle',
+      sourceId: rows.first.$1,
+      description: 'تسوية تكلفة مخزون سالب ${docNo ?? ''}',
+      lines: diffSum > 0
+          ? [
+              JLine.dr('5100', amt, currency: base),
+              JLine.cr('1100', amt, currency: base),
+            ]
+          : [
+              JLine.dr('1100', amt, currency: base),
+              JLine.cr('5100', amt, currency: base),
+            ],
+    );
+    for (final r in rows) {
+      await db.upd(
+        'UPDATE negative_stock_settlements SET journal_entry_id=? WHERE id=?',
+        [jid, r.$1],
+      );
+    }
+  }
+
+  /// Sale return: the units first cancel the item's own open layer.
+  /// Returns the base cost of the returned units using the documented order:
+  /// (1) open layer remainder at its provisional unit cost, (2) the rest at the
+  /// remaining effective cost of the item. The last return takes the exact
+  /// remainder, so total returned cost never exceeds the actual cost.
+  Future<int> returnCost(DRow oi, int qb) async {
+    final itemId = oi['id'] as int;
+    final oq = oi['qty_base'] as int;
+    var cv = oi['cost_value'] as int? ?? 0;
+    if (cv <= 0) cv = Fx.mulDiv(oi['unit_cost_base'] as int, oq, Fx.qScale);
+    final prior = await db.q1(
+      "SELECT COALESCE(SUM(ii.qty_base),0) q, COALESCE(SUM(ii.cost_value),0) c FROM invoice_items ii JOIN invoices v ON v.id=ii.invoice_id WHERE ii.original_item_id=? AND v.status='posted' AND v.doc_type IN ('sale_return','purchase_return')",
+      [itemId],
+    );
+    final remQty = oq - (prior!['q'] as int);
+    final remCost = cv - (prior['c'] as int);
+    if (qb > remQty) throw AppException('كمية المرتجع تتجاوز المتبقي');
+    final layer = await db.q1(
+      "SELECT * FROM negative_stock_layers WHERE source_invoice_item_id=? AND status IN ('open','partial')",
+      [itemId],
+    );
+    var openQ = 0, openC = 0;
+    if (layer != null) {
+      openQ = layer['remaining_negative_qty'] as int;
+      openC = layer['remaining_provisional_cost'] as int;
+    }
+    final r1 = qb < openQ ? qb : openQ;
+    final c1 = r1 == 0
+        ? 0
+        : (r1 == openQ ? openC : Fx.mulDiv(openC, r1, openQ));
+    final r2 = qb - r1;
+    final restQ = remQty - openQ, restC = remCost - openC;
+    final c2 = r2 == 0
+        ? 0
+        : (r2 == restQ ? restC : Fx.mulDiv(restC, r2, restQ <= 0 ? 1 : restQ));
+    if (layer != null && r1 > 0) {
+      final newRem = openQ - r1;
+      await db.upd(
+        'UPDATE negative_stock_layers SET remaining_negative_qty=?, remaining_provisional_cost=?, status=? WHERE id=?',
+        [
+          newRem,
+          openC - c1,
+          newRem == 0 ? 'cancelled' : 'partial',
+          layer['id'],
+        ],
+      );
+    }
+    final c = c1 + c2;
+    return c < 0 ? 0 : c;
+  }
+
+  /// A sale being cancelled: allowed only while its layers are untouched.
+  Future<void> onSaleCancel(int invoiceId) async {
+    final ls = await db.q(
+      "SELECT * FROM negative_stock_layers WHERE source_invoice_id=? AND status<>'cancelled'",
+      [invoiceId],
+    );
+    for (final l in ls) {
+      if (l['remaining_negative_qty'] != l['original_negative_qty'] ||
+          l['status'] != 'open') {
+        throw AppException(
+          'لا يمكن إلغاء هذه الفاتورة: كميتها المباعة بالسالب سُوّيت تكلفتها أو أُرجع جزء منها. أنشئ مرتجعاً أو مستند تصحيح.',
+        );
+      }
+    }
+    for (final l in ls) {
+      await db.upd(
+        "UPDATE negative_stock_layers SET status='cancelled', remaining_negative_qty=0, remaining_provisional_cost=0 WHERE id=?",
+        [l['id']],
+      );
+    }
+  }
+
+  /// A receipt being cancelled must not have settled negative layers.
+  Future<void> guardReceiptCancel(String sourceType, int sourceId) async {
+    final n = await db.scalarInt(
+      'SELECT COUNT(*) FROM negative_stock_settlements WHERE in_source_type=? AND in_source_id=?',
+      [sourceType, sourceId],
+    );
+    if (n > 0) {
+      throw AppException(
+        'لا يمكن إلغاء هذا المستند: غطّى كميات مباعة بالسالب وسُوّيت تكلفتها. أنشئ مرتجعاً أو مستند تصحيح.',
+      );
+    }
+  }
+}
