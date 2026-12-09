@@ -106,7 +106,10 @@ class _S extends ConsumerState<VoucherDialog> {
   bool get isDebt => type == 'receipt' || type == 'payment';
 
   Future<void> _setRate(TextEditingController c, String cur) async {
-    final r = await ref.read(servicesProvider).currency.latestRate(cur);
+    final r = await ref
+        .read(servicesProvider)
+        .currency
+        .rateOn(cur, date.text.length == 10 ? date.text : today());
     c.text = r == null
         ? ''
         : Fx.fmt(r, Fx.rScale, trim: true).replaceAll(',', '');
@@ -248,7 +251,13 @@ class _S extends ConsumerState<VoucherDialog> {
                                     ),
                                   ),
                                   gap(),
-                                  Expanded(child: DateF(date, 'التاريخ')),
+                                  Expanded(
+                                    child: DateF(
+                                      date,
+                                      'التاريخ',
+                                      onChanged: _boxChanged,
+                                    ),
+                                  ),
                                 ],
                               ),
                               gap(),

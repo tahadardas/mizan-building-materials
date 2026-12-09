@@ -118,6 +118,51 @@ class AccountingService {
     );
   }
 
+  /// Closes every period up to [through]. Refuses when drafts, a missing
+  /// cash closing, or an unbalanced ledger would make the closed period
+  /// untrustworthy.
+  Future<void> closePeriod(String through) async {
+    session().need('period.close');
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(through)) {
+      throw AppException('تاريخ غير صالح');
+    }
+    final cur = await setting('closed_through');
+    if (cur.isNotEmpty && through.compareTo(cur) < 0) {
+      throw AppException('لا يمكن إعادة فتح فترة مغلقة من هنا');
+    }
+    if (through.compareTo(DateTime.now().toIso8601String().substring(0, 10)) >
+        0) {
+      throw AppException('لا يمكن إغلاق فترة في المستقبل');
+    }
+    final drafts = await db.scalarInt(
+      "SELECT COUNT(*) FROM invoices WHERE status='draft' AND date<=?",
+      [through],
+    );
+    if (drafts > 0) {
+      throw AppException(
+        'توجد $drafts فواتير مسودة حتى $through؛ رحّلها أو احذفها أولاً',
+      );
+    }
+    final unbalanced = await db.scalarInt(
+      'SELECT COUNT(*) FROM (SELECT entry_id FROM journal_lines GROUP BY entry_id HAVING SUM(debit_base)<>SUM(credit_base))',
+    );
+    if (unbalanced > 0)
+      throw AppException(
+        'يوجد $unbalanced قيود غير متوازنة؛ شغّل فحص سلامة النظام',
+      );
+    final negOpen = await db.scalarInt(
+      "SELECT COUNT(*) FROM negative_stock_layers WHERE status IN ('open','partial') AND sale_date<=?",
+      [through],
+    );
+    if (negOpen > 0) {
+      throw AppException(
+        'توجد $negOpen مبيعات بالسالب غير مسوّاة حتى $through؛ سجّل الشراء المقابل أولاً',
+      );
+    }
+    await setSetting('closed_through', through);
+    await audit('close_period', 'settings', through);
+  }
+
   Future<void> checkPeriodOpen(String date) async {
     final closed = await setting('closed_through');
     if (closed.isNotEmpty && date.compareTo(closed) <= 0) {

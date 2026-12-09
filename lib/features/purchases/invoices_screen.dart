@@ -5,6 +5,7 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/doc_preview.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
+import '../reports/doc_opener.dart';
 import '../sales/invoice_dialog.dart';
 import '../sales/invoice_doc.dart';
 
@@ -48,92 +49,8 @@ class _S extends ConsumerState<InvoicesScreen> {
   }
 
   Future<void> _view(DRow r) async {
-    final sv = ref.read(servicesProvider);
-    final s = ref.read(sessionProvider)!;
-    final doc = await invoiceDoc(sv, r['id'] as int);
-    if (!mounted) return;
-    final posted = r['status'] == 'posted';
-    await showDocPreview(
-      context,
-      doc,
-      actions: [
-        if (r['status'] == 'draft' && s.can('$module:add'))
-          FilledButton(
-            onPressed: () async {
-              if (await guard(
-                context,
-                () => sv.trading.postDraft(r['id'] as int),
-                ok: 'تم الترحيل',
-              )) {
-                ref.read(tickProvider.notifier).bump();
-                if (mounted) Navigator.pop(context);
-                reload();
-              }
-            },
-            child: const Text('ترحيل المسودة'),
-          ),
-        if (kind == 'main' && r['status'] == 'draft' && s.can('$module:edit'))
-          OutlinedButton(
-            onPressed: () async {
-              Navigator.pop(context);
-              await showInvoiceDialog(
-                this.context,
-                r['doc_type'] as String,
-                editId: r['id'] as int,
-              );
-              reload();
-            },
-            child: const Text('تعديل المسودة'),
-          ),
-        if (posted && kind == 'main' && s.can('$module:edit'))
-          OutlinedButton(
-            onPressed: () async {
-              Navigator.pop(context);
-              await showInvoiceDialog(
-                this.context,
-                r['doc_type'] as String,
-                editId: r['id'] as int,
-                correct: true,
-              );
-              reload();
-            },
-            child: const Text('تصحيح'),
-          ),
-        if (kind == 'main' &&
-            !(r['doc_type'] as String).endsWith('_return') &&
-            s.can('$module:add'))
-          OutlinedButton(
-            onPressed: () async {
-              Navigator.pop(context);
-              await showInvoiceDialog(
-                this.context,
-                r['doc_type'] as String,
-                copyId: r['id'] as int,
-              );
-              reload();
-            },
-            child: const Text('نسخ'),
-          ),
-        if (posted && kind == 'main' && s.can('$module:add'))
-          OutlinedButton(
-            onPressed: () async {
-              Navigator.pop(context);
-              await showInvoiceDialog(
-                this.context,
-                '${widget.docType}_return',
-                originalInvoiceId: r['id'] as int,
-              );
-              reload();
-            },
-            child: const Text('إنشاء مرتجع'),
-          ),
-        if (r['status'] != 'cancelled' && s.can('$module:cancel'))
-          OutlinedButton(
-            onPressed: () => _cancel(r),
-            child: const Text('إلغاء المستند'),
-          ),
-      ],
-    );
+    await openDocument(context, ref, 'invoice:${r['id']}');
+    reload();
   }
 
   Future<void> _cancel(DRow r) async {

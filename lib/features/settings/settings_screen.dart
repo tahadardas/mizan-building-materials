@@ -12,6 +12,7 @@ import '../../core/widgets/form_dialog.dart';
 import '../../core/widgets/grid.dart';
 import '../../core/widgets/master_screen.dart';
 import '../../core/widgets/tabs_page.dart';
+import 'audit_view.dart';
 import 'users_backup.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -406,21 +407,7 @@ class _SS extends ConsumerState<_System> {
                             return;
                           if (!context.mounted) return;
                           await guard(context, () async {
-                            sv.session.need('period.close');
-                            if (closed.isNotEmpty &&
-                                date.text.compareTo(closed) < 0)
-                              throw AppException(
-                                'لا يمكن إعادة فتح فترة مغلقة من هنا',
-                              );
-                            await sv.accounting.setSetting(
-                              'closed_through',
-                              date.text,
-                            );
-                            await sv.accounting.audit(
-                              'close_period',
-                              'settings',
-                              date.text,
-                            );
+                            await sv.accounting.closePeriod(date.text);
                             setState(() => closed = date.text);
                           }, ok: 'تم إغلاق الفترة');
                         },
@@ -489,17 +476,20 @@ class _Audit extends ConsumerWidget {
         .q(
           'SELECT a.*, u.username FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 500',
         ),
-    builder: (_, rows) => DataGrid(
-      cols: const [
-        Col('الوقت', 'ts', flex: 2),
-        Col('المستخدم', 'username'),
-        Col('العملية', 'act'),
-        Col('الكيان', 'entity'),
-        Col('المعرّف', 'entity_id'),
-        Col('البيانات الجديدة', 'new_data', flex: 3),
-        Col('البيانات السابقة', 'old_data', flex: 3),
-      ],
-      rows: rows,
-    ),
+    builder: (ctx, raw) {
+      final rows = auditRows(raw);
+      return DataGrid(
+        onOpen: (r) => showAuditDetail(ctx, r),
+        cols: const [
+          Col('الوقت', 'ts_h', flex: 2),
+          Col('المستخدم', 'username'),
+          Col('العملية', 'act_h'),
+          Col('على', 'ent_h'),
+          Col('رقم', 'entity_id'),
+          Col('التفاصيل', 'new_h', flex: 5),
+        ],
+        rows: rows,
+      );
+    },
   );
 }

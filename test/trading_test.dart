@@ -190,4 +190,23 @@ void main() {
       await expectBalanced();
     },
   );
+
+  test('period close refuses drafts and is monotonic', () async {
+    await sv.trading.saveAndPost(purchase(sand, m3, '30', '5', paid: '150'));
+    final draft = await sv.trading.saveDraft(
+      sale([
+        ItemInput(productId: sand, unitId: m3, qty: d('1'), unitPrice: d('9')),
+      ], paid: '9'),
+    );
+    await expectLater(
+      () => sv.accounting.closePeriod('2026-12-31'),
+      throwsA(isA<AppException>()),
+    );
+    await sv.trading.cancel(draft, 'x');
+    await sv.accounting.closePeriod('2026-01-31');
+    await expectLater(
+      () => sv.accounting.closePeriod('2026-01-15'),
+      throwsA(isA<AppException>()),
+    );
+  });
 }

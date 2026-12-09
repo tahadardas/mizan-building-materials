@@ -149,6 +149,18 @@ class _S extends ConsumerState<InvoiceDialog> {
 
   List<Opt> carriers = [];
 
+  /// Historical FX: when the date changes, use the rate in force that day.
+  Future<void> _onDate() async {
+    if (original != null || cur == base) return;
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date.text)) return;
+    final r = await ref.read(servicesProvider).currency.rateOn(cur, date.text);
+    if (r != null && mounted) {
+      setState(
+        () => rate.text = Fx.fmt(r, Fx.rScale, trim: true).replaceAll(',', ''),
+      );
+    }
+  }
+
   /// Authorized estimated unit costs (base unit, accounting currency) typed
   /// when selling a product that has no prior cost.
   final Map<int, int> est = {};
@@ -725,7 +737,9 @@ class _S extends ConsumerState<InvoiceDialog> {
                       gap(10),
                       Row(
                         children: [
-                          Expanded(child: DateF(date, 'التاريخ')),
+                          Expanded(
+                            child: DateF(date, 'التاريخ', onChanged: _onDate),
+                          ),
                           gap(),
                           Expanded(
                             flex: 2,

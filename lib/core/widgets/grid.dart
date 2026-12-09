@@ -66,7 +66,9 @@ class DataGrid extends StatefulWidget {
     this.empty = 'لا توجد بيانات',
     this.footer,
     this.dense = false,
+    this.rowColor,
   });
+  final Color? Function(DRow r)? rowColor;
   final List<Col> cols;
   final List<DRow> rows;
   final void Function(DRow r)? onOpen;
@@ -257,7 +259,8 @@ class _DataGridState extends State<DataGrid> {
                           child: Container(
                             color: i == _sel
                                 ? C.secondary.withValues(alpha: .18)
-                                : (i.isOdd ? C.stripe : C.surface),
+                                : (widget.rowColor?.call(r) ??
+                                      (i.isOdd ? C.stripe : C.surface)),
                             child: Row(
                               children: [
                                 for (final c in widget.cols) _cell(c, r),

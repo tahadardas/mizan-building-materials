@@ -10,6 +10,7 @@ import '../../core/widgets/grid.dart';
 import '../../core/widgets/master_screen.dart';
 import '../../core/widgets/tabs_page.dart';
 import 'custody_tab.dart';
+import '../reports/doc_opener.dart';
 import 'batch_voucher_dialog.dart';
 import 'voucher_dialog.dart';
 
@@ -341,6 +342,11 @@ class _VS extends ConsumerState<_Vouchers> {
                 const Col('الحالة', 'status', type: CT.status),
               ],
               rows: rows,
+              onOpen: (r) async {
+                if (await openDocument(context, ref, 'voucher:${r['id']}')) {
+                  reload();
+                }
+              },
               menu: [
                 if (s.can('treasury:cancel'))
                   MenuAct(
