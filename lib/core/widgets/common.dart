@@ -172,3 +172,36 @@ String typeLabel(String t) =>
 
 String statusLabel(String t) =>
     const {'draft': 'مسودة', 'posted': 'مرحّل', 'cancelled': 'ملغى'}[t] ?? t;
+
+/// Simple pager: ◀ page N ▶ (hasMore is known by fetching pageSize+1 rows).
+class PageBar extends StatelessWidget {
+  const PageBar({
+    super.key,
+    required this.page,
+    required this.hasMore,
+    required this.onPage,
+  });
+  final int page;
+  final bool hasMore;
+  final void Function(int page) onPage;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 6),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        IconButton(
+          tooltip: 'الصفحة السابقة',
+          onPressed: page > 0 ? () => onPage(page - 1) : null,
+          icon: const Icon(Icons.chevron_right),
+        ),
+        Text('صفحة ${page + 1}'),
+        IconButton(
+          tooltip: 'الصفحة التالية',
+          onPressed: hasMore ? () => onPage(page + 1) : null,
+          icon: const Icon(Icons.chevron_left),
+        ),
+      ],
+    ),
+  );
+}

@@ -253,8 +253,18 @@ class _VS extends ConsumerState<_Vouchers> {
     f = _load();
   }
 
-  Future<List<DRow>> _load() => ref.read(servicesProvider).db.q(
-    "SELECT v.*, c.name party, e.name emp FROM vouchers v LEFT JOIN contacts c ON c.id=v.contact_id LEFT JOIN employees e ON e.id=v.employee_id WHERE v.date BETWEEN ? AND ? AND (COALESCE(c.name,'') LIKE ? OR COALESCE(e.name,'') LIKE ? OR COALESCE(v.description,'') LIKE ?) ORDER BY v.date DESC, v.id DESC LIMIT 500",
+  static const _ps = 100;
+  int page = 0;
+  bool more = false;
+
+  Future<List<DRow>> _load() async {
+    final rows = await _query();
+    more = rows.length > _ps;
+    return more ? rows.sublist(0, _ps) : rows;
+  }
+
+  Future<List<DRow>> _query() => ref.read(servicesProvider).db.q(
+    "SELECT v.*, c.name party, e.name emp FROM vouchers v LEFT JOIN contacts c ON c.id=v.contact_id LEFT JOIN employees e ON e.id=v.employee_id WHERE v.date BETWEEN ? AND ? AND (COALESCE(c.name,'') LIKE ? OR COALESCE(e.name,'') LIKE ? OR COALESCE(v.description,'') LIKE ?) ORDER BY v.date DESC, v.id DESC LIMIT ${_ps + 1} OFFSET ${page * _ps}",
     [
       from.text,
       to.text,
@@ -264,7 +274,15 @@ class _VS extends ConsumerState<_Vouchers> {
     ],
   );
 
-  void reload() => setState(() => f = _load());
+  void reload() => setState(() {
+    page = 0;
+    f = _load();
+  });
+
+  void _go(int p) => setState(() {
+    page = p;
+    f = _load();
+  });
 
   Future<void> _cancel(DRow r) async {
     if (!await confirm(
@@ -359,6 +377,7 @@ class _VS extends ConsumerState<_Vouchers> {
             ),
           ),
         ),
+        PageBar(page: page, hasMore: more, onPage: _go),
       ],
     );
   }

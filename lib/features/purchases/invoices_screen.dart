@@ -35,12 +35,30 @@ class _S extends ConsumerState<InvoicesScreen> {
     f = _load();
   }
 
-  Future<List<DRow>> _load() => ref.read(servicesProvider).db.q(
-    "SELECT v.id,v.fiscal_year,v.number,v.date,v.status,v.currency_code cur,v.total,v.paid,v.remaining,v.doc_type,c.name party FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.doc_type=? AND v.date BETWEEN ? AND ? AND (COALESCE(c.name,'نقدي') LIKE ? OR CAST(v.number AS TEXT) LIKE ?) ORDER BY v.date DESC, v.id DESC LIMIT 500",
+  static const _ps = 100;
+  int page = 0;
+  bool more = false;
+
+  Future<List<DRow>> _load() async {
+    final rows = await _query();
+    more = rows.length > _ps;
+    return more ? rows.sublist(0, _ps) : rows;
+  }
+
+  Future<List<DRow>> _query() => ref.read(servicesProvider).db.q(
+    "SELECT v.id,v.fiscal_year,v.number,v.date,v.status,v.currency_code cur,v.total,v.paid,v.remaining,v.doc_type,c.name party FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.doc_type=? AND v.date BETWEEN ? AND ? AND (COALESCE(c.name,'نقدي') LIKE ? OR CAST(v.number AS TEXT) LIKE ?) ORDER BY v.date DESC, v.id DESC LIMIT ${_ps + 1} OFFSET ${page * _ps}",
     [type, from.text, to.text, '%${q.text.trim()}%', '%${q.text.trim()}%'],
   );
 
-  void reload() => setState(() => f = _load());
+  void reload() => setState(() {
+    page = 0;
+    f = _load();
+  });
+
+  void _go(int p) => setState(() {
+    page = p;
+    f = _load();
+  });
 
   @override
   void dispose() {
@@ -190,6 +208,7 @@ class _S extends ConsumerState<InvoicesScreen> {
             ),
           ),
         ),
+        PageBar(page: page, hasMore: more, onPage: _go),
       ],
     );
   }
