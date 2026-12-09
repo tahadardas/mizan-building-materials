@@ -569,21 +569,52 @@ void main() {
     await integrity();
   });
 
-  test('C03/C04 B08: later settlement does not change the closed month; analytic profit does', () async {
-    await buy(sand, m3, '10', '5', date: '2026-12-01');
-    await allowNeg();
-    await sell(sand, m3, '15', '9', date: '2026-12-10');
-    await buy(sand, m3, '5', '9', date: '2027-01-05'); // prov 25 -> actual 45
-    Future<DRow> r(String f, String t, bool adj) async =>
-        (await sv.profit.byProduct(from: f, to: t, productId: sand, adjusted: adj)).first;
-    final dec = await r('2026-12-01', '2026-12-31', false);
-    expect(dec['rev'], d('135'));
-    expect(dec['cost'], d('75'));
-    final jan = await r('2027-01-01', '2027-01-31', false);
-    expect(jan['cost'], d('20'));
-    expect(jan['rev'], 0);
-    final decAdj = await r('2026-12-01', '2027-03-31', true);
-    expect(decAdj['cost'], d('95'));
-    await integrity();
-  });
+  test(
+    'C03/C04 B08: later settlement does not change the closed month; analytic profit does',
+    () async {
+      await buy(sand, m3, '10', '5', date: '2026-12-01');
+      await allowNeg();
+      await sell(sand, m3, '15', '9', date: '2026-12-10');
+      await buy(sand, m3, '5', '9', date: '2027-01-05'); // prov 25 -> actual 45
+      Future<DRow> r(String f, String t, bool adj) async =>
+          (await sv.profit.byProduct(
+            from: f,
+            to: t,
+            productId: sand,
+            adjusted: adj,
+          )).first;
+      final dec = await r('2026-12-01', '2026-12-31', false);
+      expect(dec['rev'], d('135'));
+      expect(dec['cost'], d('75'));
+      final jan = await r('2027-01-01', '2027-01-31', false);
+      expect(jan['cost'], d('20'));
+      expect(jan['rev'], 0);
+      final decAdj = await r('2026-12-01', '2027-03-31', true);
+      expect(decAdj['cost'], d('95'));
+      await integrity();
+    },
+  );
+
+  test(
+    'B09: period close with open negative stock needs explicit acknowledgement',
+    () async {
+      await buy(sand, m3, '10', '5', date: '2026-01-05');
+      await allowNeg();
+      await sell(sand, m3, '15', '9', date: '2026-01-10');
+      await expectLater(
+        () => sv.accounting.closePeriod('2026-01-31'),
+        throwsA(isA<OpenBalancesException>()),
+      );
+      await sv.accounting.closePeriod('2026-01-31', acknowledgeOpen: true);
+      expect(await sv.accounting.setting('closed_through'), '2026-01-31');
+      final a = await db.q1(
+        "SELECT new_data FROM audit_logs WHERE act='close_period'",
+      );
+      expect('${a!['new_data']}', contains('"acknowledged_open":true'));
+      // later cost settlement is allowed in the open period and leaves the closed one untouched
+      await buy(sand, m3, '5', '9', date: '2026-02-05');
+      expect(await sv.negative.openQty(sand), 0);
+      await integrity();
+    },
+  );
 }

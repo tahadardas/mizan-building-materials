@@ -10,6 +10,12 @@ class AppException implements Exception {
   String toString() => message;
 }
 
+/// Period close found open negative stock / unbilled receipts: a manager
+/// may confirm them explicitly and retry with `acknowledgeOpen: true`.
+class OpenBalancesException extends AppException {
+  OpenBalancesException(super.message);
+}
+
 /// One side of a journal entry. [amount] is a scaled int (1e4) in the
 /// *original* currency; the base value = amount*rate unless [baseOverride].
 class JLine {
@@ -121,7 +127,41 @@ class AccountingService {
   /// Closes every period up to [through]. Refuses when drafts, a missing
   /// cash closing, or an unbalanced ledger would make the closed period
   /// untrustworthy.
-  Future<void> closePeriod(String through) async {
+  /// Summary of the balances that stay open across a period close.
+  Future<
+    ({
+      int negProducts,
+      int negQty,
+      int negCost,
+      int unbilled,
+      int unbilledValue,
+    })
+  >
+  openBalances(String through) async {
+    final n = await db.q1(
+      "SELECT COUNT(DISTINCT product_id) p, COALESCE(SUM(remaining_negative_qty),0) q, COALESCE(SUM(remaining_provisional_cost),0) c FROM negative_stock_layers WHERE status IN ('open','partial') AND sale_date<=?",
+      [through],
+    );
+    final u = await db.q1(
+      "SELECT COUNT(*) n, COALESCE(SUM(remaining_unbilled_cost),0) v FROM goods_receipts WHERE status IN ('unbilled','partial') AND receipt_date<=?",
+      [through],
+    );
+    return (
+      negProducts: n!['p'] as int,
+      negQty: n['q'] as int,
+      negCost: n['c'] as int,
+      unbilled: u!['n'] as int,
+      unbilledValue: u['v'] as int,
+    );
+  }
+
+  /// [acknowledgeOpen]: a manager's explicit confirmation that open negative
+  /// stock / unbilled receipts at the closing date are real and justified.
+  /// Without it the close is refused with a summary of what is open.
+  Future<void> closePeriod(
+    String through, {
+    bool acknowledgeOpen = false,
+  }) => db.transaction(() async {
     session().need('period.close');
     if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(through)) {
       throw AppException('تاريخ غير صالح');
@@ -146,22 +186,54 @@ class AccountingService {
     final unbalanced = await db.scalarInt(
       'SELECT COUNT(*) FROM (SELECT entry_id FROM journal_lines GROUP BY entry_id HAVING SUM(debit_base)<>SUM(credit_base))',
     );
-    if (unbalanced > 0)
+    if (unbalanced > 0) {
       throw AppException(
         'يوجد $unbalanced قيود غير متوازنة؛ شغّل فحص سلامة النظام',
       );
-    final negOpen = await db.scalarInt(
-      "SELECT COUNT(*) FROM negative_stock_layers WHERE status IN ('open','partial') AND sale_date<=?",
-      [through],
+    }
+    // hard stops: books that do not agree with their own sub-ledgers
+    final stock = await db.scalarInt(
+      'SELECT COALESCE(SUM(value_base),0) FROM stock_balances',
     );
-    if (negOpen > 0) {
+    final ledger =
+        (await db.q1(
+              "SELECT COALESCE(SUM(l.debit_base-l.credit_base),0) b FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.code='1100'",
+            ))!['b']
+            as int;
+    if (stock != ledger) {
       throw AppException(
-        'توجد $negOpen مبيعات بالسالب غير مسوّاة حتى $through؛ سجّل الشراء المقابل أولاً',
+        'قيمة المخزون لا تطابق الحساب 1100؛ شغّل فحص سلامة النظام قبل الإغلاق',
+      );
+    }
+    final badLayers = await db.scalarInt(
+      "SELECT COUNT(*) FROM (SELECT l.product_id, SUM(l.remaining_negative_qty) q FROM negative_stock_layers l WHERE l.status IN ('open','partial') GROUP BY l.product_id) x LEFT JOIN stock_balances b ON b.product_id=x.product_id WHERE x.q > MAX(0,-COALESCE(b.qty,0))",
+    );
+    if (badLayers > 0) {
+      throw AppException(
+        'طبقات سالبة غير مطابقة للكميات في $badLayers مادة؛ شغّل فحص سلامة النظام',
+      );
+    }
+    final o = await openBalances(through);
+    if ((o.negProducts > 0 || o.unbilled > 0) && !acknowledgeOpen) {
+      throw OpenBalancesException(
+        'توجد أرصدة مفتوحة حتى $through: ${o.negProducts} مادة بالسالب '
+        '(كمية ${Fx.qty(o.negQty)}، تكلفة مؤقتة ${Fx.money(o.negCost)}) و'
+        '${o.unbilled} استلامات غير مفوترة (${Fx.money(o.unbilledValue)}). '
+        'أكّد صراحةً أنها صحيحة ومبررة لإتمام الإغلاق.',
       );
     }
     await setSetting('closed_through', through);
-    await audit('close_period', 'settings', through);
-  }
+    await audit(
+      'close_period',
+      'settings',
+      through,
+      newData: {
+        'acknowledged_open': acknowledgeOpen,
+        'neg_products': o.negProducts,
+        'unbilled_receipts': o.unbilled,
+      },
+    );
+  });
 
   Future<void> checkPeriodOpen(String date) async {
     final closed = await setting('closed_through');

@@ -407,7 +407,21 @@ class _SS extends ConsumerState<_System> {
                             return;
                           if (!context.mounted) return;
                           await guard(context, () async {
-                            await sv.accounting.closePeriod(date.text);
+                            try {
+                              await sv.accounting.closePeriod(date.text);
+                            } on OpenBalancesException catch (e) {
+                              if (!context.mounted ||
+                                  !await confirm(
+                                    context,
+                                    '${e.message}\n\nهل هذه الأرصدة صحيحة ومبررة تشغيلياً؟ سيُسجَّل تأكيدك في سجل التدقيق.',
+                                  )) {
+                                return;
+                              }
+                              await sv.accounting.closePeriod(
+                                date.text,
+                                acknowledgeOpen: true,
+                              );
+                            }
                             setState(() => closed = date.text);
                           }, ok: 'تم إغلاق الفترة');
                         },
