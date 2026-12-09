@@ -27,7 +27,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"ميزان - مركز المليحة", origin, size)) {
+  if (!window.Create(L"\u0645\u064a\u0632\u0627\u0646 - \u0645\u0631\u0643\u0632 \u0627\u0644\u0645\u0644\u064a\u062d\u0629", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
