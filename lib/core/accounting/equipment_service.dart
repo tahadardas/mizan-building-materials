@@ -2,10 +2,12 @@ import '../database/app_database.dart';
 import '../fixed.dart';
 import '../permissions/permissions.dart';
 import 'accounting_service.dart';
+import 'goods_receipt_service.dart';
 import 'inventory_service.dart';
 
 class EquipmentService {
-  EquipmentService(this.db, this.acc, this.inv, this.session);
+  EquipmentService(this.db, this.acc, this.inv, this.goods, this.session);
+  final GoodsReceiptService goods;
   final AppDatabase db;
   final AccountingService acc;
   final InventoryService inv;
@@ -28,8 +30,8 @@ class EquipmentService {
   }
 
   /// An inbound trip with a product and quantity that is NOT linked to a
-  /// purchase invoice receives the quantity into stock immediately (provisional,
-  /// zero cost). When a purchase invoice later takes the trip, the invoice
+  /// purchase invoice receives the quantity into stock immediately at a
+  /// provisional cost against GRNI (account 2150). When a purchase invoice later takes the trip, the invoice
   /// supplies the real stock and the provisional receipt is reversed, so
   /// nothing is counted twice. Trips linked to an invoice never touch stock.
   Future<int> addTrip({
@@ -46,8 +48,10 @@ class EquipmentService {
     int? purchaseInvoiceId,
     int? saleInvoiceId,
     String? notes,
+    int? estUnitCost,
   }) async {
     session().need('equipment.trips');
+    if (estUnitCost != null) session().need('stock.negative');
     if (purchaseInvoiceId != null) {
       final p = await db.q1("SELECT doc_type,status FROM invoices WHERE id=?", [
         purchaseInvoiceId,
@@ -105,16 +109,12 @@ class EquipmentService {
       );
       if (receive) {
         await acc.checkPeriodOpen(date);
-        await inv.move(
+        await goods.receiveTrip(
+          tripId: id,
           productId: productId,
           date: date,
-          type: 'purchase',
           qtyBase: qtyActual,
-          valueBase: 0,
-          sourceType: 'trip',
-          sourceId: id,
-          docNo: 'نقلة-$id',
-          notes: 'استلام مبدئي من المقلع بدون تكلفة حتى ربطه بفاتورة شراء',
+          estUnitCost: estUnitCost,
         );
         await db.upd(
           "UPDATE equipment_trips SET stock_state='received' WHERE id=?",
@@ -412,11 +412,16 @@ class EquipmentService {
         );
       }
       if (t['stock_state'] == 'received') {
-        await inv.reverseSource(
-          'trip',
-          id,
-          DateTime.now().toIso8601String().substring(0, 10),
+        final today = DateTime.now().toIso8601String().substring(0, 10);
+        final hasReceipt = await db.q1(
+          'SELECT 1 FROM goods_receipts WHERE trip_id=?',
+          [id],
         );
+        if (hasReceipt != null) {
+          await goods.cancelReceipt(id, today);
+        } else {
+          await inv.reverseSource('trip', id, today);
+        }
       }
       await db.upd(
         "UPDATE equipment_trips SET stock_state='cancelled' WHERE id=?",

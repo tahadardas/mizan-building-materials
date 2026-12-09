@@ -10,6 +10,7 @@ Future<void> seedFoundation(AppDatabase db) async {
     ['1300', 'سلف العمال', 'asset'],
     ['1310', 'عهد الموظفين', 'asset'],
     ['2100', 'ذمم الموردين', 'liability'],
+    ['2150', 'مواد مستلمة غير مفوترة (GRNI)', 'liability'],
     ['2200', 'مستحقات الأجور', 'liability'],
     ['3100', 'رأس المال', 'equity'],
     ['3200', 'المسحوبات', 'equity'],

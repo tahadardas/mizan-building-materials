@@ -213,6 +213,91 @@ class InventoryService {
     );
   }
 
+  /// Analytic re-costing: replays the movements of [productId] from
+  /// [fromMovementId] on, assuming that movement's value changes by [delta],
+  /// and returns the outbound movements whose moving-average cost would change.
+  /// Nothing is written: callers record the differences as separate cost
+  /// adjustments (history is never edited). Outbound movements that were not
+  /// priced by the running average (overrides, provisional negative cost,
+  /// reversals, returns) are left as recorded.
+  Future<
+    List<
+      ({int movementId, String type, String sourceType, int sourceId, int diff})
+    >
+  >
+  repriceAfter(int productId, int fromMovementId, int delta) async {
+    final pre = await db.q1(
+      'SELECT COALESCE(SUM(qty_base),0) q, COALESCE(SUM(value_base),0) v FROM inventory_movements WHERE product_id=? AND id<?',
+      [productId, fromMovementId],
+    );
+    var qa = pre!['q'] as int, va = pre['v'] as int;
+    var qb = qa, vb = va;
+    int cost(int q, int v, int out) {
+      if (out >= q) return v;
+      return Fx.mulDiv(Fx.mulDiv(v, Fx.qScale, q), out, Fx.qScale);
+    }
+
+    final out =
+        <
+          ({
+            int movementId,
+            String type,
+            String sourceType,
+            int sourceId,
+            int diff,
+          })
+        >[];
+    final rows = await db.q(
+      'SELECT * FROM inventory_movements WHERE product_id=? AND id>=? ORDER BY id',
+      [productId, fromMovementId],
+    );
+    for (final m in rows) {
+      final q = m['qty_base'] as int, v = m['value_base'] as int;
+      if (m['id'] == fromMovementId) {
+        qa += q;
+        va += v;
+        qb += q;
+        vb += v + delta;
+        continue;
+      }
+      if (q >= 0) {
+        qa += q;
+        va += v;
+        qb += q;
+        vb += v;
+        continue;
+      }
+      final o = -q, r = -v;
+      var nb = r;
+      final t = m['type'] as String;
+      if (const {
+            'sale',
+            'purchase_return',
+            'count_loss',
+            'waste',
+          }.contains(t) &&
+          qa > 0 &&
+          qb > 0 &&
+          cost(qa, va, o) == r) {
+        nb = cost(qb, vb, o);
+      }
+      if (nb != r) {
+        out.add((
+          movementId: m['id'] as int,
+          type: t,
+          sourceType: m['source_type'] as String,
+          sourceId: m['source_id'] as int,
+          diff: nb - r,
+        ));
+      }
+      qa += q;
+      va -= r;
+      qb += q;
+      vb -= nb;
+    }
+    return out;
+  }
+
   /// Mirror every movement of a source document (document cancellation).
   Future<void> reverseSource(
     String sourceType,
@@ -247,6 +332,19 @@ class InventoryService {
     }
     for (final m in ms.reversed) {
       final q = m['qty_base'] as int;
+      if (q == 0) {
+        // value-only cost adjustment: mirror with the opposite value
+        await adjustValue(
+          productId: m['product_id'] as int,
+          date: date,
+          delta: -(m['value_base'] as int),
+          sourceType: sourceType,
+          sourceId: sourceId,
+          docNo: m['doc_no'] as String?,
+          notes: 'عكس تسوية تكلفة',
+        );
+        continue;
+      }
       final v = (m['value_base'] as int).abs();
       await move(
         productId: m['product_id'] as int,

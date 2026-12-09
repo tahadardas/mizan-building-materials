@@ -5,6 +5,7 @@ import '../fixed.dart';
 import '../permissions/permissions.dart';
 import 'accounting_service.dart';
 import 'inventory_service.dart';
+import 'goods_receipt_service.dart';
 import 'negative_stock_service.dart';
 
 class ItemInput {
@@ -93,7 +94,15 @@ class InvoiceInput {
 }
 
 class TradingService {
-  TradingService(this.db, this.acc, this.inv, this.neg, this.session);
+  TradingService(
+    this.db,
+    this.acc,
+    this.inv,
+    this.neg,
+    this.goods,
+    this.session,
+  );
+  final GoodsReceiptService goods;
   final AppDatabase db;
   final AccountingService acc;
   final InventoryService inv;
@@ -485,9 +494,7 @@ class TradingService {
         ],
       );
     }
-    if (i.docType == 'purchase' &&
-        i.freightMode == 'own' &&
-        i.tripIds.isNotEmpty) {
+    if (i.docType == 'purchase' && i.tripIds.isNotEmpty) {
       await _reserveTrips(id, i);
     }
     await acc.audit(
@@ -509,10 +516,17 @@ class TradingService {
       }
       if (t['kind'] != 'inbound')
         throw AppException('النقلة المختارة ليست واردة');
-      if (t['purchase_invoice_id'] != null) {
+      final gr = await db.q1(
+        'SELECT status FROM goods_receipts WHERE trip_id=?',
+        [tid],
+      );
+      if (t['purchase_invoice_id'] != null && gr?['status'] != 'partial') {
         throw AppException('النقلة مرتبطة بفاتورة أخرى مسبقاً');
       }
-      if (t['equipment_id'] != i.freightEquipmentId) {
+      if (gr?['status'] == 'invoiced') {
+        throw AppException('النقلة مفوترة بالكامل مسبقاً');
+      }
+      if (i.freightMode == 'own' && t['equipment_id'] != i.freightEquipmentId) {
         throw AppException('النقلة تخص آلية مختلفة عن المختارة');
       }
       if ((t['date'] as String).compareTo(i.date) > 0) {
@@ -666,39 +680,46 @@ class TradingService {
         baseOverride: creditBase,
       ),
     );
-    final shares = shareOut(creditBase, [
+    final shares = Fx.largestRemainder(creditBase, [
       for (var k = 0; k < items.length; k++) nets[k] + fAlloc[k],
     ]);
+    var provTotal = 0, cogsTotal = 0;
     for (var k = 0; k < items.length; k++) {
       final it = items[k];
       final qb = it['qty_base'] as int;
-      await neg.settle(
-        productId: it['product_id'] as int,
-        qtyIn: qb,
-        actualValue: shares[k],
+      final pid = it['product_id'] as int;
+      // quarry receipts already in stock (GRNI) are billed, not re-received
+      final billed = await goods.billItem(
+        invoiceId: id,
         date: date,
-        inSourceType: 'invoice',
-        inSourceId: id,
+        productId: pid,
+        itemQty: qb,
+        itemValue: shares[k],
         docNo: 'ش-$no',
       );
-      await inv.move(
-        productId: it['product_id'] as int,
-        date: date,
-        type: 'purchase',
-        qtyBase: qb,
-        valueBase: shares[k],
-        sourceType: 'invoice',
-        sourceId: id,
-        docNo: 'ش-$no',
-      );
+      provTotal += billed.prov;
+      cogsTotal += billed.cogs;
+      if (qb - billed.qty > 0) {
+        await goods.receive(
+          productId: pid,
+          date: date,
+          type: 'purchase',
+          qtyBase: qb - billed.qty,
+          valueBase: shares[k] - billed.actual,
+          sourceType: 'invoice',
+          sourceId: id,
+          itemId: it['id'] as int,
+          docNo: 'ش-$no',
+        );
+      }
       await db.upd(
         'UPDATE invoice_items SET unit_cost_base=?, alloc_freight=?, cost_value=? WHERE id=?',
         [Fx.mulDiv(shares[k], Fx.qScale, qb), fAlloc[k], shares[k], it['id']],
       );
     }
-    // Trips already received into stock are replaced by this invoice's stock.
+    // Legacy (pre-1.3) zero-cost receipts: replaced by this invoice's stock.
     for (final t in await db.q(
-      "SELECT id FROM equipment_trips WHERE purchase_invoice_id=? AND stock_state='received'",
+      "SELECT id FROM equipment_trips WHERE purchase_invoice_id=? AND stock_state='received' AND NOT EXISTS(SELECT 1 FROM goods_receipts g WHERE g.trip_id=equipment_trips.id)",
       [id],
     )) {
       await inv.reverseSource(
@@ -711,6 +732,20 @@ class TradingService {
         "UPDATE equipment_trips SET stock_state='replaced' WHERE id=?",
         [t['id']],
       );
+    }
+    if (provTotal != 0 || cogsTotal != 0) {
+      final base = await acc.baseCurrency();
+      lines[0] = JLine.dr(
+        '1100',
+        creditBase - provTotal - cogsTotal,
+        currency: base,
+      );
+      if (provTotal > 0) lines.add(JLine.dr('2150', provTotal, currency: base));
+      if (cogsTotal > 0) {
+        lines.add(JLine.dr('5100', cogsTotal, currency: base));
+      } else if (cogsTotal < 0) {
+        lines.add(JLine.cr('5100', -cogsTotal, currency: base));
+      }
     }
     await acc.post(
       date: date,
@@ -1024,6 +1059,10 @@ class TradingService {
       // Trips whose goods were replaced by this invoice are physically at the
       // center: receive them back into stock (provisional again).
       if (st == 'posted') {
+        await goods.reverseBillings(
+          id,
+          DateTime.now().toIso8601String().substring(0, 10),
+        );
         for (final t in await db.q(
           "SELECT * FROM equipment_trips WHERE purchase_invoice_id=? AND stock_state='replaced'",
           [id],

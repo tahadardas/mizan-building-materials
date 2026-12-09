@@ -14,7 +14,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e, {this.file});
   final File? file;
 
-  static const currentVersion = 4;
+  static const currentVersion = 5;
 
   static Future<AppDatabase> open(File f) async {
     await f.parent.create(recursive: true);
@@ -156,6 +156,9 @@ class AppDatabase extends _$AppDatabase {
       if (from < 4) {
         await _migrateV4();
       }
+      if (from < 5) {
+        await _migrateV5();
+      }
     },
     beforeOpen: (d) async {
       await _ensureColumns();
@@ -184,6 +187,55 @@ class AppDatabase extends _$AppDatabase {
       }
     }
   }
+
+  /// V5: settlement identity per receipt item, GRNI (unbilled quarry
+  /// receipts), cost adjustments as separate records.
+  Future<void> _migrateV5() async {
+    await customStatement(
+      "CREATE TABLE IF NOT EXISTS migration_exceptions (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ref TEXT, detail TEXT, created_at TEXT NOT NULL)",
+    );
+    final cols = await customSelect(
+      'PRAGMA table_info(negative_stock_settlements)',
+    ).get();
+    if (cols.isNotEmpty && !cols.any((r) => r.data['name'] == 'in_item_id')) {
+      await customStatement(
+        'ALTER TABLE negative_stock_settlements RENAME TO nss_old',
+      );
+      await customStatement('DROP INDEX IF EXISTS idx_nss_src');
+      await customStatement(
+        "CREATE TABLE negative_stock_settlements (id INTEGER PRIMARY KEY AUTOINCREMENT, layer_id INTEGER NOT NULL REFERENCES negative_stock_layers(id), in_source_type TEXT NOT NULL, in_source_id INTEGER NOT NULL, in_item_id INTEGER NOT NULL DEFAULT 0, qty INTEGER NOT NULL CHECK(qty > 0), provisional_cost INTEGER NOT NULL, actual_cost INTEGER NOT NULL, cost_diff INTEGER NOT NULL, journal_entry_id INTEGER, settled_at TEXT NOT NULL, user_id INTEGER, UNIQUE(layer_id, in_source_type, in_source_id, in_item_id))",
+      );
+      await customStatement(
+        'INSERT INTO negative_stock_settlements(id,layer_id,in_source_type,in_source_id,in_item_id,qty,provisional_cost,actual_cost,cost_diff,journal_entry_id,settled_at,user_id) SELECT id,layer_id,in_source_type,in_source_id,0,qty,provisional_cost,actual_cost,cost_diff,journal_entry_id,settled_at,user_id FROM nss_old',
+      );
+      await customStatement('DROP TABLE nss_old');
+      await customStatement(
+        'CREATE INDEX idx_nss_src ON negative_stock_settlements(in_source_type, in_source_id)',
+      );
+    }
+    for (final sql in _v5Tables) {
+      await customStatement(sql);
+    }
+    await customStatement(
+      "INSERT OR IGNORE INTO accounts(code,name,type,is_system) VALUES('2150','مواد مستلمة غير مفوترة (GRNI)','liability',1)",
+    );
+    // Legacy zero-cost trip receipts cannot be costed without inventing
+    // history: record them for the manager instead of guessing.
+    await customStatement(
+      "INSERT INTO migration_exceptions(kind,ref,detail,created_at) SELECT 'legacy_trip_zero_cost','trip:'||id,'نقلة مستلمة قبل V1.3 بتكلفة صفرية ولم تُفوتر؛ حدّد تكلفتها الفعلية عند الفوترة',? FROM equipment_trips WHERE stock_state='received'",
+      [Variable.withString(DateTime.now().toIso8601String())],
+    );
+  }
+
+  static const _v5Tables = [
+    "CREATE TABLE IF NOT EXISTS goods_receipts (id INTEGER PRIMARY KEY AUTOINCREMENT, trip_id INTEGER NOT NULL REFERENCES equipment_trips(id), product_id INTEGER NOT NULL REFERENCES products(id), receipt_date TEXT NOT NULL, qty_received INTEGER NOT NULL CHECK(qty_received > 0), qty_invoiced INTEGER NOT NULL DEFAULT 0, provisional_cost INTEGER NOT NULL DEFAULT 0, provisional_unit_cost INTEGER NOT NULL DEFAULT 0, cost_source TEXT NOT NULL DEFAULT 'last_cost', cost_currency TEXT, cost_rate INTEGER NOT NULL DEFAULT 10000000000, actual_cost INTEGER NOT NULL DEFAULT 0, remaining_unbilled_cost INTEGER NOT NULL DEFAULT 0, movement_id INTEGER, journal_entry_id INTEGER, status TEXT NOT NULL DEFAULT 'unbilled' CHECK(status IN ('unbilled','partial','invoiced','cancelled')), created_at TEXT NOT NULL, UNIQUE(trip_id))",
+    'CREATE INDEX IF NOT EXISTS idx_gr_prod ON goods_receipts(product_id, status)',
+    "CREATE TABLE IF NOT EXISTS receipt_billings (id INTEGER PRIMARY KEY AUTOINCREMENT, receipt_id INTEGER NOT NULL REFERENCES goods_receipts(id), invoice_id INTEGER NOT NULL REFERENCES invoices(id), qty INTEGER NOT NULL CHECK(qty > 0), provisional_cost INTEGER NOT NULL, actual_cost INTEGER NOT NULL, cogs_diff INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','cancelled')), created_at TEXT NOT NULL)",
+    'CREATE INDEX IF NOT EXISTS idx_rb_inv ON receipt_billings(invoice_id)',
+    'CREATE TABLE IF NOT EXISTS cost_adjustments (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL REFERENCES products(id), invoice_item_id INTEGER REFERENCES invoice_items(id), date TEXT NOT NULL, amount INTEGER NOT NULL, source_type TEXT NOT NULL, source_id INTEGER NOT NULL, journal_entry_id INTEGER, reason TEXT, created_at TEXT NOT NULL)',
+    'CREATE INDEX IF NOT EXISTS idx_ca_item ON cost_adjustments(invoice_item_id)',
+    'CREATE INDEX IF NOT EXISTS idx_ca_date ON cost_adjustments(date)',
+  ];
 
   /// V4: negative-stock layers/settlements, cost_adjustment movement type,
   /// exact historical cost/discount allocation (replaces the faulty V3 SQL).

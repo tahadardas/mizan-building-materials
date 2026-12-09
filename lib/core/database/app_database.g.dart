@@ -24422,6 +24422,18 @@ class NegativeStockSettlements extends Table
     requiredDuringInsert: true,
     $customConstraints: 'NOT NULL',
   );
+  static const VerificationMeta _inItemIdMeta = const VerificationMeta(
+    'inItemId',
+  );
+  late final GeneratedColumn<int> inItemId = GeneratedColumn<int>(
+    'in_item_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT 0',
+    defaultValue: const CustomExpression('0'),
+  );
   static const VerificationMeta _qtyMeta = const VerificationMeta('qty');
   late final GeneratedColumn<int> qty = GeneratedColumn<int>(
     'qty',
@@ -24501,6 +24513,7 @@ class NegativeStockSettlements extends Table
     layerId,
     inSourceType,
     inSourceId,
+    inItemId,
     qty,
     provisionalCost,
     actualCost,
@@ -24553,6 +24566,12 @@ class NegativeStockSettlements extends Table
       );
     } else if (isInserting) {
       context.missing(_inSourceIdMeta);
+    }
+    if (data.containsKey('in_item_id')) {
+      context.handle(
+        _inItemIdMeta,
+        inItemId.isAcceptableOrUnknown(data['in_item_id']!, _inItemIdMeta),
+      );
     }
     if (data.containsKey('qty')) {
       context.handle(
@@ -24619,7 +24638,7 @@ class NegativeStockSettlements extends Table
   Set<GeneratedColumn> get $primaryKey => {id};
   @override
   List<Set<GeneratedColumn>> get uniqueKeys => [
-    {layerId, inSourceType, inSourceId},
+    {layerId, inSourceType, inSourceId, inItemId},
   ];
   @override
   NegativeStockSettlement map(
@@ -24643,6 +24662,10 @@ class NegativeStockSettlements extends Table
       inSourceId: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}in_source_id'],
+      )!,
+      inItemId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}in_item_id'],
       )!,
       qty: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
@@ -24682,7 +24705,7 @@ class NegativeStockSettlements extends Table
 
   @override
   List<String> get customConstraints => const [
-    'UNIQUE(layer_id, in_source_type, in_source_id)',
+    'UNIQUE(layer_id, in_source_type, in_source_id, in_item_id)',
   ];
   @override
   bool get dontWriteConstraints => true;
@@ -24694,6 +24717,7 @@ class NegativeStockSettlement extends DataClass
   final int layerId;
   final String inSourceType;
   final int inSourceId;
+  final int inItemId;
   final int qty;
   final int provisionalCost;
   final int actualCost;
@@ -24706,6 +24730,7 @@ class NegativeStockSettlement extends DataClass
     required this.layerId,
     required this.inSourceType,
     required this.inSourceId,
+    required this.inItemId,
     required this.qty,
     required this.provisionalCost,
     required this.actualCost,
@@ -24721,6 +24746,7 @@ class NegativeStockSettlement extends DataClass
     map['layer_id'] = Variable<int>(layerId);
     map['in_source_type'] = Variable<String>(inSourceType);
     map['in_source_id'] = Variable<int>(inSourceId);
+    map['in_item_id'] = Variable<int>(inItemId);
     map['qty'] = Variable<int>(qty);
     map['provisional_cost'] = Variable<int>(provisionalCost);
     map['actual_cost'] = Variable<int>(actualCost);
@@ -24741,6 +24767,7 @@ class NegativeStockSettlement extends DataClass
       layerId: Value(layerId),
       inSourceType: Value(inSourceType),
       inSourceId: Value(inSourceId),
+      inItemId: Value(inItemId),
       qty: Value(qty),
       provisionalCost: Value(provisionalCost),
       actualCost: Value(actualCost),
@@ -24765,6 +24792,7 @@ class NegativeStockSettlement extends DataClass
       layerId: serializer.fromJson<int>(json['layer_id']),
       inSourceType: serializer.fromJson<String>(json['in_source_type']),
       inSourceId: serializer.fromJson<int>(json['in_source_id']),
+      inItemId: serializer.fromJson<int>(json['in_item_id']),
       qty: serializer.fromJson<int>(json['qty']),
       provisionalCost: serializer.fromJson<int>(json['provisional_cost']),
       actualCost: serializer.fromJson<int>(json['actual_cost']),
@@ -24782,6 +24810,7 @@ class NegativeStockSettlement extends DataClass
       'layer_id': serializer.toJson<int>(layerId),
       'in_source_type': serializer.toJson<String>(inSourceType),
       'in_source_id': serializer.toJson<int>(inSourceId),
+      'in_item_id': serializer.toJson<int>(inItemId),
       'qty': serializer.toJson<int>(qty),
       'provisional_cost': serializer.toJson<int>(provisionalCost),
       'actual_cost': serializer.toJson<int>(actualCost),
@@ -24797,6 +24826,7 @@ class NegativeStockSettlement extends DataClass
     int? layerId,
     String? inSourceType,
     int? inSourceId,
+    int? inItemId,
     int? qty,
     int? provisionalCost,
     int? actualCost,
@@ -24809,6 +24839,7 @@ class NegativeStockSettlement extends DataClass
     layerId: layerId ?? this.layerId,
     inSourceType: inSourceType ?? this.inSourceType,
     inSourceId: inSourceId ?? this.inSourceId,
+    inItemId: inItemId ?? this.inItemId,
     qty: qty ?? this.qty,
     provisionalCost: provisionalCost ?? this.provisionalCost,
     actualCost: actualCost ?? this.actualCost,
@@ -24831,6 +24862,7 @@ class NegativeStockSettlement extends DataClass
       inSourceId: data.inSourceId.present
           ? data.inSourceId.value
           : this.inSourceId,
+      inItemId: data.inItemId.present ? data.inItemId.value : this.inItemId,
       qty: data.qty.present ? data.qty.value : this.qty,
       provisionalCost: data.provisionalCost.present
           ? data.provisionalCost.value
@@ -24854,6 +24886,7 @@ class NegativeStockSettlement extends DataClass
           ..write('layerId: $layerId, ')
           ..write('inSourceType: $inSourceType, ')
           ..write('inSourceId: $inSourceId, ')
+          ..write('inItemId: $inItemId, ')
           ..write('qty: $qty, ')
           ..write('provisionalCost: $provisionalCost, ')
           ..write('actualCost: $actualCost, ')
@@ -24871,6 +24904,7 @@ class NegativeStockSettlement extends DataClass
     layerId,
     inSourceType,
     inSourceId,
+    inItemId,
     qty,
     provisionalCost,
     actualCost,
@@ -24887,6 +24921,7 @@ class NegativeStockSettlement extends DataClass
           other.layerId == this.layerId &&
           other.inSourceType == this.inSourceType &&
           other.inSourceId == this.inSourceId &&
+          other.inItemId == this.inItemId &&
           other.qty == this.qty &&
           other.provisionalCost == this.provisionalCost &&
           other.actualCost == this.actualCost &&
@@ -24902,6 +24937,7 @@ class NegativeStockSettlementsCompanion
   final Value<int> layerId;
   final Value<String> inSourceType;
   final Value<int> inSourceId;
+  final Value<int> inItemId;
   final Value<int> qty;
   final Value<int> provisionalCost;
   final Value<int> actualCost;
@@ -24914,6 +24950,7 @@ class NegativeStockSettlementsCompanion
     this.layerId = const Value.absent(),
     this.inSourceType = const Value.absent(),
     this.inSourceId = const Value.absent(),
+    this.inItemId = const Value.absent(),
     this.qty = const Value.absent(),
     this.provisionalCost = const Value.absent(),
     this.actualCost = const Value.absent(),
@@ -24927,6 +24964,7 @@ class NegativeStockSettlementsCompanion
     required int layerId,
     required String inSourceType,
     required int inSourceId,
+    this.inItemId = const Value.absent(),
     required int qty,
     required int provisionalCost,
     required int actualCost,
@@ -24947,6 +24985,7 @@ class NegativeStockSettlementsCompanion
     Expression<int>? layerId,
     Expression<String>? inSourceType,
     Expression<int>? inSourceId,
+    Expression<int>? inItemId,
     Expression<int>? qty,
     Expression<int>? provisionalCost,
     Expression<int>? actualCost,
@@ -24960,6 +24999,7 @@ class NegativeStockSettlementsCompanion
       if (layerId != null) 'layer_id': layerId,
       if (inSourceType != null) 'in_source_type': inSourceType,
       if (inSourceId != null) 'in_source_id': inSourceId,
+      if (inItemId != null) 'in_item_id': inItemId,
       if (qty != null) 'qty': qty,
       if (provisionalCost != null) 'provisional_cost': provisionalCost,
       if (actualCost != null) 'actual_cost': actualCost,
@@ -24975,6 +25015,7 @@ class NegativeStockSettlementsCompanion
     Value<int>? layerId,
     Value<String>? inSourceType,
     Value<int>? inSourceId,
+    Value<int>? inItemId,
     Value<int>? qty,
     Value<int>? provisionalCost,
     Value<int>? actualCost,
@@ -24988,6 +25029,7 @@ class NegativeStockSettlementsCompanion
       layerId: layerId ?? this.layerId,
       inSourceType: inSourceType ?? this.inSourceType,
       inSourceId: inSourceId ?? this.inSourceId,
+      inItemId: inItemId ?? this.inItemId,
       qty: qty ?? this.qty,
       provisionalCost: provisionalCost ?? this.provisionalCost,
       actualCost: actualCost ?? this.actualCost,
@@ -25012,6 +25054,9 @@ class NegativeStockSettlementsCompanion
     }
     if (inSourceId.present) {
       map['in_source_id'] = Variable<int>(inSourceId.value);
+    }
+    if (inItemId.present) {
+      map['in_item_id'] = Variable<int>(inItemId.value);
     }
     if (qty.present) {
       map['qty'] = Variable<int>(qty.value);
@@ -25044,6 +25089,7 @@ class NegativeStockSettlementsCompanion
           ..write('layerId: $layerId, ')
           ..write('inSourceType: $inSourceType, ')
           ..write('inSourceId: $inSourceId, ')
+          ..write('inItemId: $inItemId, ')
           ..write('qty: $qty, ')
           ..write('provisionalCost: $provisionalCost, ')
           ..write('actualCost: $actualCost, ')
@@ -25051,6 +25097,2145 @@ class NegativeStockSettlementsCompanion
           ..write('journalEntryId: $journalEntryId, ')
           ..write('settledAt: $settledAt, ')
           ..write('userId: $userId')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class GoodsReceipts extends Table with TableInfo<GoodsReceipts, GoodsReceipt> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  GoodsReceipts(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'PRIMARY KEY AUTOINCREMENT',
+  );
+  static const VerificationMeta _tripIdMeta = const VerificationMeta('tripId');
+  late final GeneratedColumn<int> tripId = GeneratedColumn<int>(
+    'trip_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL REFERENCES equipment_trips(id)',
+  );
+  static const VerificationMeta _productIdMeta = const VerificationMeta(
+    'productId',
+  );
+  late final GeneratedColumn<int> productId = GeneratedColumn<int>(
+    'product_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL REFERENCES products(id)',
+  );
+  static const VerificationMeta _receiptDateMeta = const VerificationMeta(
+    'receiptDate',
+  );
+  late final GeneratedColumn<String> receiptDate = GeneratedColumn<String>(
+    'receipt_date',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _qtyReceivedMeta = const VerificationMeta(
+    'qtyReceived',
+  );
+  late final GeneratedColumn<int> qtyReceived = GeneratedColumn<int>(
+    'qty_received',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL CHECK (qty_received > 0)',
+  );
+  static const VerificationMeta _qtyInvoicedMeta = const VerificationMeta(
+    'qtyInvoiced',
+  );
+  late final GeneratedColumn<int> qtyInvoiced = GeneratedColumn<int>(
+    'qty_invoiced',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT 0',
+    defaultValue: const CustomExpression('0'),
+  );
+  static const VerificationMeta _provisionalCostMeta = const VerificationMeta(
+    'provisionalCost',
+  );
+  late final GeneratedColumn<int> provisionalCost = GeneratedColumn<int>(
+    'provisional_cost',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT 0',
+    defaultValue: const CustomExpression('0'),
+  );
+  static const VerificationMeta _provisionalUnitCostMeta =
+      const VerificationMeta('provisionalUnitCost');
+  late final GeneratedColumn<int> provisionalUnitCost = GeneratedColumn<int>(
+    'provisional_unit_cost',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT 0',
+    defaultValue: const CustomExpression('0'),
+  );
+  static const VerificationMeta _costSourceMeta = const VerificationMeta(
+    'costSource',
+  );
+  late final GeneratedColumn<String> costSource = GeneratedColumn<String>(
+    'cost_source',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT \'last_cost\'',
+    defaultValue: const CustomExpression('\'last_cost\''),
+  );
+  static const VerificationMeta _costCurrencyMeta = const VerificationMeta(
+    'costCurrency',
+  );
+  late final GeneratedColumn<String> costCurrency = GeneratedColumn<String>(
+    'cost_currency',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  static const VerificationMeta _costRateMeta = const VerificationMeta(
+    'costRate',
+  );
+  late final GeneratedColumn<int> costRate = GeneratedColumn<int>(
+    'cost_rate',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT 10000000000',
+    defaultValue: const CustomExpression('10000000000'),
+  );
+  static const VerificationMeta _actualCostMeta = const VerificationMeta(
+    'actualCost',
+  );
+  late final GeneratedColumn<int> actualCost = GeneratedColumn<int>(
+    'actual_cost',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT 0',
+    defaultValue: const CustomExpression('0'),
+  );
+  static const VerificationMeta _remainingUnbilledCostMeta =
+      const VerificationMeta('remainingUnbilledCost');
+  late final GeneratedColumn<int> remainingUnbilledCost = GeneratedColumn<int>(
+    'remaining_unbilled_cost',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT 0',
+    defaultValue: const CustomExpression('0'),
+  );
+  static const VerificationMeta _movementIdMeta = const VerificationMeta(
+    'movementId',
+  );
+  late final GeneratedColumn<int> movementId = GeneratedColumn<int>(
+    'movement_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  static const VerificationMeta _journalEntryIdMeta = const VerificationMeta(
+    'journalEntryId',
+  );
+  late final GeneratedColumn<int> journalEntryId = GeneratedColumn<int>(
+    'journal_entry_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints:
+        'NOT NULL DEFAULT \'unbilled\' CHECK (status IN (\'unbilled\', \'partial\', \'invoiced\', \'cancelled\'))',
+    defaultValue: const CustomExpression('\'unbilled\''),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  late final GeneratedColumn<String> createdAt = GeneratedColumn<String>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    tripId,
+    productId,
+    receiptDate,
+    qtyReceived,
+    qtyInvoiced,
+    provisionalCost,
+    provisionalUnitCost,
+    costSource,
+    costCurrency,
+    costRate,
+    actualCost,
+    remainingUnbilledCost,
+    movementId,
+    journalEntryId,
+    status,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'goods_receipts';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<GoodsReceipt> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('trip_id')) {
+      context.handle(
+        _tripIdMeta,
+        tripId.isAcceptableOrUnknown(data['trip_id']!, _tripIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_tripIdMeta);
+    }
+    if (data.containsKey('product_id')) {
+      context.handle(
+        _productIdMeta,
+        productId.isAcceptableOrUnknown(data['product_id']!, _productIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_productIdMeta);
+    }
+    if (data.containsKey('receipt_date')) {
+      context.handle(
+        _receiptDateMeta,
+        receiptDate.isAcceptableOrUnknown(
+          data['receipt_date']!,
+          _receiptDateMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_receiptDateMeta);
+    }
+    if (data.containsKey('qty_received')) {
+      context.handle(
+        _qtyReceivedMeta,
+        qtyReceived.isAcceptableOrUnknown(
+          data['qty_received']!,
+          _qtyReceivedMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_qtyReceivedMeta);
+    }
+    if (data.containsKey('qty_invoiced')) {
+      context.handle(
+        _qtyInvoicedMeta,
+        qtyInvoiced.isAcceptableOrUnknown(
+          data['qty_invoiced']!,
+          _qtyInvoicedMeta,
+        ),
+      );
+    }
+    if (data.containsKey('provisional_cost')) {
+      context.handle(
+        _provisionalCostMeta,
+        provisionalCost.isAcceptableOrUnknown(
+          data['provisional_cost']!,
+          _provisionalCostMeta,
+        ),
+      );
+    }
+    if (data.containsKey('provisional_unit_cost')) {
+      context.handle(
+        _provisionalUnitCostMeta,
+        provisionalUnitCost.isAcceptableOrUnknown(
+          data['provisional_unit_cost']!,
+          _provisionalUnitCostMeta,
+        ),
+      );
+    }
+    if (data.containsKey('cost_source')) {
+      context.handle(
+        _costSourceMeta,
+        costSource.isAcceptableOrUnknown(data['cost_source']!, _costSourceMeta),
+      );
+    }
+    if (data.containsKey('cost_currency')) {
+      context.handle(
+        _costCurrencyMeta,
+        costCurrency.isAcceptableOrUnknown(
+          data['cost_currency']!,
+          _costCurrencyMeta,
+        ),
+      );
+    }
+    if (data.containsKey('cost_rate')) {
+      context.handle(
+        _costRateMeta,
+        costRate.isAcceptableOrUnknown(data['cost_rate']!, _costRateMeta),
+      );
+    }
+    if (data.containsKey('actual_cost')) {
+      context.handle(
+        _actualCostMeta,
+        actualCost.isAcceptableOrUnknown(data['actual_cost']!, _actualCostMeta),
+      );
+    }
+    if (data.containsKey('remaining_unbilled_cost')) {
+      context.handle(
+        _remainingUnbilledCostMeta,
+        remainingUnbilledCost.isAcceptableOrUnknown(
+          data['remaining_unbilled_cost']!,
+          _remainingUnbilledCostMeta,
+        ),
+      );
+    }
+    if (data.containsKey('movement_id')) {
+      context.handle(
+        _movementIdMeta,
+        movementId.isAcceptableOrUnknown(data['movement_id']!, _movementIdMeta),
+      );
+    }
+    if (data.containsKey('journal_entry_id')) {
+      context.handle(
+        _journalEntryIdMeta,
+        journalEntryId.isAcceptableOrUnknown(
+          data['journal_entry_id']!,
+          _journalEntryIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {tripId},
+  ];
+  @override
+  GoodsReceipt map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return GoodsReceipt(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      tripId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}trip_id'],
+      )!,
+      productId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}product_id'],
+      )!,
+      receiptDate: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}receipt_date'],
+      )!,
+      qtyReceived: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}qty_received'],
+      )!,
+      qtyInvoiced: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}qty_invoiced'],
+      )!,
+      provisionalCost: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}provisional_cost'],
+      )!,
+      provisionalUnitCost: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}provisional_unit_cost'],
+      )!,
+      costSource: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cost_source'],
+      )!,
+      costCurrency: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cost_currency'],
+      ),
+      costRate: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}cost_rate'],
+      )!,
+      actualCost: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}actual_cost'],
+      )!,
+      remainingUnbilledCost: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}remaining_unbilled_cost'],
+      )!,
+      movementId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}movement_id'],
+      ),
+      journalEntryId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}journal_entry_id'],
+      ),
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  GoodsReceipts createAlias(String alias) {
+    return GoodsReceipts(attachedDatabase, alias);
+  }
+
+  @override
+  List<String> get customConstraints => const ['UNIQUE(trip_id)'];
+  @override
+  bool get dontWriteConstraints => true;
+}
+
+class GoodsReceipt extends DataClass implements Insertable<GoodsReceipt> {
+  final int id;
+  final int tripId;
+  final int productId;
+  final String receiptDate;
+  final int qtyReceived;
+  final int qtyInvoiced;
+  final int provisionalCost;
+  final int provisionalUnitCost;
+  final String costSource;
+  final String? costCurrency;
+  final int costRate;
+  final int actualCost;
+  final int remainingUnbilledCost;
+  final int? movementId;
+  final int? journalEntryId;
+  final String status;
+  final String createdAt;
+  const GoodsReceipt({
+    required this.id,
+    required this.tripId,
+    required this.productId,
+    required this.receiptDate,
+    required this.qtyReceived,
+    required this.qtyInvoiced,
+    required this.provisionalCost,
+    required this.provisionalUnitCost,
+    required this.costSource,
+    this.costCurrency,
+    required this.costRate,
+    required this.actualCost,
+    required this.remainingUnbilledCost,
+    this.movementId,
+    this.journalEntryId,
+    required this.status,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['trip_id'] = Variable<int>(tripId);
+    map['product_id'] = Variable<int>(productId);
+    map['receipt_date'] = Variable<String>(receiptDate);
+    map['qty_received'] = Variable<int>(qtyReceived);
+    map['qty_invoiced'] = Variable<int>(qtyInvoiced);
+    map['provisional_cost'] = Variable<int>(provisionalCost);
+    map['provisional_unit_cost'] = Variable<int>(provisionalUnitCost);
+    map['cost_source'] = Variable<String>(costSource);
+    if (!nullToAbsent || costCurrency != null) {
+      map['cost_currency'] = Variable<String>(costCurrency);
+    }
+    map['cost_rate'] = Variable<int>(costRate);
+    map['actual_cost'] = Variable<int>(actualCost);
+    map['remaining_unbilled_cost'] = Variable<int>(remainingUnbilledCost);
+    if (!nullToAbsent || movementId != null) {
+      map['movement_id'] = Variable<int>(movementId);
+    }
+    if (!nullToAbsent || journalEntryId != null) {
+      map['journal_entry_id'] = Variable<int>(journalEntryId);
+    }
+    map['status'] = Variable<String>(status);
+    map['created_at'] = Variable<String>(createdAt);
+    return map;
+  }
+
+  GoodsReceiptsCompanion toCompanion(bool nullToAbsent) {
+    return GoodsReceiptsCompanion(
+      id: Value(id),
+      tripId: Value(tripId),
+      productId: Value(productId),
+      receiptDate: Value(receiptDate),
+      qtyReceived: Value(qtyReceived),
+      qtyInvoiced: Value(qtyInvoiced),
+      provisionalCost: Value(provisionalCost),
+      provisionalUnitCost: Value(provisionalUnitCost),
+      costSource: Value(costSource),
+      costCurrency: costCurrency == null && nullToAbsent
+          ? const Value.absent()
+          : Value(costCurrency),
+      costRate: Value(costRate),
+      actualCost: Value(actualCost),
+      remainingUnbilledCost: Value(remainingUnbilledCost),
+      movementId: movementId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(movementId),
+      journalEntryId: journalEntryId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(journalEntryId),
+      status: Value(status),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory GoodsReceipt.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return GoodsReceipt(
+      id: serializer.fromJson<int>(json['id']),
+      tripId: serializer.fromJson<int>(json['trip_id']),
+      productId: serializer.fromJson<int>(json['product_id']),
+      receiptDate: serializer.fromJson<String>(json['receipt_date']),
+      qtyReceived: serializer.fromJson<int>(json['qty_received']),
+      qtyInvoiced: serializer.fromJson<int>(json['qty_invoiced']),
+      provisionalCost: serializer.fromJson<int>(json['provisional_cost']),
+      provisionalUnitCost: serializer.fromJson<int>(
+        json['provisional_unit_cost'],
+      ),
+      costSource: serializer.fromJson<String>(json['cost_source']),
+      costCurrency: serializer.fromJson<String?>(json['cost_currency']),
+      costRate: serializer.fromJson<int>(json['cost_rate']),
+      actualCost: serializer.fromJson<int>(json['actual_cost']),
+      remainingUnbilledCost: serializer.fromJson<int>(
+        json['remaining_unbilled_cost'],
+      ),
+      movementId: serializer.fromJson<int?>(json['movement_id']),
+      journalEntryId: serializer.fromJson<int?>(json['journal_entry_id']),
+      status: serializer.fromJson<String>(json['status']),
+      createdAt: serializer.fromJson<String>(json['created_at']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'trip_id': serializer.toJson<int>(tripId),
+      'product_id': serializer.toJson<int>(productId),
+      'receipt_date': serializer.toJson<String>(receiptDate),
+      'qty_received': serializer.toJson<int>(qtyReceived),
+      'qty_invoiced': serializer.toJson<int>(qtyInvoiced),
+      'provisional_cost': serializer.toJson<int>(provisionalCost),
+      'provisional_unit_cost': serializer.toJson<int>(provisionalUnitCost),
+      'cost_source': serializer.toJson<String>(costSource),
+      'cost_currency': serializer.toJson<String?>(costCurrency),
+      'cost_rate': serializer.toJson<int>(costRate),
+      'actual_cost': serializer.toJson<int>(actualCost),
+      'remaining_unbilled_cost': serializer.toJson<int>(remainingUnbilledCost),
+      'movement_id': serializer.toJson<int?>(movementId),
+      'journal_entry_id': serializer.toJson<int?>(journalEntryId),
+      'status': serializer.toJson<String>(status),
+      'created_at': serializer.toJson<String>(createdAt),
+    };
+  }
+
+  GoodsReceipt copyWith({
+    int? id,
+    int? tripId,
+    int? productId,
+    String? receiptDate,
+    int? qtyReceived,
+    int? qtyInvoiced,
+    int? provisionalCost,
+    int? provisionalUnitCost,
+    String? costSource,
+    Value<String?> costCurrency = const Value.absent(),
+    int? costRate,
+    int? actualCost,
+    int? remainingUnbilledCost,
+    Value<int?> movementId = const Value.absent(),
+    Value<int?> journalEntryId = const Value.absent(),
+    String? status,
+    String? createdAt,
+  }) => GoodsReceipt(
+    id: id ?? this.id,
+    tripId: tripId ?? this.tripId,
+    productId: productId ?? this.productId,
+    receiptDate: receiptDate ?? this.receiptDate,
+    qtyReceived: qtyReceived ?? this.qtyReceived,
+    qtyInvoiced: qtyInvoiced ?? this.qtyInvoiced,
+    provisionalCost: provisionalCost ?? this.provisionalCost,
+    provisionalUnitCost: provisionalUnitCost ?? this.provisionalUnitCost,
+    costSource: costSource ?? this.costSource,
+    costCurrency: costCurrency.present ? costCurrency.value : this.costCurrency,
+    costRate: costRate ?? this.costRate,
+    actualCost: actualCost ?? this.actualCost,
+    remainingUnbilledCost: remainingUnbilledCost ?? this.remainingUnbilledCost,
+    movementId: movementId.present ? movementId.value : this.movementId,
+    journalEntryId: journalEntryId.present
+        ? journalEntryId.value
+        : this.journalEntryId,
+    status: status ?? this.status,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  GoodsReceipt copyWithCompanion(GoodsReceiptsCompanion data) {
+    return GoodsReceipt(
+      id: data.id.present ? data.id.value : this.id,
+      tripId: data.tripId.present ? data.tripId.value : this.tripId,
+      productId: data.productId.present ? data.productId.value : this.productId,
+      receiptDate: data.receiptDate.present
+          ? data.receiptDate.value
+          : this.receiptDate,
+      qtyReceived: data.qtyReceived.present
+          ? data.qtyReceived.value
+          : this.qtyReceived,
+      qtyInvoiced: data.qtyInvoiced.present
+          ? data.qtyInvoiced.value
+          : this.qtyInvoiced,
+      provisionalCost: data.provisionalCost.present
+          ? data.provisionalCost.value
+          : this.provisionalCost,
+      provisionalUnitCost: data.provisionalUnitCost.present
+          ? data.provisionalUnitCost.value
+          : this.provisionalUnitCost,
+      costSource: data.costSource.present
+          ? data.costSource.value
+          : this.costSource,
+      costCurrency: data.costCurrency.present
+          ? data.costCurrency.value
+          : this.costCurrency,
+      costRate: data.costRate.present ? data.costRate.value : this.costRate,
+      actualCost: data.actualCost.present
+          ? data.actualCost.value
+          : this.actualCost,
+      remainingUnbilledCost: data.remainingUnbilledCost.present
+          ? data.remainingUnbilledCost.value
+          : this.remainingUnbilledCost,
+      movementId: data.movementId.present
+          ? data.movementId.value
+          : this.movementId,
+      journalEntryId: data.journalEntryId.present
+          ? data.journalEntryId.value
+          : this.journalEntryId,
+      status: data.status.present ? data.status.value : this.status,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('GoodsReceipt(')
+          ..write('id: $id, ')
+          ..write('tripId: $tripId, ')
+          ..write('productId: $productId, ')
+          ..write('receiptDate: $receiptDate, ')
+          ..write('qtyReceived: $qtyReceived, ')
+          ..write('qtyInvoiced: $qtyInvoiced, ')
+          ..write('provisionalCost: $provisionalCost, ')
+          ..write('provisionalUnitCost: $provisionalUnitCost, ')
+          ..write('costSource: $costSource, ')
+          ..write('costCurrency: $costCurrency, ')
+          ..write('costRate: $costRate, ')
+          ..write('actualCost: $actualCost, ')
+          ..write('remainingUnbilledCost: $remainingUnbilledCost, ')
+          ..write('movementId: $movementId, ')
+          ..write('journalEntryId: $journalEntryId, ')
+          ..write('status: $status, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    tripId,
+    productId,
+    receiptDate,
+    qtyReceived,
+    qtyInvoiced,
+    provisionalCost,
+    provisionalUnitCost,
+    costSource,
+    costCurrency,
+    costRate,
+    actualCost,
+    remainingUnbilledCost,
+    movementId,
+    journalEntryId,
+    status,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is GoodsReceipt &&
+          other.id == this.id &&
+          other.tripId == this.tripId &&
+          other.productId == this.productId &&
+          other.receiptDate == this.receiptDate &&
+          other.qtyReceived == this.qtyReceived &&
+          other.qtyInvoiced == this.qtyInvoiced &&
+          other.provisionalCost == this.provisionalCost &&
+          other.provisionalUnitCost == this.provisionalUnitCost &&
+          other.costSource == this.costSource &&
+          other.costCurrency == this.costCurrency &&
+          other.costRate == this.costRate &&
+          other.actualCost == this.actualCost &&
+          other.remainingUnbilledCost == this.remainingUnbilledCost &&
+          other.movementId == this.movementId &&
+          other.journalEntryId == this.journalEntryId &&
+          other.status == this.status &&
+          other.createdAt == this.createdAt);
+}
+
+class GoodsReceiptsCompanion extends UpdateCompanion<GoodsReceipt> {
+  final Value<int> id;
+  final Value<int> tripId;
+  final Value<int> productId;
+  final Value<String> receiptDate;
+  final Value<int> qtyReceived;
+  final Value<int> qtyInvoiced;
+  final Value<int> provisionalCost;
+  final Value<int> provisionalUnitCost;
+  final Value<String> costSource;
+  final Value<String?> costCurrency;
+  final Value<int> costRate;
+  final Value<int> actualCost;
+  final Value<int> remainingUnbilledCost;
+  final Value<int?> movementId;
+  final Value<int?> journalEntryId;
+  final Value<String> status;
+  final Value<String> createdAt;
+  const GoodsReceiptsCompanion({
+    this.id = const Value.absent(),
+    this.tripId = const Value.absent(),
+    this.productId = const Value.absent(),
+    this.receiptDate = const Value.absent(),
+    this.qtyReceived = const Value.absent(),
+    this.qtyInvoiced = const Value.absent(),
+    this.provisionalCost = const Value.absent(),
+    this.provisionalUnitCost = const Value.absent(),
+    this.costSource = const Value.absent(),
+    this.costCurrency = const Value.absent(),
+    this.costRate = const Value.absent(),
+    this.actualCost = const Value.absent(),
+    this.remainingUnbilledCost = const Value.absent(),
+    this.movementId = const Value.absent(),
+    this.journalEntryId = const Value.absent(),
+    this.status = const Value.absent(),
+    this.createdAt = const Value.absent(),
+  });
+  GoodsReceiptsCompanion.insert({
+    this.id = const Value.absent(),
+    required int tripId,
+    required int productId,
+    required String receiptDate,
+    required int qtyReceived,
+    this.qtyInvoiced = const Value.absent(),
+    this.provisionalCost = const Value.absent(),
+    this.provisionalUnitCost = const Value.absent(),
+    this.costSource = const Value.absent(),
+    this.costCurrency = const Value.absent(),
+    this.costRate = const Value.absent(),
+    this.actualCost = const Value.absent(),
+    this.remainingUnbilledCost = const Value.absent(),
+    this.movementId = const Value.absent(),
+    this.journalEntryId = const Value.absent(),
+    this.status = const Value.absent(),
+    required String createdAt,
+  }) : tripId = Value(tripId),
+       productId = Value(productId),
+       receiptDate = Value(receiptDate),
+       qtyReceived = Value(qtyReceived),
+       createdAt = Value(createdAt);
+  static Insertable<GoodsReceipt> custom({
+    Expression<int>? id,
+    Expression<int>? tripId,
+    Expression<int>? productId,
+    Expression<String>? receiptDate,
+    Expression<int>? qtyReceived,
+    Expression<int>? qtyInvoiced,
+    Expression<int>? provisionalCost,
+    Expression<int>? provisionalUnitCost,
+    Expression<String>? costSource,
+    Expression<String>? costCurrency,
+    Expression<int>? costRate,
+    Expression<int>? actualCost,
+    Expression<int>? remainingUnbilledCost,
+    Expression<int>? movementId,
+    Expression<int>? journalEntryId,
+    Expression<String>? status,
+    Expression<String>? createdAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (tripId != null) 'trip_id': tripId,
+      if (productId != null) 'product_id': productId,
+      if (receiptDate != null) 'receipt_date': receiptDate,
+      if (qtyReceived != null) 'qty_received': qtyReceived,
+      if (qtyInvoiced != null) 'qty_invoiced': qtyInvoiced,
+      if (provisionalCost != null) 'provisional_cost': provisionalCost,
+      if (provisionalUnitCost != null)
+        'provisional_unit_cost': provisionalUnitCost,
+      if (costSource != null) 'cost_source': costSource,
+      if (costCurrency != null) 'cost_currency': costCurrency,
+      if (costRate != null) 'cost_rate': costRate,
+      if (actualCost != null) 'actual_cost': actualCost,
+      if (remainingUnbilledCost != null)
+        'remaining_unbilled_cost': remainingUnbilledCost,
+      if (movementId != null) 'movement_id': movementId,
+      if (journalEntryId != null) 'journal_entry_id': journalEntryId,
+      if (status != null) 'status': status,
+      if (createdAt != null) 'created_at': createdAt,
+    });
+  }
+
+  GoodsReceiptsCompanion copyWith({
+    Value<int>? id,
+    Value<int>? tripId,
+    Value<int>? productId,
+    Value<String>? receiptDate,
+    Value<int>? qtyReceived,
+    Value<int>? qtyInvoiced,
+    Value<int>? provisionalCost,
+    Value<int>? provisionalUnitCost,
+    Value<String>? costSource,
+    Value<String?>? costCurrency,
+    Value<int>? costRate,
+    Value<int>? actualCost,
+    Value<int>? remainingUnbilledCost,
+    Value<int?>? movementId,
+    Value<int?>? journalEntryId,
+    Value<String>? status,
+    Value<String>? createdAt,
+  }) {
+    return GoodsReceiptsCompanion(
+      id: id ?? this.id,
+      tripId: tripId ?? this.tripId,
+      productId: productId ?? this.productId,
+      receiptDate: receiptDate ?? this.receiptDate,
+      qtyReceived: qtyReceived ?? this.qtyReceived,
+      qtyInvoiced: qtyInvoiced ?? this.qtyInvoiced,
+      provisionalCost: provisionalCost ?? this.provisionalCost,
+      provisionalUnitCost: provisionalUnitCost ?? this.provisionalUnitCost,
+      costSource: costSource ?? this.costSource,
+      costCurrency: costCurrency ?? this.costCurrency,
+      costRate: costRate ?? this.costRate,
+      actualCost: actualCost ?? this.actualCost,
+      remainingUnbilledCost:
+          remainingUnbilledCost ?? this.remainingUnbilledCost,
+      movementId: movementId ?? this.movementId,
+      journalEntryId: journalEntryId ?? this.journalEntryId,
+      status: status ?? this.status,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (tripId.present) {
+      map['trip_id'] = Variable<int>(tripId.value);
+    }
+    if (productId.present) {
+      map['product_id'] = Variable<int>(productId.value);
+    }
+    if (receiptDate.present) {
+      map['receipt_date'] = Variable<String>(receiptDate.value);
+    }
+    if (qtyReceived.present) {
+      map['qty_received'] = Variable<int>(qtyReceived.value);
+    }
+    if (qtyInvoiced.present) {
+      map['qty_invoiced'] = Variable<int>(qtyInvoiced.value);
+    }
+    if (provisionalCost.present) {
+      map['provisional_cost'] = Variable<int>(provisionalCost.value);
+    }
+    if (provisionalUnitCost.present) {
+      map['provisional_unit_cost'] = Variable<int>(provisionalUnitCost.value);
+    }
+    if (costSource.present) {
+      map['cost_source'] = Variable<String>(costSource.value);
+    }
+    if (costCurrency.present) {
+      map['cost_currency'] = Variable<String>(costCurrency.value);
+    }
+    if (costRate.present) {
+      map['cost_rate'] = Variable<int>(costRate.value);
+    }
+    if (actualCost.present) {
+      map['actual_cost'] = Variable<int>(actualCost.value);
+    }
+    if (remainingUnbilledCost.present) {
+      map['remaining_unbilled_cost'] = Variable<int>(
+        remainingUnbilledCost.value,
+      );
+    }
+    if (movementId.present) {
+      map['movement_id'] = Variable<int>(movementId.value);
+    }
+    if (journalEntryId.present) {
+      map['journal_entry_id'] = Variable<int>(journalEntryId.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<String>(createdAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('GoodsReceiptsCompanion(')
+          ..write('id: $id, ')
+          ..write('tripId: $tripId, ')
+          ..write('productId: $productId, ')
+          ..write('receiptDate: $receiptDate, ')
+          ..write('qtyReceived: $qtyReceived, ')
+          ..write('qtyInvoiced: $qtyInvoiced, ')
+          ..write('provisionalCost: $provisionalCost, ')
+          ..write('provisionalUnitCost: $provisionalUnitCost, ')
+          ..write('costSource: $costSource, ')
+          ..write('costCurrency: $costCurrency, ')
+          ..write('costRate: $costRate, ')
+          ..write('actualCost: $actualCost, ')
+          ..write('remainingUnbilledCost: $remainingUnbilledCost, ')
+          ..write('movementId: $movementId, ')
+          ..write('journalEntryId: $journalEntryId, ')
+          ..write('status: $status, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class ReceiptBillings extends Table
+    with TableInfo<ReceiptBillings, ReceiptBilling> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  ReceiptBillings(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'PRIMARY KEY AUTOINCREMENT',
+  );
+  static const VerificationMeta _receiptIdMeta = const VerificationMeta(
+    'receiptId',
+  );
+  late final GeneratedColumn<int> receiptId = GeneratedColumn<int>(
+    'receipt_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL REFERENCES goods_receipts(id)',
+  );
+  static const VerificationMeta _invoiceIdMeta = const VerificationMeta(
+    'invoiceId',
+  );
+  late final GeneratedColumn<int> invoiceId = GeneratedColumn<int>(
+    'invoice_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL REFERENCES invoices(id)',
+  );
+  static const VerificationMeta _qtyMeta = const VerificationMeta('qty');
+  late final GeneratedColumn<int> qty = GeneratedColumn<int>(
+    'qty',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL CHECK (qty > 0)',
+  );
+  static const VerificationMeta _provisionalCostMeta = const VerificationMeta(
+    'provisionalCost',
+  );
+  late final GeneratedColumn<int> provisionalCost = GeneratedColumn<int>(
+    'provisional_cost',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _actualCostMeta = const VerificationMeta(
+    'actualCost',
+  );
+  late final GeneratedColumn<int> actualCost = GeneratedColumn<int>(
+    'actual_cost',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _cogsDiffMeta = const VerificationMeta(
+    'cogsDiff',
+  );
+  late final GeneratedColumn<int> cogsDiff = GeneratedColumn<int>(
+    'cogs_diff',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT 0',
+    defaultValue: const CustomExpression('0'),
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints:
+        'NOT NULL DEFAULT \'active\' CHECK (status IN (\'active\', \'cancelled\'))',
+    defaultValue: const CustomExpression('\'active\''),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  late final GeneratedColumn<String> createdAt = GeneratedColumn<String>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    receiptId,
+    invoiceId,
+    qty,
+    provisionalCost,
+    actualCost,
+    cogsDiff,
+    status,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'receipt_billings';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ReceiptBilling> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('receipt_id')) {
+      context.handle(
+        _receiptIdMeta,
+        receiptId.isAcceptableOrUnknown(data['receipt_id']!, _receiptIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_receiptIdMeta);
+    }
+    if (data.containsKey('invoice_id')) {
+      context.handle(
+        _invoiceIdMeta,
+        invoiceId.isAcceptableOrUnknown(data['invoice_id']!, _invoiceIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_invoiceIdMeta);
+    }
+    if (data.containsKey('qty')) {
+      context.handle(
+        _qtyMeta,
+        qty.isAcceptableOrUnknown(data['qty']!, _qtyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_qtyMeta);
+    }
+    if (data.containsKey('provisional_cost')) {
+      context.handle(
+        _provisionalCostMeta,
+        provisionalCost.isAcceptableOrUnknown(
+          data['provisional_cost']!,
+          _provisionalCostMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_provisionalCostMeta);
+    }
+    if (data.containsKey('actual_cost')) {
+      context.handle(
+        _actualCostMeta,
+        actualCost.isAcceptableOrUnknown(data['actual_cost']!, _actualCostMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_actualCostMeta);
+    }
+    if (data.containsKey('cogs_diff')) {
+      context.handle(
+        _cogsDiffMeta,
+        cogsDiff.isAcceptableOrUnknown(data['cogs_diff']!, _cogsDiffMeta),
+      );
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ReceiptBilling map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ReceiptBilling(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      receiptId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}receipt_id'],
+      )!,
+      invoiceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}invoice_id'],
+      )!,
+      qty: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}qty'],
+      )!,
+      provisionalCost: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}provisional_cost'],
+      )!,
+      actualCost: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}actual_cost'],
+      )!,
+      cogsDiff: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}cogs_diff'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  ReceiptBillings createAlias(String alias) {
+    return ReceiptBillings(attachedDatabase, alias);
+  }
+
+  @override
+  bool get dontWriteConstraints => true;
+}
+
+class ReceiptBilling extends DataClass implements Insertable<ReceiptBilling> {
+  final int id;
+  final int receiptId;
+  final int invoiceId;
+  final int qty;
+  final int provisionalCost;
+  final int actualCost;
+  final int cogsDiff;
+  final String status;
+  final String createdAt;
+  const ReceiptBilling({
+    required this.id,
+    required this.receiptId,
+    required this.invoiceId,
+    required this.qty,
+    required this.provisionalCost,
+    required this.actualCost,
+    required this.cogsDiff,
+    required this.status,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['receipt_id'] = Variable<int>(receiptId);
+    map['invoice_id'] = Variable<int>(invoiceId);
+    map['qty'] = Variable<int>(qty);
+    map['provisional_cost'] = Variable<int>(provisionalCost);
+    map['actual_cost'] = Variable<int>(actualCost);
+    map['cogs_diff'] = Variable<int>(cogsDiff);
+    map['status'] = Variable<String>(status);
+    map['created_at'] = Variable<String>(createdAt);
+    return map;
+  }
+
+  ReceiptBillingsCompanion toCompanion(bool nullToAbsent) {
+    return ReceiptBillingsCompanion(
+      id: Value(id),
+      receiptId: Value(receiptId),
+      invoiceId: Value(invoiceId),
+      qty: Value(qty),
+      provisionalCost: Value(provisionalCost),
+      actualCost: Value(actualCost),
+      cogsDiff: Value(cogsDiff),
+      status: Value(status),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory ReceiptBilling.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ReceiptBilling(
+      id: serializer.fromJson<int>(json['id']),
+      receiptId: serializer.fromJson<int>(json['receipt_id']),
+      invoiceId: serializer.fromJson<int>(json['invoice_id']),
+      qty: serializer.fromJson<int>(json['qty']),
+      provisionalCost: serializer.fromJson<int>(json['provisional_cost']),
+      actualCost: serializer.fromJson<int>(json['actual_cost']),
+      cogsDiff: serializer.fromJson<int>(json['cogs_diff']),
+      status: serializer.fromJson<String>(json['status']),
+      createdAt: serializer.fromJson<String>(json['created_at']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'receipt_id': serializer.toJson<int>(receiptId),
+      'invoice_id': serializer.toJson<int>(invoiceId),
+      'qty': serializer.toJson<int>(qty),
+      'provisional_cost': serializer.toJson<int>(provisionalCost),
+      'actual_cost': serializer.toJson<int>(actualCost),
+      'cogs_diff': serializer.toJson<int>(cogsDiff),
+      'status': serializer.toJson<String>(status),
+      'created_at': serializer.toJson<String>(createdAt),
+    };
+  }
+
+  ReceiptBilling copyWith({
+    int? id,
+    int? receiptId,
+    int? invoiceId,
+    int? qty,
+    int? provisionalCost,
+    int? actualCost,
+    int? cogsDiff,
+    String? status,
+    String? createdAt,
+  }) => ReceiptBilling(
+    id: id ?? this.id,
+    receiptId: receiptId ?? this.receiptId,
+    invoiceId: invoiceId ?? this.invoiceId,
+    qty: qty ?? this.qty,
+    provisionalCost: provisionalCost ?? this.provisionalCost,
+    actualCost: actualCost ?? this.actualCost,
+    cogsDiff: cogsDiff ?? this.cogsDiff,
+    status: status ?? this.status,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  ReceiptBilling copyWithCompanion(ReceiptBillingsCompanion data) {
+    return ReceiptBilling(
+      id: data.id.present ? data.id.value : this.id,
+      receiptId: data.receiptId.present ? data.receiptId.value : this.receiptId,
+      invoiceId: data.invoiceId.present ? data.invoiceId.value : this.invoiceId,
+      qty: data.qty.present ? data.qty.value : this.qty,
+      provisionalCost: data.provisionalCost.present
+          ? data.provisionalCost.value
+          : this.provisionalCost,
+      actualCost: data.actualCost.present
+          ? data.actualCost.value
+          : this.actualCost,
+      cogsDiff: data.cogsDiff.present ? data.cogsDiff.value : this.cogsDiff,
+      status: data.status.present ? data.status.value : this.status,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ReceiptBilling(')
+          ..write('id: $id, ')
+          ..write('receiptId: $receiptId, ')
+          ..write('invoiceId: $invoiceId, ')
+          ..write('qty: $qty, ')
+          ..write('provisionalCost: $provisionalCost, ')
+          ..write('actualCost: $actualCost, ')
+          ..write('cogsDiff: $cogsDiff, ')
+          ..write('status: $status, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    receiptId,
+    invoiceId,
+    qty,
+    provisionalCost,
+    actualCost,
+    cogsDiff,
+    status,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ReceiptBilling &&
+          other.id == this.id &&
+          other.receiptId == this.receiptId &&
+          other.invoiceId == this.invoiceId &&
+          other.qty == this.qty &&
+          other.provisionalCost == this.provisionalCost &&
+          other.actualCost == this.actualCost &&
+          other.cogsDiff == this.cogsDiff &&
+          other.status == this.status &&
+          other.createdAt == this.createdAt);
+}
+
+class ReceiptBillingsCompanion extends UpdateCompanion<ReceiptBilling> {
+  final Value<int> id;
+  final Value<int> receiptId;
+  final Value<int> invoiceId;
+  final Value<int> qty;
+  final Value<int> provisionalCost;
+  final Value<int> actualCost;
+  final Value<int> cogsDiff;
+  final Value<String> status;
+  final Value<String> createdAt;
+  const ReceiptBillingsCompanion({
+    this.id = const Value.absent(),
+    this.receiptId = const Value.absent(),
+    this.invoiceId = const Value.absent(),
+    this.qty = const Value.absent(),
+    this.provisionalCost = const Value.absent(),
+    this.actualCost = const Value.absent(),
+    this.cogsDiff = const Value.absent(),
+    this.status = const Value.absent(),
+    this.createdAt = const Value.absent(),
+  });
+  ReceiptBillingsCompanion.insert({
+    this.id = const Value.absent(),
+    required int receiptId,
+    required int invoiceId,
+    required int qty,
+    required int provisionalCost,
+    required int actualCost,
+    this.cogsDiff = const Value.absent(),
+    this.status = const Value.absent(),
+    required String createdAt,
+  }) : receiptId = Value(receiptId),
+       invoiceId = Value(invoiceId),
+       qty = Value(qty),
+       provisionalCost = Value(provisionalCost),
+       actualCost = Value(actualCost),
+       createdAt = Value(createdAt);
+  static Insertable<ReceiptBilling> custom({
+    Expression<int>? id,
+    Expression<int>? receiptId,
+    Expression<int>? invoiceId,
+    Expression<int>? qty,
+    Expression<int>? provisionalCost,
+    Expression<int>? actualCost,
+    Expression<int>? cogsDiff,
+    Expression<String>? status,
+    Expression<String>? createdAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (receiptId != null) 'receipt_id': receiptId,
+      if (invoiceId != null) 'invoice_id': invoiceId,
+      if (qty != null) 'qty': qty,
+      if (provisionalCost != null) 'provisional_cost': provisionalCost,
+      if (actualCost != null) 'actual_cost': actualCost,
+      if (cogsDiff != null) 'cogs_diff': cogsDiff,
+      if (status != null) 'status': status,
+      if (createdAt != null) 'created_at': createdAt,
+    });
+  }
+
+  ReceiptBillingsCompanion copyWith({
+    Value<int>? id,
+    Value<int>? receiptId,
+    Value<int>? invoiceId,
+    Value<int>? qty,
+    Value<int>? provisionalCost,
+    Value<int>? actualCost,
+    Value<int>? cogsDiff,
+    Value<String>? status,
+    Value<String>? createdAt,
+  }) {
+    return ReceiptBillingsCompanion(
+      id: id ?? this.id,
+      receiptId: receiptId ?? this.receiptId,
+      invoiceId: invoiceId ?? this.invoiceId,
+      qty: qty ?? this.qty,
+      provisionalCost: provisionalCost ?? this.provisionalCost,
+      actualCost: actualCost ?? this.actualCost,
+      cogsDiff: cogsDiff ?? this.cogsDiff,
+      status: status ?? this.status,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (receiptId.present) {
+      map['receipt_id'] = Variable<int>(receiptId.value);
+    }
+    if (invoiceId.present) {
+      map['invoice_id'] = Variable<int>(invoiceId.value);
+    }
+    if (qty.present) {
+      map['qty'] = Variable<int>(qty.value);
+    }
+    if (provisionalCost.present) {
+      map['provisional_cost'] = Variable<int>(provisionalCost.value);
+    }
+    if (actualCost.present) {
+      map['actual_cost'] = Variable<int>(actualCost.value);
+    }
+    if (cogsDiff.present) {
+      map['cogs_diff'] = Variable<int>(cogsDiff.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<String>(createdAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ReceiptBillingsCompanion(')
+          ..write('id: $id, ')
+          ..write('receiptId: $receiptId, ')
+          ..write('invoiceId: $invoiceId, ')
+          ..write('qty: $qty, ')
+          ..write('provisionalCost: $provisionalCost, ')
+          ..write('actualCost: $actualCost, ')
+          ..write('cogsDiff: $cogsDiff, ')
+          ..write('status: $status, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class CostAdjustments extends Table
+    with TableInfo<CostAdjustments, CostAdjustment> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  CostAdjustments(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'PRIMARY KEY AUTOINCREMENT',
+  );
+  static const VerificationMeta _productIdMeta = const VerificationMeta(
+    'productId',
+  );
+  late final GeneratedColumn<int> productId = GeneratedColumn<int>(
+    'product_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL REFERENCES products(id)',
+  );
+  static const VerificationMeta _invoiceItemIdMeta = const VerificationMeta(
+    'invoiceItemId',
+  );
+  late final GeneratedColumn<int> invoiceItemId = GeneratedColumn<int>(
+    'invoice_item_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'REFERENCES invoice_items(id)',
+  );
+  static const VerificationMeta _dateMeta = const VerificationMeta('date');
+  late final GeneratedColumn<String> date = GeneratedColumn<String>(
+    'date',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _amountMeta = const VerificationMeta('amount');
+  late final GeneratedColumn<int> amount = GeneratedColumn<int>(
+    'amount',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _sourceTypeMeta = const VerificationMeta(
+    'sourceType',
+  );
+  late final GeneratedColumn<String> sourceType = GeneratedColumn<String>(
+    'source_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _sourceIdMeta = const VerificationMeta(
+    'sourceId',
+  );
+  late final GeneratedColumn<int> sourceId = GeneratedColumn<int>(
+    'source_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _journalEntryIdMeta = const VerificationMeta(
+    'journalEntryId',
+  );
+  late final GeneratedColumn<int> journalEntryId = GeneratedColumn<int>(
+    'journal_entry_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  static const VerificationMeta _reasonMeta = const VerificationMeta('reason');
+  late final GeneratedColumn<String> reason = GeneratedColumn<String>(
+    'reason',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  late final GeneratedColumn<String> createdAt = GeneratedColumn<String>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    productId,
+    invoiceItemId,
+    date,
+    amount,
+    sourceType,
+    sourceId,
+    journalEntryId,
+    reason,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'cost_adjustments';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CostAdjustment> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('product_id')) {
+      context.handle(
+        _productIdMeta,
+        productId.isAcceptableOrUnknown(data['product_id']!, _productIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_productIdMeta);
+    }
+    if (data.containsKey('invoice_item_id')) {
+      context.handle(
+        _invoiceItemIdMeta,
+        invoiceItemId.isAcceptableOrUnknown(
+          data['invoice_item_id']!,
+          _invoiceItemIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('date')) {
+      context.handle(
+        _dateMeta,
+        date.isAcceptableOrUnknown(data['date']!, _dateMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_dateMeta);
+    }
+    if (data.containsKey('amount')) {
+      context.handle(
+        _amountMeta,
+        amount.isAcceptableOrUnknown(data['amount']!, _amountMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_amountMeta);
+    }
+    if (data.containsKey('source_type')) {
+      context.handle(
+        _sourceTypeMeta,
+        sourceType.isAcceptableOrUnknown(data['source_type']!, _sourceTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceTypeMeta);
+    }
+    if (data.containsKey('source_id')) {
+      context.handle(
+        _sourceIdMeta,
+        sourceId.isAcceptableOrUnknown(data['source_id']!, _sourceIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceIdMeta);
+    }
+    if (data.containsKey('journal_entry_id')) {
+      context.handle(
+        _journalEntryIdMeta,
+        journalEntryId.isAcceptableOrUnknown(
+          data['journal_entry_id']!,
+          _journalEntryIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('reason')) {
+      context.handle(
+        _reasonMeta,
+        reason.isAcceptableOrUnknown(data['reason']!, _reasonMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  CostAdjustment map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CostAdjustment(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      productId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}product_id'],
+      )!,
+      invoiceItemId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}invoice_item_id'],
+      ),
+      date: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}date'],
+      )!,
+      amount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}amount'],
+      )!,
+      sourceType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_type'],
+      )!,
+      sourceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}source_id'],
+      )!,
+      journalEntryId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}journal_entry_id'],
+      ),
+      reason: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reason'],
+      ),
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  CostAdjustments createAlias(String alias) {
+    return CostAdjustments(attachedDatabase, alias);
+  }
+
+  @override
+  bool get dontWriteConstraints => true;
+}
+
+class CostAdjustment extends DataClass implements Insertable<CostAdjustment> {
+  final int id;
+  final int productId;
+  final int? invoiceItemId;
+  final String date;
+  final int amount;
+  final String sourceType;
+  final int sourceId;
+  final int? journalEntryId;
+  final String? reason;
+  final String createdAt;
+  const CostAdjustment({
+    required this.id,
+    required this.productId,
+    this.invoiceItemId,
+    required this.date,
+    required this.amount,
+    required this.sourceType,
+    required this.sourceId,
+    this.journalEntryId,
+    this.reason,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['product_id'] = Variable<int>(productId);
+    if (!nullToAbsent || invoiceItemId != null) {
+      map['invoice_item_id'] = Variable<int>(invoiceItemId);
+    }
+    map['date'] = Variable<String>(date);
+    map['amount'] = Variable<int>(amount);
+    map['source_type'] = Variable<String>(sourceType);
+    map['source_id'] = Variable<int>(sourceId);
+    if (!nullToAbsent || journalEntryId != null) {
+      map['journal_entry_id'] = Variable<int>(journalEntryId);
+    }
+    if (!nullToAbsent || reason != null) {
+      map['reason'] = Variable<String>(reason);
+    }
+    map['created_at'] = Variable<String>(createdAt);
+    return map;
+  }
+
+  CostAdjustmentsCompanion toCompanion(bool nullToAbsent) {
+    return CostAdjustmentsCompanion(
+      id: Value(id),
+      productId: Value(productId),
+      invoiceItemId: invoiceItemId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(invoiceItemId),
+      date: Value(date),
+      amount: Value(amount),
+      sourceType: Value(sourceType),
+      sourceId: Value(sourceId),
+      journalEntryId: journalEntryId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(journalEntryId),
+      reason: reason == null && nullToAbsent
+          ? const Value.absent()
+          : Value(reason),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory CostAdjustment.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CostAdjustment(
+      id: serializer.fromJson<int>(json['id']),
+      productId: serializer.fromJson<int>(json['product_id']),
+      invoiceItemId: serializer.fromJson<int?>(json['invoice_item_id']),
+      date: serializer.fromJson<String>(json['date']),
+      amount: serializer.fromJson<int>(json['amount']),
+      sourceType: serializer.fromJson<String>(json['source_type']),
+      sourceId: serializer.fromJson<int>(json['source_id']),
+      journalEntryId: serializer.fromJson<int?>(json['journal_entry_id']),
+      reason: serializer.fromJson<String?>(json['reason']),
+      createdAt: serializer.fromJson<String>(json['created_at']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'product_id': serializer.toJson<int>(productId),
+      'invoice_item_id': serializer.toJson<int?>(invoiceItemId),
+      'date': serializer.toJson<String>(date),
+      'amount': serializer.toJson<int>(amount),
+      'source_type': serializer.toJson<String>(sourceType),
+      'source_id': serializer.toJson<int>(sourceId),
+      'journal_entry_id': serializer.toJson<int?>(journalEntryId),
+      'reason': serializer.toJson<String?>(reason),
+      'created_at': serializer.toJson<String>(createdAt),
+    };
+  }
+
+  CostAdjustment copyWith({
+    int? id,
+    int? productId,
+    Value<int?> invoiceItemId = const Value.absent(),
+    String? date,
+    int? amount,
+    String? sourceType,
+    int? sourceId,
+    Value<int?> journalEntryId = const Value.absent(),
+    Value<String?> reason = const Value.absent(),
+    String? createdAt,
+  }) => CostAdjustment(
+    id: id ?? this.id,
+    productId: productId ?? this.productId,
+    invoiceItemId: invoiceItemId.present
+        ? invoiceItemId.value
+        : this.invoiceItemId,
+    date: date ?? this.date,
+    amount: amount ?? this.amount,
+    sourceType: sourceType ?? this.sourceType,
+    sourceId: sourceId ?? this.sourceId,
+    journalEntryId: journalEntryId.present
+        ? journalEntryId.value
+        : this.journalEntryId,
+    reason: reason.present ? reason.value : this.reason,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  CostAdjustment copyWithCompanion(CostAdjustmentsCompanion data) {
+    return CostAdjustment(
+      id: data.id.present ? data.id.value : this.id,
+      productId: data.productId.present ? data.productId.value : this.productId,
+      invoiceItemId: data.invoiceItemId.present
+          ? data.invoiceItemId.value
+          : this.invoiceItemId,
+      date: data.date.present ? data.date.value : this.date,
+      amount: data.amount.present ? data.amount.value : this.amount,
+      sourceType: data.sourceType.present
+          ? data.sourceType.value
+          : this.sourceType,
+      sourceId: data.sourceId.present ? data.sourceId.value : this.sourceId,
+      journalEntryId: data.journalEntryId.present
+          ? data.journalEntryId.value
+          : this.journalEntryId,
+      reason: data.reason.present ? data.reason.value : this.reason,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CostAdjustment(')
+          ..write('id: $id, ')
+          ..write('productId: $productId, ')
+          ..write('invoiceItemId: $invoiceItemId, ')
+          ..write('date: $date, ')
+          ..write('amount: $amount, ')
+          ..write('sourceType: $sourceType, ')
+          ..write('sourceId: $sourceId, ')
+          ..write('journalEntryId: $journalEntryId, ')
+          ..write('reason: $reason, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    productId,
+    invoiceItemId,
+    date,
+    amount,
+    sourceType,
+    sourceId,
+    journalEntryId,
+    reason,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CostAdjustment &&
+          other.id == this.id &&
+          other.productId == this.productId &&
+          other.invoiceItemId == this.invoiceItemId &&
+          other.date == this.date &&
+          other.amount == this.amount &&
+          other.sourceType == this.sourceType &&
+          other.sourceId == this.sourceId &&
+          other.journalEntryId == this.journalEntryId &&
+          other.reason == this.reason &&
+          other.createdAt == this.createdAt);
+}
+
+class CostAdjustmentsCompanion extends UpdateCompanion<CostAdjustment> {
+  final Value<int> id;
+  final Value<int> productId;
+  final Value<int?> invoiceItemId;
+  final Value<String> date;
+  final Value<int> amount;
+  final Value<String> sourceType;
+  final Value<int> sourceId;
+  final Value<int?> journalEntryId;
+  final Value<String?> reason;
+  final Value<String> createdAt;
+  const CostAdjustmentsCompanion({
+    this.id = const Value.absent(),
+    this.productId = const Value.absent(),
+    this.invoiceItemId = const Value.absent(),
+    this.date = const Value.absent(),
+    this.amount = const Value.absent(),
+    this.sourceType = const Value.absent(),
+    this.sourceId = const Value.absent(),
+    this.journalEntryId = const Value.absent(),
+    this.reason = const Value.absent(),
+    this.createdAt = const Value.absent(),
+  });
+  CostAdjustmentsCompanion.insert({
+    this.id = const Value.absent(),
+    required int productId,
+    this.invoiceItemId = const Value.absent(),
+    required String date,
+    required int amount,
+    required String sourceType,
+    required int sourceId,
+    this.journalEntryId = const Value.absent(),
+    this.reason = const Value.absent(),
+    required String createdAt,
+  }) : productId = Value(productId),
+       date = Value(date),
+       amount = Value(amount),
+       sourceType = Value(sourceType),
+       sourceId = Value(sourceId),
+       createdAt = Value(createdAt);
+  static Insertable<CostAdjustment> custom({
+    Expression<int>? id,
+    Expression<int>? productId,
+    Expression<int>? invoiceItemId,
+    Expression<String>? date,
+    Expression<int>? amount,
+    Expression<String>? sourceType,
+    Expression<int>? sourceId,
+    Expression<int>? journalEntryId,
+    Expression<String>? reason,
+    Expression<String>? createdAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (productId != null) 'product_id': productId,
+      if (invoiceItemId != null) 'invoice_item_id': invoiceItemId,
+      if (date != null) 'date': date,
+      if (amount != null) 'amount': amount,
+      if (sourceType != null) 'source_type': sourceType,
+      if (sourceId != null) 'source_id': sourceId,
+      if (journalEntryId != null) 'journal_entry_id': journalEntryId,
+      if (reason != null) 'reason': reason,
+      if (createdAt != null) 'created_at': createdAt,
+    });
+  }
+
+  CostAdjustmentsCompanion copyWith({
+    Value<int>? id,
+    Value<int>? productId,
+    Value<int?>? invoiceItemId,
+    Value<String>? date,
+    Value<int>? amount,
+    Value<String>? sourceType,
+    Value<int>? sourceId,
+    Value<int?>? journalEntryId,
+    Value<String?>? reason,
+    Value<String>? createdAt,
+  }) {
+    return CostAdjustmentsCompanion(
+      id: id ?? this.id,
+      productId: productId ?? this.productId,
+      invoiceItemId: invoiceItemId ?? this.invoiceItemId,
+      date: date ?? this.date,
+      amount: amount ?? this.amount,
+      sourceType: sourceType ?? this.sourceType,
+      sourceId: sourceId ?? this.sourceId,
+      journalEntryId: journalEntryId ?? this.journalEntryId,
+      reason: reason ?? this.reason,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (productId.present) {
+      map['product_id'] = Variable<int>(productId.value);
+    }
+    if (invoiceItemId.present) {
+      map['invoice_item_id'] = Variable<int>(invoiceItemId.value);
+    }
+    if (date.present) {
+      map['date'] = Variable<String>(date.value);
+    }
+    if (amount.present) {
+      map['amount'] = Variable<int>(amount.value);
+    }
+    if (sourceType.present) {
+      map['source_type'] = Variable<String>(sourceType.value);
+    }
+    if (sourceId.present) {
+      map['source_id'] = Variable<int>(sourceId.value);
+    }
+    if (journalEntryId.present) {
+      map['journal_entry_id'] = Variable<int>(journalEntryId.value);
+    }
+    if (reason.present) {
+      map['reason'] = Variable<String>(reason.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<String>(createdAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CostAdjustmentsCompanion(')
+          ..write('id: $id, ')
+          ..write('productId: $productId, ')
+          ..write('invoiceItemId: $invoiceItemId, ')
+          ..write('date: $date, ')
+          ..write('amount: $amount, ')
+          ..write('sourceType: $sourceType, ')
+          ..write('sourceId: $sourceId, ')
+          ..write('journalEntryId: $journalEntryId, ')
+          ..write('reason: $reason, ')
+          ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
   }
@@ -25171,6 +27356,25 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_nss_src',
     'CREATE INDEX idx_nss_src ON negative_stock_settlements (in_source_type, in_source_id)',
   );
+  late final GoodsReceipts goodsReceipts = GoodsReceipts(this);
+  late final Index idxGrProd = Index(
+    'idx_gr_prod',
+    'CREATE INDEX idx_gr_prod ON goods_receipts (product_id, status)',
+  );
+  late final ReceiptBillings receiptBillings = ReceiptBillings(this);
+  late final Index idxRbInv = Index(
+    'idx_rb_inv',
+    'CREATE INDEX idx_rb_inv ON receipt_billings (invoice_id)',
+  );
+  late final CostAdjustments costAdjustments = CostAdjustments(this);
+  late final Index idxCaItem = Index(
+    'idx_ca_item',
+    'CREATE INDEX idx_ca_item ON cost_adjustments (invoice_item_id)',
+  );
+  late final Index idxCaDate = Index(
+    'idx_ca_date',
+    'CREATE INDEX idx_ca_date ON cost_adjustments (date)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -25234,6 +27438,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     idxNslItem,
     negativeStockSettlements,
     idxNssSrc,
+    goodsReceipts,
+    idxGrProd,
+    receiptBillings,
+    idxRbInv,
+    costAdjustments,
+    idxCaItem,
+    idxCaDate,
   ];
 }
 
@@ -30242,6 +32453,44 @@ final class $ProductsReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<GoodsReceipts, List<GoodsReceipt>>
+  _goodsReceiptsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.goodsReceipts,
+    aliasName: 'products__id__goods_receipts__product_id',
+  );
+
+  $GoodsReceiptsProcessedTableManager get goodsReceiptsRefs {
+    final manager = $GoodsReceiptsTableManager(
+      $_db,
+      $_db.goodsReceipts,
+    ).filter((f) => f.productId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_goodsReceiptsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<CostAdjustments, List<CostAdjustment>>
+  _costAdjustmentsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.costAdjustments,
+    aliasName: 'products__id__cost_adjustments__product_id',
+  );
+
+  $CostAdjustmentsProcessedTableManager get costAdjustmentsRefs {
+    final manager = $CostAdjustmentsTableManager(
+      $_db,
+      $_db.costAdjustments,
+    ).filter((f) => f.productId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _costAdjustmentsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $ProductsFilterComposer extends Composer<_$AppDatabase, Products> {
@@ -30524,6 +32773,56 @@ class $ProductsFilterComposer extends Composer<_$AppDatabase, Products> {
           }) => $NegativeStockLayersFilterComposer(
             $db: $db,
             $table: $db.negativeStockLayers,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> goodsReceiptsRefs(
+    Expression<bool> Function($GoodsReceiptsFilterComposer f) f,
+  ) {
+    final $GoodsReceiptsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.goodsReceipts,
+      getReferencedColumn: (t) => t.productId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $GoodsReceiptsFilterComposer(
+            $db: $db,
+            $table: $db.goodsReceipts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> costAdjustmentsRefs(
+    Expression<bool> Function($CostAdjustmentsFilterComposer f) f,
+  ) {
+    final $CostAdjustmentsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.costAdjustments,
+      getReferencedColumn: (t) => t.productId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CostAdjustmentsFilterComposer(
+            $db: $db,
+            $table: $db.costAdjustments,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -30898,6 +33197,56 @@ class $ProductsAnnotationComposer extends Composer<_$AppDatabase, Products> {
     );
     return f(composer);
   }
+
+  Expression<T> goodsReceiptsRefs<T extends Object>(
+    Expression<T> Function($GoodsReceiptsAnnotationComposer a) f,
+  ) {
+    final $GoodsReceiptsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.goodsReceipts,
+      getReferencedColumn: (t) => t.productId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $GoodsReceiptsAnnotationComposer(
+            $db: $db,
+            $table: $db.goodsReceipts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<T> costAdjustmentsRefs<T extends Object>(
+    Expression<T> Function($CostAdjustmentsAnnotationComposer a) f,
+  ) {
+    final $CostAdjustmentsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.costAdjustments,
+      getReferencedColumn: (t) => t.productId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CostAdjustmentsAnnotationComposer(
+            $db: $db,
+            $table: $db.costAdjustments,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $ProductsTableManager
@@ -30924,6 +33273,8 @@ class $ProductsTableManager
             bool stockCountItemsRefs,
             bool equipmentTripsRefs,
             bool negativeStockLayersRefs,
+            bool goodsReceiptsRefs,
+            bool costAdjustmentsRefs,
           })
         > {
   $ProductsTableManager(_$AppDatabase db, Products table)
@@ -31001,6 +33352,8 @@ class $ProductsTableManager
                 stockCountItemsRefs = false,
                 equipmentTripsRefs = false,
                 negativeStockLayersRefs = false,
+                goodsReceiptsRefs = false,
+                costAdjustmentsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
@@ -31013,6 +33366,8 @@ class $ProductsTableManager
                     if (stockCountItemsRefs) db.stockCountItems,
                     if (equipmentTripsRefs) db.equipmentTrips,
                     if (negativeStockLayersRefs) db.negativeStockLayers,
+                    if (goodsReceiptsRefs) db.goodsReceipts,
+                    if (costAdjustmentsRefs) db.costAdjustments,
                   ],
                   addJoins:
                       <
@@ -31213,6 +33568,44 @@ class $ProductsTableManager
                           referencedColumn: 'product_id',
                           typedResults: items,
                         ),
+                      if (goodsReceiptsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          Product,
+                          Products,
+                          GoodsReceipt,
+                          GoodsReceipts
+                        >(
+                          currentTable: table,
+                          referencedTable: $ProductsReferences
+                              ._goodsReceiptsRefsTable(db),
+                          managerFromTypedResult: (p0) => $ProductsReferences(
+                            db,
+                            table,
+                            p0,
+                          ).goodsReceiptsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'product_id',
+                          typedResults: items,
+                        ),
+                      if (costAdjustmentsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          Product,
+                          Products,
+                          CostAdjustment,
+                          CostAdjustments
+                        >(
+                          currentTable: table,
+                          referencedTable: $ProductsReferences
+                              ._costAdjustmentsRefsTable(db),
+                          managerFromTypedResult: (p0) => $ProductsReferences(
+                            db,
+                            table,
+                            p0,
+                          ).costAdjustmentsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'product_id',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -31244,6 +33637,8 @@ typedef $ProductsProcessedTableManager =
         bool stockCountItemsRefs,
         bool equipmentTripsRefs,
         bool negativeStockLayersRefs,
+        bool goodsReceiptsRefs,
+        bool costAdjustmentsRefs,
       })
     >;
 typedef $ProductUnitsCreateCompanionBuilder =
@@ -35677,6 +38072,26 @@ final class $InvoicesReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<ReceiptBillings, List<ReceiptBilling>>
+  _receiptBillingsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.receiptBillings,
+    aliasName: 'invoices__id__receipt_billings__invoice_id',
+  );
+
+  $ReceiptBillingsProcessedTableManager get receiptBillingsRefs {
+    final manager = $ReceiptBillingsTableManager(
+      $_db,
+      $_db.receiptBillings,
+    ).filter((f) => f.invoiceId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _receiptBillingsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $InvoicesFilterComposer extends Composer<_$AppDatabase, Invoices> {
@@ -35988,6 +38403,31 @@ class $InvoicesFilterComposer extends Composer<_$AppDatabase, Invoices> {
           }) => $NegativeStockLayersFilterComposer(
             $db: $db,
             $table: $db.negativeStockLayers,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> receiptBillingsRefs(
+    Expression<bool> Function($ReceiptBillingsFilterComposer f) f,
+  ) {
+    final $ReceiptBillingsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.receiptBillings,
+      getReferencedColumn: (t) => t.invoiceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ReceiptBillingsFilterComposer(
+            $db: $db,
+            $table: $db.receiptBillings,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -36554,6 +38994,31 @@ class $InvoicesAnnotationComposer extends Composer<_$AppDatabase, Invoices> {
     );
     return f(composer);
   }
+
+  Expression<T> receiptBillingsRefs<T extends Object>(
+    Expression<T> Function($ReceiptBillingsAnnotationComposer a) f,
+  ) {
+    final $ReceiptBillingsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.receiptBillings,
+      getReferencedColumn: (t) => t.invoiceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ReceiptBillingsAnnotationComposer(
+            $db: $db,
+            $table: $db.receiptBillings,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $InvoicesTableManager
@@ -36577,6 +39042,7 @@ class $InvoicesTableManager
             bool freightCarrierId,
             bool invoiceItemsRefs,
             bool negativeStockLayersRefs,
+            bool receiptBillingsRefs,
           })
         > {
   $InvoicesTableManager(_$AppDatabase db, Invoices table)
@@ -36751,12 +39217,14 @@ class $InvoicesTableManager
                 freightCarrierId = false,
                 invoiceItemsRefs = false,
                 negativeStockLayersRefs = false,
+                receiptBillingsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
                   explicitlyWatchedTables: [
                     if (invoiceItemsRefs) db.invoiceItems,
                     if (negativeStockLayersRefs) db.negativeStockLayers,
+                    if (receiptBillingsRefs) db.receiptBillings,
                   ],
                   addJoins:
                       <
@@ -36882,6 +39350,25 @@ class $InvoicesTableManager
                           referencedColumn: 'source_invoice_id',
                           typedResults: items,
                         ),
+                      if (receiptBillingsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          Invoice,
+                          Invoices,
+                          ReceiptBilling,
+                          ReceiptBillings
+                        >(
+                          currentTable: table,
+                          referencedTable: $InvoicesReferences
+                              ._receiptBillingsRefsTable(db),
+                          managerFromTypedResult: (p0) => $InvoicesReferences(
+                            db,
+                            table,
+                            p0,
+                          ).receiptBillingsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'invoice_id',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -36910,6 +39397,7 @@ typedef $InvoicesProcessedTableManager =
         bool freightCarrierId,
         bool invoiceItemsRefs,
         bool negativeStockLayersRefs,
+        bool receiptBillingsRefs,
       })
     >;
 typedef $InvoiceItemsCreateCompanionBuilder =
@@ -37037,6 +39525,26 @@ final class $InvoiceItemsReferences
 
     final cache = $_typedResult.readTableOrNull(
       _negativeStockLayersRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<CostAdjustments, List<CostAdjustment>>
+  _costAdjustmentsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.costAdjustments,
+    aliasName: 'invoice_items__id__cost_adjustments__invoice_item_id',
+  );
+
+  $CostAdjustmentsProcessedTableManager get costAdjustmentsRefs {
+    final manager = $CostAdjustmentsTableManager(
+      $_db,
+      $_db.costAdjustments,
+    ).filter((f) => f.invoiceItemId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _costAdjustmentsRefsTable($_db),
     );
     return ProcessedTableManager(
       manager.$state.copyWith(prefetchedData: cache),
@@ -37216,6 +39724,31 @@ class $InvoiceItemsFilterComposer
           }) => $NegativeStockLayersFilterComposer(
             $db: $db,
             $table: $db.negativeStockLayers,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> costAdjustmentsRefs(
+    Expression<bool> Function($CostAdjustmentsFilterComposer f) f,
+  ) {
+    final $CostAdjustmentsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.costAdjustments,
+      getReferencedColumn: (t) => t.invoiceItemId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CostAdjustmentsFilterComposer(
+            $db: $db,
+            $table: $db.costAdjustments,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -37549,6 +40082,31 @@ class $InvoiceItemsAnnotationComposer
     );
     return f(composer);
   }
+
+  Expression<T> costAdjustmentsRefs<T extends Object>(
+    Expression<T> Function($CostAdjustmentsAnnotationComposer a) f,
+  ) {
+    final $CostAdjustmentsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.costAdjustments,
+      getReferencedColumn: (t) => t.invoiceItemId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CostAdjustmentsAnnotationComposer(
+            $db: $db,
+            $table: $db.costAdjustments,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $InvoiceItemsTableManager
@@ -37570,6 +40128,7 @@ class $InvoiceItemsTableManager
             bool unitId,
             bool originalItemId,
             bool negativeStockLayersRefs,
+            bool costAdjustmentsRefs,
           })
         > {
   $InvoiceItemsTableManager(_$AppDatabase db, InvoiceItems table)
@@ -37666,11 +40225,13 @@ class $InvoiceItemsTableManager
                 unitId = false,
                 originalItemId = false,
                 negativeStockLayersRefs = false,
+                costAdjustmentsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
                   explicitlyWatchedTables: [
                     if (negativeStockLayersRefs) db.negativeStockLayers,
+                    if (costAdjustmentsRefs) db.costAdjustments,
                   ],
                   addJoins:
                       <
@@ -37765,6 +40326,26 @@ class $InvoiceItemsTableManager
                           referencedColumn: 'source_invoice_item_id',
                           typedResults: items,
                         ),
+                      if (costAdjustmentsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          InvoiceItem,
+                          InvoiceItems,
+                          CostAdjustment,
+                          CostAdjustments
+                        >(
+                          currentTable: table,
+                          referencedTable: $InvoiceItemsReferences
+                              ._costAdjustmentsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $InvoiceItemsReferences(
+                                db,
+                                table,
+                                p0,
+                              ).costAdjustmentsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'invoice_item_id',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -37791,6 +40372,7 @@ typedef $InvoiceItemsProcessedTableManager =
         bool unitId,
         bool originalItemId,
         bool negativeStockLayersRefs,
+        bool costAdjustmentsRefs,
       })
     >;
 typedef $InventoryMovementsCreateCompanionBuilder =
@@ -44355,6 +46937,24 @@ final class $EquipmentTripsReferences
       manager.$state.copyWith(prefetchedData: [item]),
     );
   }
+
+  static MultiTypedResultKey<GoodsReceipts, List<GoodsReceipt>>
+  _goodsReceiptsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.goodsReceipts,
+    aliasName: 'equipment_trips__id__goods_receipts__trip_id',
+  );
+
+  $GoodsReceiptsProcessedTableManager get goodsReceiptsRefs {
+    final manager = $GoodsReceiptsTableManager(
+      $_db,
+      $_db.goodsReceipts,
+    ).filter((f) => f.tripId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_goodsReceiptsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $EquipmentTripsFilterComposer
@@ -44534,6 +47134,31 @@ class $EquipmentTripsFilterComposer
           ),
     );
     return composer;
+  }
+
+  Expression<bool> goodsReceiptsRefs(
+    Expression<bool> Function($GoodsReceiptsFilterComposer f) f,
+  ) {
+    final $GoodsReceiptsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.goodsReceipts,
+      getReferencedColumn: (t) => t.tripId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $GoodsReceiptsFilterComposer(
+            $db: $db,
+            $table: $db.goodsReceipts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
   }
 }
 
@@ -44877,6 +47502,31 @@ class $EquipmentTripsAnnotationComposer
     );
     return composer;
   }
+
+  Expression<T> goodsReceiptsRefs<T extends Object>(
+    Expression<T> Function($GoodsReceiptsAnnotationComposer a) f,
+  ) {
+    final $GoodsReceiptsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.goodsReceipts,
+      getReferencedColumn: (t) => t.tripId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $GoodsReceiptsAnnotationComposer(
+            $db: $db,
+            $table: $db.goodsReceipts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $EquipmentTripsTableManager
@@ -44898,6 +47548,7 @@ class $EquipmentTripsTableManager
             bool currencyCode,
             bool purchaseInvoiceId,
             bool saleInvoiceId,
+            bool goodsReceiptsRefs,
           })
         > {
   $EquipmentTripsTableManager(_$AppDatabase db, EquipmentTrips table)
@@ -44998,10 +47649,13 @@ class $EquipmentTripsTableManager
                 currencyCode = false,
                 purchaseInvoiceId = false,
                 saleInvoiceId = false,
+                goodsReceiptsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
-                  explicitlyWatchedTables: [],
+                  explicitlyWatchedTables: [
+                    if (goodsReceiptsRefs) db.goodsReceipts,
+                  ],
                   addJoins:
                       <
                         T extends TableManagerState<
@@ -45087,7 +47741,28 @@ class $EquipmentTripsTableManager
                         return state;
                       },
                   getPrefetchedDataCallback: (items) async {
-                    return [];
+                    return [
+                      if (goodsReceiptsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          EquipmentTrip,
+                          EquipmentTrips,
+                          GoodsReceipt,
+                          GoodsReceipts
+                        >(
+                          currentTable: table,
+                          referencedTable: $EquipmentTripsReferences
+                              ._goodsReceiptsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $EquipmentTripsReferences(
+                                db,
+                                table,
+                                p0,
+                              ).goodsReceiptsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'trip_id',
+                          typedResults: items,
+                        ),
+                    ];
                   },
                 );
               },
@@ -45113,6 +47788,7 @@ typedef $EquipmentTripsProcessedTableManager =
         bool currencyCode,
         bool purchaseInvoiceId,
         bool saleInvoiceId,
+        bool goodsReceiptsRefs,
       })
     >;
 typedef $EquipmentExpensesCreateCompanionBuilder =
@@ -48485,6 +51161,7 @@ typedef $NegativeStockSettlementsCreateCompanionBuilder =
       required int layerId,
       required String inSourceType,
       required int inSourceId,
+      Value<int> inItemId,
       required int qty,
       required int provisionalCost,
       required int actualCost,
@@ -48499,6 +51176,7 @@ typedef $NegativeStockSettlementsUpdateCompanionBuilder =
       Value<int> layerId,
       Value<String> inSourceType,
       Value<int> inSourceId,
+      Value<int> inItemId,
       Value<int> qty,
       Value<int> provisionalCost,
       Value<int> actualCost,
@@ -48562,6 +51240,11 @@ class $NegativeStockSettlementsFilterComposer
 
   ColumnFilters<int> get inSourceId => $composableBuilder(
     column: $table.inSourceId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get inItemId => $composableBuilder(
+    column: $table.inItemId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -48648,6 +51331,11 @@ class $NegativeStockSettlementsOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get inItemId => $composableBuilder(
+    column: $table.inItemId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get qty => $composableBuilder(
     column: $table.qty,
     builder: (column) => ColumnOrderings(column),
@@ -48728,6 +51416,9 @@ class $NegativeStockSettlementsAnnotationComposer
     column: $table.inSourceId,
     builder: (column) => column,
   );
+
+  GeneratedColumn<int> get inItemId =>
+      $composableBuilder(column: $table.inItemId, builder: (column) => column);
 
   GeneratedColumn<int> get qty =>
       $composableBuilder(column: $table.qty, builder: (column) => column);
@@ -48817,6 +51508,7 @@ class $NegativeStockSettlementsTableManager
                 Value<int> layerId = const Value.absent(),
                 Value<String> inSourceType = const Value.absent(),
                 Value<int> inSourceId = const Value.absent(),
+                Value<int> inItemId = const Value.absent(),
                 Value<int> qty = const Value.absent(),
                 Value<int> provisionalCost = const Value.absent(),
                 Value<int> actualCost = const Value.absent(),
@@ -48829,6 +51521,7 @@ class $NegativeStockSettlementsTableManager
                 layerId: layerId,
                 inSourceType: inSourceType,
                 inSourceId: inSourceId,
+                inItemId: inItemId,
                 qty: qty,
                 provisionalCost: provisionalCost,
                 actualCost: actualCost,
@@ -48843,6 +51536,7 @@ class $NegativeStockSettlementsTableManager
                 required int layerId,
                 required String inSourceType,
                 required int inSourceId,
+                Value<int> inItemId = const Value.absent(),
                 required int qty,
                 required int provisionalCost,
                 required int actualCost,
@@ -48855,6 +51549,7 @@ class $NegativeStockSettlementsTableManager
                 layerId: layerId,
                 inSourceType: inSourceType,
                 inSourceId: inSourceId,
+                inItemId: inItemId,
                 qty: qty,
                 provisionalCost: provisionalCost,
                 actualCost: actualCost,
@@ -48934,6 +51629,1732 @@ typedef $NegativeStockSettlementsProcessedTableManager =
       (NegativeStockSettlement, $NegativeStockSettlementsReferences),
       NegativeStockSettlement,
       PrefetchHooks Function({bool layerId})
+    >;
+typedef $GoodsReceiptsCreateCompanionBuilder =
+    GoodsReceiptsCompanion Function({
+      Value<int> id,
+      required int tripId,
+      required int productId,
+      required String receiptDate,
+      required int qtyReceived,
+      Value<int> qtyInvoiced,
+      Value<int> provisionalCost,
+      Value<int> provisionalUnitCost,
+      Value<String> costSource,
+      Value<String?> costCurrency,
+      Value<int> costRate,
+      Value<int> actualCost,
+      Value<int> remainingUnbilledCost,
+      Value<int?> movementId,
+      Value<int?> journalEntryId,
+      Value<String> status,
+      required String createdAt,
+    });
+typedef $GoodsReceiptsUpdateCompanionBuilder =
+    GoodsReceiptsCompanion Function({
+      Value<int> id,
+      Value<int> tripId,
+      Value<int> productId,
+      Value<String> receiptDate,
+      Value<int> qtyReceived,
+      Value<int> qtyInvoiced,
+      Value<int> provisionalCost,
+      Value<int> provisionalUnitCost,
+      Value<String> costSource,
+      Value<String?> costCurrency,
+      Value<int> costRate,
+      Value<int> actualCost,
+      Value<int> remainingUnbilledCost,
+      Value<int?> movementId,
+      Value<int?> journalEntryId,
+      Value<String> status,
+      Value<String> createdAt,
+    });
+
+final class $GoodsReceiptsReferences
+    extends BaseReferences<_$AppDatabase, GoodsReceipts, GoodsReceipt> {
+  $GoodsReceiptsReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static EquipmentTrips _tripIdTable(_$AppDatabase db) => db.equipmentTrips
+      .createAlias('goods_receipts__trip_id__equipment_trips__id');
+
+  $EquipmentTripsProcessedTableManager get tripId {
+    final $_column = $_itemColumn<int>('trip_id')!;
+
+    final manager = $EquipmentTripsTableManager(
+      $_db,
+      $_db.equipmentTrips,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_tripIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static Products _productIdTable(_$AppDatabase db) =>
+      db.products.createAlias('goods_receipts__product_id__products__id');
+
+  $ProductsProcessedTableManager get productId {
+    final $_column = $_itemColumn<int>('product_id')!;
+
+    final manager = $ProductsTableManager(
+      $_db,
+      $_db.products,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_productIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static MultiTypedResultKey<ReceiptBillings, List<ReceiptBilling>>
+  _receiptBillingsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.receiptBillings,
+    aliasName: 'goods_receipts__id__receipt_billings__receipt_id',
+  );
+
+  $ReceiptBillingsProcessedTableManager get receiptBillingsRefs {
+    final manager = $ReceiptBillingsTableManager(
+      $_db,
+      $_db.receiptBillings,
+    ).filter((f) => f.receiptId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _receiptBillingsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $GoodsReceiptsFilterComposer
+    extends Composer<_$AppDatabase, GoodsReceipts> {
+  $GoodsReceiptsFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get receiptDate => $composableBuilder(
+    column: $table.receiptDate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get qtyReceived => $composableBuilder(
+    column: $table.qtyReceived,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get qtyInvoiced => $composableBuilder(
+    column: $table.qtyInvoiced,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get provisionalCost => $composableBuilder(
+    column: $table.provisionalCost,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get provisionalUnitCost => $composableBuilder(
+    column: $table.provisionalUnitCost,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get costSource => $composableBuilder(
+    column: $table.costSource,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get costCurrency => $composableBuilder(
+    column: $table.costCurrency,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get costRate => $composableBuilder(
+    column: $table.costRate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get actualCost => $composableBuilder(
+    column: $table.actualCost,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get remainingUnbilledCost => $composableBuilder(
+    column: $table.remainingUnbilledCost,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get movementId => $composableBuilder(
+    column: $table.movementId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get journalEntryId => $composableBuilder(
+    column: $table.journalEntryId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $EquipmentTripsFilterComposer get tripId {
+    final $EquipmentTripsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.tripId,
+      referencedTable: $db.equipmentTrips,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $EquipmentTripsFilterComposer(
+            $db: $db,
+            $table: $db.equipmentTrips,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $ProductsFilterComposer get productId {
+    final $ProductsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.productId,
+      referencedTable: $db.products,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ProductsFilterComposer(
+            $db: $db,
+            $table: $db.products,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<bool> receiptBillingsRefs(
+    Expression<bool> Function($ReceiptBillingsFilterComposer f) f,
+  ) {
+    final $ReceiptBillingsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.receiptBillings,
+      getReferencedColumn: (t) => t.receiptId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ReceiptBillingsFilterComposer(
+            $db: $db,
+            $table: $db.receiptBillings,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $GoodsReceiptsOrderingComposer
+    extends Composer<_$AppDatabase, GoodsReceipts> {
+  $GoodsReceiptsOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get receiptDate => $composableBuilder(
+    column: $table.receiptDate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get qtyReceived => $composableBuilder(
+    column: $table.qtyReceived,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get qtyInvoiced => $composableBuilder(
+    column: $table.qtyInvoiced,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get provisionalCost => $composableBuilder(
+    column: $table.provisionalCost,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get provisionalUnitCost => $composableBuilder(
+    column: $table.provisionalUnitCost,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get costSource => $composableBuilder(
+    column: $table.costSource,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get costCurrency => $composableBuilder(
+    column: $table.costCurrency,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get costRate => $composableBuilder(
+    column: $table.costRate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get actualCost => $composableBuilder(
+    column: $table.actualCost,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get remainingUnbilledCost => $composableBuilder(
+    column: $table.remainingUnbilledCost,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get movementId => $composableBuilder(
+    column: $table.movementId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get journalEntryId => $composableBuilder(
+    column: $table.journalEntryId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $EquipmentTripsOrderingComposer get tripId {
+    final $EquipmentTripsOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.tripId,
+      referencedTable: $db.equipmentTrips,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $EquipmentTripsOrderingComposer(
+            $db: $db,
+            $table: $db.equipmentTrips,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $ProductsOrderingComposer get productId {
+    final $ProductsOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.productId,
+      referencedTable: $db.products,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ProductsOrderingComposer(
+            $db: $db,
+            $table: $db.products,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $GoodsReceiptsAnnotationComposer
+    extends Composer<_$AppDatabase, GoodsReceipts> {
+  $GoodsReceiptsAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get receiptDate => $composableBuilder(
+    column: $table.receiptDate,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get qtyReceived => $composableBuilder(
+    column: $table.qtyReceived,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get qtyInvoiced => $composableBuilder(
+    column: $table.qtyInvoiced,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get provisionalCost => $composableBuilder(
+    column: $table.provisionalCost,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get provisionalUnitCost => $composableBuilder(
+    column: $table.provisionalUnitCost,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get costSource => $composableBuilder(
+    column: $table.costSource,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get costCurrency => $composableBuilder(
+    column: $table.costCurrency,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get costRate =>
+      $composableBuilder(column: $table.costRate, builder: (column) => column);
+
+  GeneratedColumn<int> get actualCost => $composableBuilder(
+    column: $table.actualCost,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get remainingUnbilledCost => $composableBuilder(
+    column: $table.remainingUnbilledCost,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get movementId => $composableBuilder(
+    column: $table.movementId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get journalEntryId => $composableBuilder(
+    column: $table.journalEntryId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  $EquipmentTripsAnnotationComposer get tripId {
+    final $EquipmentTripsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.tripId,
+      referencedTable: $db.equipmentTrips,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $EquipmentTripsAnnotationComposer(
+            $db: $db,
+            $table: $db.equipmentTrips,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $ProductsAnnotationComposer get productId {
+    final $ProductsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.productId,
+      referencedTable: $db.products,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ProductsAnnotationComposer(
+            $db: $db,
+            $table: $db.products,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<T> receiptBillingsRefs<T extends Object>(
+    Expression<T> Function($ReceiptBillingsAnnotationComposer a) f,
+  ) {
+    final $ReceiptBillingsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.receiptBillings,
+      getReferencedColumn: (t) => t.receiptId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ReceiptBillingsAnnotationComposer(
+            $db: $db,
+            $table: $db.receiptBillings,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $GoodsReceiptsTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          GoodsReceipts,
+          GoodsReceipt,
+          $GoodsReceiptsFilterComposer,
+          $GoodsReceiptsOrderingComposer,
+          $GoodsReceiptsAnnotationComposer,
+          $GoodsReceiptsCreateCompanionBuilder,
+          $GoodsReceiptsUpdateCompanionBuilder,
+          (GoodsReceipt, $GoodsReceiptsReferences),
+          GoodsReceipt,
+          PrefetchHooks Function({
+            bool tripId,
+            bool productId,
+            bool receiptBillingsRefs,
+          })
+        > {
+  $GoodsReceiptsTableManager(_$AppDatabase db, GoodsReceipts table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $GoodsReceiptsFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $GoodsReceiptsOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $GoodsReceiptsAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> tripId = const Value.absent(),
+                Value<int> productId = const Value.absent(),
+                Value<String> receiptDate = const Value.absent(),
+                Value<int> qtyReceived = const Value.absent(),
+                Value<int> qtyInvoiced = const Value.absent(),
+                Value<int> provisionalCost = const Value.absent(),
+                Value<int> provisionalUnitCost = const Value.absent(),
+                Value<String> costSource = const Value.absent(),
+                Value<String?> costCurrency = const Value.absent(),
+                Value<int> costRate = const Value.absent(),
+                Value<int> actualCost = const Value.absent(),
+                Value<int> remainingUnbilledCost = const Value.absent(),
+                Value<int?> movementId = const Value.absent(),
+                Value<int?> journalEntryId = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String> createdAt = const Value.absent(),
+              }) => GoodsReceiptsCompanion(
+                id: id,
+                tripId: tripId,
+                productId: productId,
+                receiptDate: receiptDate,
+                qtyReceived: qtyReceived,
+                qtyInvoiced: qtyInvoiced,
+                provisionalCost: provisionalCost,
+                provisionalUnitCost: provisionalUnitCost,
+                costSource: costSource,
+                costCurrency: costCurrency,
+                costRate: costRate,
+                actualCost: actualCost,
+                remainingUnbilledCost: remainingUnbilledCost,
+                movementId: movementId,
+                journalEntryId: journalEntryId,
+                status: status,
+                createdAt: createdAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int tripId,
+                required int productId,
+                required String receiptDate,
+                required int qtyReceived,
+                Value<int> qtyInvoiced = const Value.absent(),
+                Value<int> provisionalCost = const Value.absent(),
+                Value<int> provisionalUnitCost = const Value.absent(),
+                Value<String> costSource = const Value.absent(),
+                Value<String?> costCurrency = const Value.absent(),
+                Value<int> costRate = const Value.absent(),
+                Value<int> actualCost = const Value.absent(),
+                Value<int> remainingUnbilledCost = const Value.absent(),
+                Value<int?> movementId = const Value.absent(),
+                Value<int?> journalEntryId = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                required String createdAt,
+              }) => GoodsReceiptsCompanion.insert(
+                id: id,
+                tripId: tripId,
+                productId: productId,
+                receiptDate: receiptDate,
+                qtyReceived: qtyReceived,
+                qtyInvoiced: qtyInvoiced,
+                provisionalCost: provisionalCost,
+                provisionalUnitCost: provisionalUnitCost,
+                costSource: costSource,
+                costCurrency: costCurrency,
+                costRate: costRate,
+                actualCost: actualCost,
+                remainingUnbilledCost: remainingUnbilledCost,
+                movementId: movementId,
+                journalEntryId: journalEntryId,
+                status: status,
+                createdAt: createdAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<GoodsReceipts, GoodsReceipt>(table),
+                  $GoodsReceiptsReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback:
+              ({
+                tripId = false,
+                productId = false,
+                receiptBillingsRefs = false,
+              }) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [
+                    if (receiptBillingsRefs) db.receiptBillings,
+                  ],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (tripId) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.tripId,
+                                    referencedTable: $GoodsReceiptsReferences
+                                        ._tripIdTable(db),
+                                    referencedColumn: $GoodsReceiptsReferences
+                                        ._tripIdTable(db)
+                                        .id,
+                                  )
+                                  as T;
+                        }
+                        if (productId) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.productId,
+                                    referencedTable: $GoodsReceiptsReferences
+                                        ._productIdTable(db),
+                                    referencedColumn: $GoodsReceiptsReferences
+                                        ._productIdTable(db)
+                                        .id,
+                                  )
+                                  as T;
+                        }
+
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [
+                      if (receiptBillingsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          GoodsReceipt,
+                          GoodsReceipts,
+                          ReceiptBilling,
+                          ReceiptBillings
+                        >(
+                          currentTable: table,
+                          referencedTable: $GoodsReceiptsReferences
+                              ._receiptBillingsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $GoodsReceiptsReferences(
+                                db,
+                                table,
+                                p0,
+                              ).receiptBillingsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'receipt_id',
+                          typedResults: items,
+                        ),
+                    ];
+                  },
+                );
+              },
+        ),
+      );
+}
+
+typedef $GoodsReceiptsProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      GoodsReceipts,
+      GoodsReceipt,
+      $GoodsReceiptsFilterComposer,
+      $GoodsReceiptsOrderingComposer,
+      $GoodsReceiptsAnnotationComposer,
+      $GoodsReceiptsCreateCompanionBuilder,
+      $GoodsReceiptsUpdateCompanionBuilder,
+      (GoodsReceipt, $GoodsReceiptsReferences),
+      GoodsReceipt,
+      PrefetchHooks Function({
+        bool tripId,
+        bool productId,
+        bool receiptBillingsRefs,
+      })
+    >;
+typedef $ReceiptBillingsCreateCompanionBuilder =
+    ReceiptBillingsCompanion Function({
+      Value<int> id,
+      required int receiptId,
+      required int invoiceId,
+      required int qty,
+      required int provisionalCost,
+      required int actualCost,
+      Value<int> cogsDiff,
+      Value<String> status,
+      required String createdAt,
+    });
+typedef $ReceiptBillingsUpdateCompanionBuilder =
+    ReceiptBillingsCompanion Function({
+      Value<int> id,
+      Value<int> receiptId,
+      Value<int> invoiceId,
+      Value<int> qty,
+      Value<int> provisionalCost,
+      Value<int> actualCost,
+      Value<int> cogsDiff,
+      Value<String> status,
+      Value<String> createdAt,
+    });
+
+final class $ReceiptBillingsReferences
+    extends BaseReferences<_$AppDatabase, ReceiptBillings, ReceiptBilling> {
+  $ReceiptBillingsReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static GoodsReceipts _receiptIdTable(_$AppDatabase db) => db.goodsReceipts
+      .createAlias('receipt_billings__receipt_id__goods_receipts__id');
+
+  $GoodsReceiptsProcessedTableManager get receiptId {
+    final $_column = $_itemColumn<int>('receipt_id')!;
+
+    final manager = $GoodsReceiptsTableManager(
+      $_db,
+      $_db.goodsReceipts,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_receiptIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static Invoices _invoiceIdTable(_$AppDatabase db) =>
+      db.invoices.createAlias('receipt_billings__invoice_id__invoices__id');
+
+  $InvoicesProcessedTableManager get invoiceId {
+    final $_column = $_itemColumn<int>('invoice_id')!;
+
+    final manager = $InvoicesTableManager(
+      $_db,
+      $_db.invoices,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_invoiceIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $ReceiptBillingsFilterComposer
+    extends Composer<_$AppDatabase, ReceiptBillings> {
+  $ReceiptBillingsFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get qty => $composableBuilder(
+    column: $table.qty,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get provisionalCost => $composableBuilder(
+    column: $table.provisionalCost,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get actualCost => $composableBuilder(
+    column: $table.actualCost,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get cogsDiff => $composableBuilder(
+    column: $table.cogsDiff,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $GoodsReceiptsFilterComposer get receiptId {
+    final $GoodsReceiptsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.receiptId,
+      referencedTable: $db.goodsReceipts,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $GoodsReceiptsFilterComposer(
+            $db: $db,
+            $table: $db.goodsReceipts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $InvoicesFilterComposer get invoiceId {
+    final $InvoicesFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.invoiceId,
+      referencedTable: $db.invoices,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoicesFilterComposer(
+            $db: $db,
+            $table: $db.invoices,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $ReceiptBillingsOrderingComposer
+    extends Composer<_$AppDatabase, ReceiptBillings> {
+  $ReceiptBillingsOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get qty => $composableBuilder(
+    column: $table.qty,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get provisionalCost => $composableBuilder(
+    column: $table.provisionalCost,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get actualCost => $composableBuilder(
+    column: $table.actualCost,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get cogsDiff => $composableBuilder(
+    column: $table.cogsDiff,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $GoodsReceiptsOrderingComposer get receiptId {
+    final $GoodsReceiptsOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.receiptId,
+      referencedTable: $db.goodsReceipts,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $GoodsReceiptsOrderingComposer(
+            $db: $db,
+            $table: $db.goodsReceipts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $InvoicesOrderingComposer get invoiceId {
+    final $InvoicesOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.invoiceId,
+      referencedTable: $db.invoices,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoicesOrderingComposer(
+            $db: $db,
+            $table: $db.invoices,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $ReceiptBillingsAnnotationComposer
+    extends Composer<_$AppDatabase, ReceiptBillings> {
+  $ReceiptBillingsAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get qty =>
+      $composableBuilder(column: $table.qty, builder: (column) => column);
+
+  GeneratedColumn<int> get provisionalCost => $composableBuilder(
+    column: $table.provisionalCost,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get actualCost => $composableBuilder(
+    column: $table.actualCost,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get cogsDiff =>
+      $composableBuilder(column: $table.cogsDiff, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  $GoodsReceiptsAnnotationComposer get receiptId {
+    final $GoodsReceiptsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.receiptId,
+      referencedTable: $db.goodsReceipts,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $GoodsReceiptsAnnotationComposer(
+            $db: $db,
+            $table: $db.goodsReceipts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $InvoicesAnnotationComposer get invoiceId {
+    final $InvoicesAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.invoiceId,
+      referencedTable: $db.invoices,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoicesAnnotationComposer(
+            $db: $db,
+            $table: $db.invoices,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $ReceiptBillingsTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          ReceiptBillings,
+          ReceiptBilling,
+          $ReceiptBillingsFilterComposer,
+          $ReceiptBillingsOrderingComposer,
+          $ReceiptBillingsAnnotationComposer,
+          $ReceiptBillingsCreateCompanionBuilder,
+          $ReceiptBillingsUpdateCompanionBuilder,
+          (ReceiptBilling, $ReceiptBillingsReferences),
+          ReceiptBilling,
+          PrefetchHooks Function({bool receiptId, bool invoiceId})
+        > {
+  $ReceiptBillingsTableManager(_$AppDatabase db, ReceiptBillings table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $ReceiptBillingsFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $ReceiptBillingsOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $ReceiptBillingsAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> receiptId = const Value.absent(),
+                Value<int> invoiceId = const Value.absent(),
+                Value<int> qty = const Value.absent(),
+                Value<int> provisionalCost = const Value.absent(),
+                Value<int> actualCost = const Value.absent(),
+                Value<int> cogsDiff = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String> createdAt = const Value.absent(),
+              }) => ReceiptBillingsCompanion(
+                id: id,
+                receiptId: receiptId,
+                invoiceId: invoiceId,
+                qty: qty,
+                provisionalCost: provisionalCost,
+                actualCost: actualCost,
+                cogsDiff: cogsDiff,
+                status: status,
+                createdAt: createdAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int receiptId,
+                required int invoiceId,
+                required int qty,
+                required int provisionalCost,
+                required int actualCost,
+                Value<int> cogsDiff = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                required String createdAt,
+              }) => ReceiptBillingsCompanion.insert(
+                id: id,
+                receiptId: receiptId,
+                invoiceId: invoiceId,
+                qty: qty,
+                provisionalCost: provisionalCost,
+                actualCost: actualCost,
+                cogsDiff: cogsDiff,
+                status: status,
+                createdAt: createdAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<ReceiptBillings, ReceiptBilling>(table),
+                  $ReceiptBillingsReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({receiptId = false, invoiceId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (receiptId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.receiptId,
+                                referencedTable: $ReceiptBillingsReferences
+                                    ._receiptIdTable(db),
+                                referencedColumn: $ReceiptBillingsReferences
+                                    ._receiptIdTable(db)
+                                    .id,
+                              )
+                              as T;
+                    }
+                    if (invoiceId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.invoiceId,
+                                referencedTable: $ReceiptBillingsReferences
+                                    ._invoiceIdTable(db),
+                                referencedColumn: $ReceiptBillingsReferences
+                                    ._invoiceIdTable(db)
+                                    .id,
+                              )
+                              as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $ReceiptBillingsProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      ReceiptBillings,
+      ReceiptBilling,
+      $ReceiptBillingsFilterComposer,
+      $ReceiptBillingsOrderingComposer,
+      $ReceiptBillingsAnnotationComposer,
+      $ReceiptBillingsCreateCompanionBuilder,
+      $ReceiptBillingsUpdateCompanionBuilder,
+      (ReceiptBilling, $ReceiptBillingsReferences),
+      ReceiptBilling,
+      PrefetchHooks Function({bool receiptId, bool invoiceId})
+    >;
+typedef $CostAdjustmentsCreateCompanionBuilder =
+    CostAdjustmentsCompanion Function({
+      Value<int> id,
+      required int productId,
+      Value<int?> invoiceItemId,
+      required String date,
+      required int amount,
+      required String sourceType,
+      required int sourceId,
+      Value<int?> journalEntryId,
+      Value<String?> reason,
+      required String createdAt,
+    });
+typedef $CostAdjustmentsUpdateCompanionBuilder =
+    CostAdjustmentsCompanion Function({
+      Value<int> id,
+      Value<int> productId,
+      Value<int?> invoiceItemId,
+      Value<String> date,
+      Value<int> amount,
+      Value<String> sourceType,
+      Value<int> sourceId,
+      Value<int?> journalEntryId,
+      Value<String?> reason,
+      Value<String> createdAt,
+    });
+
+final class $CostAdjustmentsReferences
+    extends BaseReferences<_$AppDatabase, CostAdjustments, CostAdjustment> {
+  $CostAdjustmentsReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static Products _productIdTable(_$AppDatabase db) =>
+      db.products.createAlias('cost_adjustments__product_id__products__id');
+
+  $ProductsProcessedTableManager get productId {
+    final $_column = $_itemColumn<int>('product_id')!;
+
+    final manager = $ProductsTableManager(
+      $_db,
+      $_db.products,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_productIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static InvoiceItems _invoiceItemIdTable(_$AppDatabase db) => db.invoiceItems
+      .createAlias('cost_adjustments__invoice_item_id__invoice_items__id');
+
+  $InvoiceItemsProcessedTableManager? get invoiceItemId {
+    final $_column = $_itemColumn<int>('invoice_item_id');
+    if ($_column == null) return null;
+    final manager = $InvoiceItemsTableManager(
+      $_db,
+      $_db.invoiceItems,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_invoiceItemIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $CostAdjustmentsFilterComposer
+    extends Composer<_$AppDatabase, CostAdjustments> {
+  $CostAdjustmentsFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get date => $composableBuilder(
+    column: $table.date,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get amount => $composableBuilder(
+    column: $table.amount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceType => $composableBuilder(
+    column: $table.sourceType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sourceId => $composableBuilder(
+    column: $table.sourceId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get journalEntryId => $composableBuilder(
+    column: $table.journalEntryId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reason => $composableBuilder(
+    column: $table.reason,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $ProductsFilterComposer get productId {
+    final $ProductsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.productId,
+      referencedTable: $db.products,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ProductsFilterComposer(
+            $db: $db,
+            $table: $db.products,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $InvoiceItemsFilterComposer get invoiceItemId {
+    final $InvoiceItemsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.invoiceItemId,
+      referencedTable: $db.invoiceItems,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoiceItemsFilterComposer(
+            $db: $db,
+            $table: $db.invoiceItems,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $CostAdjustmentsOrderingComposer
+    extends Composer<_$AppDatabase, CostAdjustments> {
+  $CostAdjustmentsOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get date => $composableBuilder(
+    column: $table.date,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get amount => $composableBuilder(
+    column: $table.amount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceType => $composableBuilder(
+    column: $table.sourceType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sourceId => $composableBuilder(
+    column: $table.sourceId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get journalEntryId => $composableBuilder(
+    column: $table.journalEntryId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reason => $composableBuilder(
+    column: $table.reason,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $ProductsOrderingComposer get productId {
+    final $ProductsOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.productId,
+      referencedTable: $db.products,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ProductsOrderingComposer(
+            $db: $db,
+            $table: $db.products,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $InvoiceItemsOrderingComposer get invoiceItemId {
+    final $InvoiceItemsOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.invoiceItemId,
+      referencedTable: $db.invoiceItems,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoiceItemsOrderingComposer(
+            $db: $db,
+            $table: $db.invoiceItems,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $CostAdjustmentsAnnotationComposer
+    extends Composer<_$AppDatabase, CostAdjustments> {
+  $CostAdjustmentsAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get date =>
+      $composableBuilder(column: $table.date, builder: (column) => column);
+
+  GeneratedColumn<int> get amount =>
+      $composableBuilder(column: $table.amount, builder: (column) => column);
+
+  GeneratedColumn<String> get sourceType => $composableBuilder(
+    column: $table.sourceType,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get sourceId =>
+      $composableBuilder(column: $table.sourceId, builder: (column) => column);
+
+  GeneratedColumn<int> get journalEntryId => $composableBuilder(
+    column: $table.journalEntryId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get reason =>
+      $composableBuilder(column: $table.reason, builder: (column) => column);
+
+  GeneratedColumn<String> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  $ProductsAnnotationComposer get productId {
+    final $ProductsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.productId,
+      referencedTable: $db.products,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $ProductsAnnotationComposer(
+            $db: $db,
+            $table: $db.products,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $InvoiceItemsAnnotationComposer get invoiceItemId {
+    final $InvoiceItemsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.invoiceItemId,
+      referencedTable: $db.invoiceItems,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoiceItemsAnnotationComposer(
+            $db: $db,
+            $table: $db.invoiceItems,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $CostAdjustmentsTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          CostAdjustments,
+          CostAdjustment,
+          $CostAdjustmentsFilterComposer,
+          $CostAdjustmentsOrderingComposer,
+          $CostAdjustmentsAnnotationComposer,
+          $CostAdjustmentsCreateCompanionBuilder,
+          $CostAdjustmentsUpdateCompanionBuilder,
+          (CostAdjustment, $CostAdjustmentsReferences),
+          CostAdjustment,
+          PrefetchHooks Function({bool productId, bool invoiceItemId})
+        > {
+  $CostAdjustmentsTableManager(_$AppDatabase db, CostAdjustments table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $CostAdjustmentsFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $CostAdjustmentsOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $CostAdjustmentsAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> productId = const Value.absent(),
+                Value<int?> invoiceItemId = const Value.absent(),
+                Value<String> date = const Value.absent(),
+                Value<int> amount = const Value.absent(),
+                Value<String> sourceType = const Value.absent(),
+                Value<int> sourceId = const Value.absent(),
+                Value<int?> journalEntryId = const Value.absent(),
+                Value<String?> reason = const Value.absent(),
+                Value<String> createdAt = const Value.absent(),
+              }) => CostAdjustmentsCompanion(
+                id: id,
+                productId: productId,
+                invoiceItemId: invoiceItemId,
+                date: date,
+                amount: amount,
+                sourceType: sourceType,
+                sourceId: sourceId,
+                journalEntryId: journalEntryId,
+                reason: reason,
+                createdAt: createdAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int productId,
+                Value<int?> invoiceItemId = const Value.absent(),
+                required String date,
+                required int amount,
+                required String sourceType,
+                required int sourceId,
+                Value<int?> journalEntryId = const Value.absent(),
+                Value<String?> reason = const Value.absent(),
+                required String createdAt,
+              }) => CostAdjustmentsCompanion.insert(
+                id: id,
+                productId: productId,
+                invoiceItemId: invoiceItemId,
+                date: date,
+                amount: amount,
+                sourceType: sourceType,
+                sourceId: sourceId,
+                journalEntryId: journalEntryId,
+                reason: reason,
+                createdAt: createdAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<CostAdjustments, CostAdjustment>(table),
+                  $CostAdjustmentsReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({productId = false, invoiceItemId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (productId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.productId,
+                                referencedTable: $CostAdjustmentsReferences
+                                    ._productIdTable(db),
+                                referencedColumn: $CostAdjustmentsReferences
+                                    ._productIdTable(db)
+                                    .id,
+                              )
+                              as T;
+                    }
+                    if (invoiceItemId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.invoiceItemId,
+                                referencedTable: $CostAdjustmentsReferences
+                                    ._invoiceItemIdTable(db),
+                                referencedColumn: $CostAdjustmentsReferences
+                                    ._invoiceItemIdTable(db)
+                                    .id,
+                              )
+                              as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $CostAdjustmentsProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      CostAdjustments,
+      CostAdjustment,
+      $CostAdjustmentsFilterComposer,
+      $CostAdjustmentsOrderingComposer,
+      $CostAdjustmentsAnnotationComposer,
+      $CostAdjustmentsCreateCompanionBuilder,
+      $CostAdjustmentsUpdateCompanionBuilder,
+      (CostAdjustment, $CostAdjustmentsReferences),
+      CostAdjustment,
+      PrefetchHooks Function({bool productId, bool invoiceItemId})
     >;
 
 class $AppDatabaseManager {
@@ -49018,4 +53439,10 @@ class $AppDatabaseManager {
       $NegativeStockLayersTableManager(_db, _db.negativeStockLayers);
   $NegativeStockSettlementsTableManager get negativeStockSettlements =>
       $NegativeStockSettlementsTableManager(_db, _db.negativeStockSettlements);
+  $GoodsReceiptsTableManager get goodsReceipts =>
+      $GoodsReceiptsTableManager(_db, _db.goodsReceipts);
+  $ReceiptBillingsTableManager get receiptBillings =>
+      $ReceiptBillingsTableManager(_db, _db.receiptBillings);
+  $CostAdjustmentsTableManager get costAdjustments =>
+      $CostAdjustmentsTableManager(_db, _db.costAdjustments);
 }

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'accounting/accounting_service.dart';
 import 'accounting/custody_service.dart';
 import 'accounting/equipment_service.dart';
+import 'accounting/goods_receipt_service.dart';
 import 'accounting/inventory_service.dart';
 import 'accounting/integrity_service.dart';
 import 'accounting/profit_service.dart';
@@ -23,6 +24,7 @@ class Services {
     accounting = AccountingService(db, () => session);
     inventory = InventoryService(db, accounting);
     negative = NegativeStockService(db, accounting, inventory);
+    goods = GoodsReceiptService(db, accounting, inventory, negative);
     profit = ProfitService(db);
     integrity = IntegrityService(db, accounting, inventory);
     trading = TradingService(
@@ -30,6 +32,7 @@ class Services {
       accounting,
       inventory,
       negative,
+      goods,
       () => session,
     );
     treasury = TreasuryService(db, accounting, () => session);
@@ -39,9 +42,16 @@ class Services {
       accounting,
       inventory,
       negative,
+      goods,
       () => session,
     );
-    equipment = EquipmentService(db, accounting, inventory, () => session);
+    equipment = EquipmentService(
+      db,
+      accounting,
+      inventory,
+      goods,
+      () => session,
+    );
     currency = CurrencyService(db, accounting);
     products = ProductService(db, accounting, () => session);
     auth = AuthService(db);
@@ -55,6 +65,7 @@ class Services {
   late final AccountingService accounting;
   late final InventoryService inventory;
   late final NegativeStockService negative;
+  late final GoodsReceiptService goods;
   late final IntegrityService integrity;
   late final ProfitService profit;
   late final TradingService trading;

@@ -54,6 +54,7 @@ class NegativeStockService {
     required String date,
     required String inSourceType,
     required int inSourceId,
+    int itemId = 0,
     String? docNo,
   }) async {
     if (qtyIn <= 0) return;
@@ -95,17 +96,18 @@ class NegativeStockService {
       final diff = actuals[k] - prov;
       diffSum += diff;
       final dup = await db.scalarInt(
-        'SELECT COUNT(*) FROM negative_stock_settlements WHERE layer_id=? AND in_source_type=? AND in_source_id=?',
-        [l['id'], inSourceType, inSourceId],
+        'SELECT COUNT(*) FROM negative_stock_settlements WHERE layer_id=? AND in_source_type=? AND in_source_id=? AND in_item_id=?',
+        [l['id'], inSourceType, inSourceId, itemId],
       );
       if (dup > 0)
         throw AppException('هذه الحركة سوّت الطبقة السالبة نفسها مسبقاً');
       final sid = await db.ins(
-        'INSERT INTO negative_stock_settlements(layer_id,in_source_type,in_source_id,qty,provisional_cost,actual_cost,cost_diff,settled_at,user_id) VALUES(?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO negative_stock_settlements(layer_id,in_source_type,in_source_id,in_item_id,qty,provisional_cost,actual_cost,cost_diff,settled_at,user_id) VALUES(?,?,?,?,?,?,?,?,?,?)',
         [
           l['id'],
           inSourceType,
           inSourceId,
+          itemId,
           q,
           prov,
           actuals[k],

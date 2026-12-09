@@ -3,6 +3,7 @@ import '../fixed.dart';
 import '../permissions/permissions.dart';
 import 'accounting_service.dart';
 import 'inventory_service.dart';
+import 'goods_receipt_service.dart';
 import 'negative_stock_service.dart';
 
 /// One expense reported by an employee against his custody.
@@ -40,7 +41,15 @@ class CustodyExpense {
 /// return (Dr cashbox / Cr 1310), reimburse (Dr 1310 / Cr cashbox, when the
 /// employee spent more than he received).
 class CustodyService {
-  CustodyService(this.db, this.acc, this.inv, this.neg, this.session);
+  CustodyService(
+    this.db,
+    this.acc,
+    this.inv,
+    this.neg,
+    this.goods,
+    this.session,
+  );
+  final GoodsReceiptService goods;
   final AppDatabase db;
   final AccountingService acc;
   final InventoryService inv;
@@ -278,16 +287,7 @@ class CustodyService {
         null,
         memo,
       );
-      await neg.settle(
-        productId: e.productId!,
-        qtyIn: qtyBase,
-        actualValue: base,
-        date: date,
-        inSourceType: 'custody',
-        inSourceId: id,
-        docNo: 'عهدة',
-      );
-      await inv.move(
+      await goods.receive(
         productId: e.productId!,
         date: date,
         type: 'purchase',

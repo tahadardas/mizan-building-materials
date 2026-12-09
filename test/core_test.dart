@@ -276,6 +276,7 @@ void main() {
         qtyActual: d('20'),
         tripCost: d('10'),
         currency: 'USD',
+        estUnitCost: d('5'),
       );
       expect(await stock(sand), d('20'));
       final p = purchase(sand, m3, '20', '5', paid: '100');
