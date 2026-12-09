@@ -415,8 +415,13 @@ class _BS extends ConsumerState<BackupTab> {
     });
     if (!ok || !mounted) return;
     final dbFile = sv.db.file!;
-    await sv.db.close();
-    await BackupService.applyRestore(dbFile, path);
+    try {
+      await BackupService.restoreFile(dbFile, path, sv.db.close);
+    } catch (e) {
+      if (mounted)
+        toast(context, e is AppException ? e.message : '$e', error: true);
+      // the live connection may be closed: restart so the app reopens the (original) file
+    }
     await Process.start(
       Platform.resolvedExecutable,
       const [],

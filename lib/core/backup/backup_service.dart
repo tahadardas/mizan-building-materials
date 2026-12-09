@@ -128,6 +128,66 @@ class BackupService {
     return backupNow(reason: 'before-restore');
   }
 
+  /// Recoverable restore: verified staging copy -> swap -> reopen + integrity
+  /// check; any failure puts the ORIGINAL database file back.
+  /// [closeDb] must close the live connection before the swap.
+  static Future<void> restoreFile(
+    File dbFile,
+    String backupPath,
+    Future<void> Function() closeDb,
+  ) async {
+    if (!verify(backupPath)) {
+      throw AppException('ملف النسخة الاحتياطية غير سليم أو من إصدار أحدث');
+    }
+    final staged = File('${dbFile.path}.restoring');
+    if (await staged.exists()) await staged.delete();
+    await File(backupPath).copy(staged.path);
+    if (!verify(staged.path)) {
+      await staged.delete();
+      throw AppException(
+        'فشل التحقق من الملف المؤقت؛ لم يتم تغيير قاعدة البيانات',
+      );
+    }
+    await closeDb();
+    final saved = File(
+      '${dbFile.path}.before-restore-${DateTime.now().millisecondsSinceEpoch}',
+    );
+    for (final ext in ['-wal', '-shm']) {
+      final f = File('${dbFile.path}$ext');
+      if (await f.exists()) await f.delete();
+    }
+    await dbFile.rename(saved.path);
+    try {
+      await staged.rename(dbFile.path);
+      // reopen: runs migrations when needed, then checks integrity + foreign keys
+      final t = await AppDatabase.open(dbFile);
+      try {
+        await t.q('SELECT 1');
+        final ic = await t.q('PRAGMA integrity_check');
+        final fk = await t.q('PRAGMA foreign_key_check');
+        if (ic.first.values.first != 'ok' || fk.isNotEmpty) {
+          throw AppException('فشل فحص سلامة قاعدة البيانات بعد الاستعادة');
+        }
+      } finally {
+        await t.close();
+      }
+    } catch (e) {
+      // roll back to the original file
+      for (final ext in ['', '-wal', '-shm']) {
+        final f = File('${dbFile.path}$ext');
+        if (await f.exists()) await f.delete();
+      }
+      await saved.rename(dbFile.path);
+      throw AppException(
+        'فشلت الاستعادة وتم الرجوع إلى قاعدة البيانات الأصلية: $e',
+      );
+    }
+    // keep the replaced file next to the backups (recoverable), not deleted
+    final dir = Directory(p.join(dbFile.parent.path, 'backups'));
+    await dir.create(recursive: true);
+    await saved.rename(p.join(dir.path, p.basename(saved.path) + '.db'));
+  }
+
   static Future<void> applyRestore(File dbFile, String backupPath) async {
     for (final ext in ['-wal', '-shm']) {
       final f = File('${dbFile.path}$ext');

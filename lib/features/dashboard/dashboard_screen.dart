@@ -64,6 +64,7 @@ class DashboardScreen extends ConsumerWidget {
     }
     return {
       'base': base,
+      'backupError': await sv.accounting.setting('backup_error', ''),
       'sales': per(sales),
       'purch': per(purch),
       'boxes': boxes,
@@ -134,6 +135,20 @@ class DashboardScreen extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if ((d['backupError'] as String).isNotEmpty) ...[
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: C.danger.withValues(alpha: .1),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'فشل النسخ الاحتياطي التلقائي: ${d['backupError']}',
+                    style: const TextStyle(color: C.danger),
+                  ),
+                ),
+                gap(),
+              ],
               pageTitle('لوحة القيادة - ${today()}'),
               Row(
                 children: [
