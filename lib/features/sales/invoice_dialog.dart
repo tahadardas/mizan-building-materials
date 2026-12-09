@@ -192,11 +192,27 @@ class _S extends ConsumerState<InvoiceDialog> {
     }
   }
 
-  Future<void> _goNeighbor(int dir) async =>
-      _openId(await docNeighbor(ref, 'invoice', widget.editId!, dir));
+  Future<void> _goNeighbor(int dir) async {
+    if (widget.editId == null) {
+      // a new document: "previous" is the newest saved one, "next" does not exist
+      if (dir > 0) {
+        toast(context, 'هذا مستند جديد لم يُحفظ بعد', error: true);
+        return;
+      }
+      return _openId(await docLast(ref, 'invoice', docType: widget.docType));
+    }
+    return _openId(await docNeighbor(ref, 'invoice', widget.editId!, dir));
+  }
 
-  Future<void> _goNumber(String t) async =>
-      _openId(await docByNumber(ref, 'invoice', widget.editId!, t));
+  Future<void> _goNumber(String t) async {
+    final id =
+        widget.editId ?? await docLast(ref, 'invoice', docType: widget.docType);
+    if (id == null) {
+      toast(context, 'لا توجد مستندات', error: true);
+      return;
+    }
+    return _openId(await docByNumber(ref, 'invoice', id, t));
+  }
 
   /// Authorized estimated unit costs (base unit, accounting currency) typed
   /// when selling a product that has no prior cost.
@@ -743,9 +759,9 @@ class _S extends ConsumerState<InvoiceDialog> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (widget.editId != null && !isReturn) ...[
+                      if (!isReturn) ...[
                         DocNavBar(
-                          label: docLabel,
+                          label: widget.editId == null ? 'جديد' : docLabel,
                           onPrev: () => _goNeighbor(-1),
                           onNext: () => _goNeighbor(1),
                           onJump: _goNumber,

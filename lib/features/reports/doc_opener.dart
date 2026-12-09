@@ -155,6 +155,16 @@ Future<int?> docNeighbor(WidgetRef w, String kind, int id, int dir) async {
   return r?['id'] as int?;
 }
 
+/// Newest document of [kind] (optionally of one invoice type).
+Future<int?> docLast(WidgetRef w, String kind, {String? docType}) async {
+  final t = _tables[kind]!;
+  final r = await w.read(servicesProvider).db.q1(
+    'SELECT id FROM ${t.$1}${docType != null && t.$3 != null ? " WHERE ${t.$3}=?" : ""} ORDER BY id DESC LIMIT 1',
+    [if (docType != null && t.$3 != null) docType],
+  );
+  return r?['id'] as int?;
+}
+
 Future<int?> docByNumber(WidgetRef w, String kind, int id, String text) async {
   final t = _tables[kind]!;
   final grp = t.$3 == null

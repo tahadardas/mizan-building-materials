@@ -8,6 +8,7 @@ import '../../core/accounting/treasury_service.dart';
 import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
+import '../reports/doc_opener.dart';
 
 Future<bool?> showVoucherDialog(
   BuildContext c,
@@ -71,6 +72,46 @@ class _S extends ConsumerState<VoucherDialog> {
   int direction = 1;
   String hint = '';
   bool prepay = false;
+  String docLabel = '';
+
+  Future<void> _openId(int? n) async {
+    if (n == null) {
+      toast(context, 'لا يوجد مستند', error: true);
+      return;
+    }
+    final nav = Navigator.of(context, rootNavigator: true);
+    final ctx = nav.context;
+    final w = ref;
+    final row = await ref.read(servicesProvider).db.q1(
+      'SELECT voucher_type,status FROM vouchers WHERE id=?',
+      [n],
+    );
+    if (!mounted || row == null) return;
+    nav.pop(true);
+    if (row['status'] == 'cancelled') {
+      await openDocument(ctx, w, 'voucher:$n');
+    } else {
+      await showVoucherDialog(ctx, row['voucher_type'] as String, editId: n);
+    }
+  }
+
+  Future<void> _goNeighbor(int dir) async {
+    if (widget.editId == null) {
+      if (dir > 0) {
+        toast(context, 'هذا سند جديد لم يُحفظ بعد', error: true);
+        return;
+      }
+      return _openId(await docLast(ref, 'voucher'));
+    }
+    return _openId(await docNeighbor(ref, 'voucher', widget.editId!, dir));
+  }
+
+  Future<void> _goNumber(String t) async {
+    final id = widget.editId ?? await docLast(ref, 'voucher');
+    if (id == null) return;
+    return _openId(await docByNumber(ref, 'voucher', id, t));
+  }
+
   bool loading = true, busy = false;
 
   @override
@@ -108,6 +149,7 @@ class _S extends ConsumerState<VoucherDialog> {
       final o = (await db.q1('SELECT * FROM vouchers WHERE id=?', [
         widget.editId,
       ]))!;
+      docLabel = '${o['fiscal_year']}-${o['number']}';
       type = o['voucher_type'] as String;
       date.text = o['date'] as String;
       boxId = o['cashbox_id'] as int?;
@@ -278,6 +320,13 @@ class _S extends ConsumerState<VoucherDialog> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      DocNavBar(
+                        label: widget.editId == null ? 'جديد' : docLabel,
+                        onPrev: () => _goNeighbor(-1),
+                        onNext: () => _goNeighbor(1),
+                        onJump: _goNumber,
+                      ),
+                      gap(6),
                       Text(
                         '${widget.editId != null ? 'تعديل: ' : ''}${voucherTypes[type]!}',
                         style: const TextStyle(
