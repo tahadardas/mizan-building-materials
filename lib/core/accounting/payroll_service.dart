@@ -65,7 +65,7 @@ class PayrollService {
     int short = 0,
     String? notes,
   }) async {
-    session().need('payroll:add');
+    session().need('attendance.manage');
     if (!['full', 'half', 'absent'].contains(status))
       throw AppException('حالة دوام غير صحيحة');
     if (overtime < 0 || late < 0 || short < 0) {
@@ -209,7 +209,7 @@ class PayrollService {
     int advanceDeduct = 0,
     required int rate,
   }) async {
-    session().need('payroll:add');
+    session().need('payroll.post');
     if (bonus < 0 || otherDeduction < 0 || advanceDeduct < 0) {
       throw AppException('لا يُسمح بمبالغ سالبة');
     }
@@ -366,7 +366,7 @@ class PayrollService {
   }
 
   Future<void> cancel(int id, String reason) async {
-    session().need('payroll:cancel');
+    session().need('payroll.cancel');
     await db.transaction(() async {
       final p = await db.q1('SELECT * FROM payroll_entries WHERE id=?', [id]);
       if (p == null || p['status'] != 'posted')

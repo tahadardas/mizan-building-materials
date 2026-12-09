@@ -117,8 +117,10 @@ class MasterService {
   ) async {
     session().need('$module:edit');
     final keyCol = table == 'currencies' ? 'code' : 'id';
-    if (table == 'users' && !active && session()?.userId == id)
-      throw AppException('لا يمكنك إيقاف حسابك الحالي');
+    if (table == 'users') {
+      // Users are activated/deactivated only through AuthService (last-manager guard).
+      throw AppException('إيقاف المستخدمين يتم من شاشة المستخدمين فقط');
+    }
     await db.transaction(() async {
       await db.upd('UPDATE $table SET active=? WHERE $keyCol=?', [
         active ? 1 : 0,

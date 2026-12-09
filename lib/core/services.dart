@@ -45,6 +45,7 @@ class Services {
     currency = CurrencyService(db, accounting);
     products = ProductService(db, accounting, () => session);
     auth = AuthService(db);
+    accounting.sessionValidator = auth.validate;
     master = MasterService(db, accounting, () => session);
     backup = BackupService(db, accounting, dataDir);
   }

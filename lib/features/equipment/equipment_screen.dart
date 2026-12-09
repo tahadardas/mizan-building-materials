@@ -232,7 +232,10 @@ class _LS extends ConsumerState<_List> {
         Row(
           children: [
             const Spacer(),
-            if (s.can('equipment:add'))
+            if ((s.can('equipment.trips') ||
+                s.can('equipment.hours') ||
+                s.can('equipment.expenses') ||
+                s.can('equipment.rentals')))
               FilledButton.icon(
                 onPressed: () async {
                   if (await widget.add(context)) reload();

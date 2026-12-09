@@ -130,6 +130,7 @@ void main() {
         'بائع',
         'Str0ng-pass!2',
         await id("SELECT id FROM roles WHERE name='البائع'"),
+        by: admin,
       ),
     );
     await expectLater(

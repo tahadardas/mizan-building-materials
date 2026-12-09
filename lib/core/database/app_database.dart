@@ -228,6 +228,41 @@ class AppDatabase extends _$AppDatabase {
         "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT id,'$g' FROM roles WHERE name='المدير'",
       );
     }
+    // 3b. split supervisor/accounting permissions from the old broad ones
+    for (final g in [
+      'attendance.manage',
+      'payroll.post',
+      'payroll.cancel',
+      'equipment.hours',
+      'equipment.trips',
+      'equipment.expenses',
+      'equipment.rentals',
+    ]) {
+      await customStatement(
+        "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT id,'$g' FROM roles WHERE name='المدير'",
+      );
+    }
+    await customStatement(
+      "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT role_id,'attendance.manage' FROM role_permissions WHERE permission='payroll:add'",
+    );
+    await customStatement(
+      "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT rp.role_id,'payroll.post' FROM role_permissions rp JOIN roles r ON r.id=rp.role_id WHERE rp.permission='payroll:add' AND r.name<>'المشرف'",
+    );
+    await customStatement(
+      "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT rp.role_id,'payroll.cancel' FROM role_permissions rp JOIN roles r ON r.id=rp.role_id WHERE rp.permission='payroll:cancel' AND r.name<>'المشرف'",
+    );
+    await customStatement(
+      "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT role_id,'equipment.hours' FROM role_permissions WHERE permission='equipment:add'",
+    );
+    await customStatement(
+      "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT role_id,'equipment.trips' FROM role_permissions WHERE permission='equipment:add'",
+    );
+    await customStatement(
+      "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT rp.role_id,'equipment.expenses' FROM role_permissions rp JOIN roles r ON r.id=rp.role_id WHERE rp.permission='equipment:add' AND r.name<>'المشرف'",
+    );
+    await customStatement(
+      "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT rp.role_id,'equipment.rentals' FROM role_permissions rp JOIN roles r ON r.id=rp.role_id WHERE rp.permission='equipment:add' AND r.name<>'المشرف'",
+    );
     // 4. exact legacy cost_value / alloc_discount (idempotent: recomputed, not accumulated)
     final invs = await customSelect(
       "SELECT id,doc_type,discount FROM invoices WHERE doc_type IN ('sale','sale_return','purchase','purchase_return')",

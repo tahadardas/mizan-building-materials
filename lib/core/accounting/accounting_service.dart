@@ -55,6 +55,14 @@ class AccountingService {
 
   int? get userId => session()?.userId;
 
+  /// Wired by Services: re-validates the logged-in user before any mutation.
+  Future<void> Function(Session s)? sessionValidator;
+
+  Future<void> _validateSession() async {
+    final s = session();
+    if (s != null && sessionValidator != null) await sessionValidator!(s);
+  }
+
   Future<String> setting(String key, [String def = '']) async {
     final r = await db.q1(
       'SELECT svalue AS value FROM app_settings WHERE skey=?',
@@ -126,6 +134,7 @@ class AccountingService {
     Object? oldData,
     Object? newData,
   }) async {
+    await _validateSession();
     await db.ins(
       'INSERT INTO audit_logs(ts,user_id,act,entity,entity_id,old_data,new_data) VALUES(?,?,?,?,?,?,?)',
       [
@@ -213,6 +222,7 @@ class AccountingService {
     required List<JLine> lines,
     bool checkPeriod = true,
   }) async {
+    await _validateSession();
     if (checkPeriod) await checkPeriodOpen(date);
     if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
       throw AppException('تاريخ غير صالح: $date');

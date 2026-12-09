@@ -31,6 +31,13 @@ class Perm {
     'reports.financial': 'التقارير المالية',
     'units.approve': 'اعتماد معاملات تحويل الوحدات',
     'stock.sell_negative': 'البيع والإخراج بالسالب',
+    'attendance.manage': 'تسجيل الدوام',
+    'payroll.post': 'ترحيل الأجور',
+    'payroll.cancel': 'إلغاء كشف الأجور',
+    'equipment.hours': 'تسجيل ساعات تشغيل الآليات',
+    'equipment.trips': 'تسجيل النقلات',
+    'equipment.expenses': 'تسجيل مصاريف الآليات',
+    'equipment.rentals': 'فواتير تأجير الآليات',
     'treasury.receipt': 'الصندوق: سند قبض',
     'treasury.payment': 'الصندوق: سند دفع لمورد',
     'treasury.expense': 'الصندوق: سند مصروف',
@@ -104,6 +111,13 @@ class Perm {
       'employees:view',
       'payroll:view',
       'equipment:view',
+      'attendance.manage',
+      'payroll.post',
+      'payroll.cancel',
+      'equipment.expenses',
+      'equipment.rentals',
+      'equipment.hours',
+      'equipment.trips',
     ],
     'البائع': [
       'products:view',
@@ -116,11 +130,13 @@ class Perm {
       'treasury:view',
       'treasury.receipt',
     ],
+    // The supervisor records attendance, trips and machine hours only: no
+    // payroll posting, no money, no financial rental documents.
     'المشرف': [
-      ..._mods(
-        ['payroll', 'equipment', 'employees'],
-        ['view', 'add', 'edit', 'print'],
-      ),
+      ..._mods(['payroll', 'equipment', 'employees'], ['view', 'print']),
+      'attendance.manage',
+      'equipment.hours',
+      'equipment.trips',
       'products:view',
     ],
   };
@@ -141,7 +157,7 @@ class Session {
     required this.fullName,
     required this.roleId,
     required Set<String> permissions,
-  }) : _perms = permissions;
+  }) : _perms = Set.unmodifiable(permissions);
   final int userId;
   final String username;
   final String fullName;

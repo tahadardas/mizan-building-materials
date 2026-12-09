@@ -17,7 +17,7 @@ class EquipmentService {
     int hours, {
     String? notes,
   }) async {
-    session().need('equipment:add');
+    session().need('equipment.hours');
     if (hours <= 0) throw AppException('عدد الساعات يجب أن يكون موجباً');
     final id = await db.ins(
       'INSERT INTO equipment_hours(equipment_id,date,hours,notes,created_by) VALUES(?,?,?,?,?)',
@@ -47,7 +47,7 @@ class EquipmentService {
     int? saleInvoiceId,
     String? notes,
   }) async {
-    session().need('equipment:add');
+    session().need('equipment.trips');
     if (purchaseInvoiceId != null) {
       final p = await db.q1("SELECT doc_type,status FROM invoices WHERE id=?", [
         purchaseInvoiceId,
@@ -159,7 +159,7 @@ class EquipmentService {
     int? contactId,
     String? notes,
   }) async {
-    session().need('equipment:add');
+    session().need('equipment.expenses');
     if (amount <= 0) throw AppException('المبلغ يجب أن يكون موجباً');
     return db.transaction(() async {
       await acc.checkPeriodOpen(date);
@@ -250,7 +250,7 @@ class EquipmentService {
     String? notes,
     String? requestKey,
   }) async {
-    session().need('equipment:add');
+    session().need('equipment.rentals');
     if (hours <= 0) throw AppException('عدد الساعات يجب أن يكون موجباً');
     if (hourRate < 0) throw AppException('سعر الساعة لا يمكن أن يكون سالباً');
     if (paid < 0) throw AppException('المبلغ المدفوع لا يمكن أن يكون سالباً');

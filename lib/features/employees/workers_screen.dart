@@ -313,7 +313,7 @@ class _PS extends ConsumerState<_Payroll> {
                         color: C.success,
                       ),
                       gap(),
-                      if (s.can('payroll:add'))
+                      if (s.can('payroll.post'))
                         FilledButton(
                           onPressed: busy ? null : _post,
                           child: const Text('ترحيل كشف الأجور'),
@@ -390,7 +390,7 @@ class _PS extends ConsumerState<_Payroll> {
               ],
               rows: rows,
               menu: [
-                if (s.can('payroll:cancel'))
+                if (s.can('payroll.cancel'))
                   MenuAct(
                     'إلغاء الكشف',
                     (r) async {

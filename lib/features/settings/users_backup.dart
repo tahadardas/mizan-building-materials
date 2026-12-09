@@ -100,18 +100,7 @@ class _US extends ConsumerState<UsersTab> {
       ],
       () async {
         sv.session.need('users:edit');
-        if (sv.session?.userId == r['id'])
-          throw AppException('لا يمكنك تغيير مجموعة حسابك الحالي');
-        await sv.db.upd('UPDATE users SET role_id=? WHERE id=?', [
-          role,
-          r['id'],
-        ]);
-        await sv.accounting.audit(
-          'update',
-          'users',
-          r['id'],
-          newData: {'role_id': role},
-        );
+        await sv.auth.changeRole(r['id'] as int, role!, sv.session!);
       },
     );
     if (ok) reload();
@@ -185,19 +174,14 @@ class _US extends ConsumerState<UsersTab> {
                     MenuAct('تغيير كلمة المرور', _pw, icon: Icons.password),
                     MenuAct('تغيير المجموعة', _role, icon: Icons.swap_horiz),
                     MenuAct('إيقاف / تفعيل', (r) async {
-                      await guard(
-                        context,
-                        () => ref
-                            .read(servicesProvider)
-                            .master
-                            .setActive(
-                              'users',
-                              'users',
-                              r['id']!,
-                              r['active'] != 1,
-                            ),
-                        ok: 'تم',
-                      );
+                      await guard(context, () {
+                        final sv = ref.read(servicesProvider);
+                        return sv.auth.setUserActive(
+                          r['id'] as int,
+                          r['active'] != 1,
+                          sv.session!,
+                        );
+                      }, ok: 'تم');
                       reload();
                     }, icon: Icons.toggle_on),
                   ],
