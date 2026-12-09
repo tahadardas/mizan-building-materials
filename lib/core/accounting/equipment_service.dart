@@ -132,7 +132,7 @@ class EquipmentService {
     String currency,
     String uptoDate,
   ) async => db.scalarInt(
-    "SELECT COALESCE(SUM(trips_count*trip_cost),0) FROM equipment_trips WHERE equipment_id=? AND kind='inbound' AND purchase_invoice_id IS NULL AND currency_code=? AND date<=?",
+    "SELECT COALESCE(SUM(trips_count*trip_cost),0) FROM equipment_trips WHERE stock_state<>'cancelled' AND equipment_id=? AND kind='inbound' AND purchase_invoice_id IS NULL AND currency_code=? AND date<=?",
     [equipmentId, currency, uptoDate],
   );
 
@@ -142,7 +142,7 @@ class EquipmentService {
     String currency,
     String uptoDate,
   ) => db.q(
-    "SELECT t.id,t.date,t.trips_count,t.trip_cost,t.qty_actual,t.quarry,p.name pname,t.product_id FROM equipment_trips t LEFT JOIN products p ON p.id=t.product_id WHERE t.equipment_id=? AND t.kind='inbound' AND t.purchase_invoice_id IS NULL AND (t.currency_code=? OR t.currency_code IS NULL) AND t.date<=? ORDER BY t.date,t.id",
+    "SELECT t.id,t.date,t.trips_count,t.trip_cost,t.qty_actual,t.quarry,p.name pname,t.product_id FROM equipment_trips t LEFT JOIN products p ON p.id=t.product_id WHERE t.stock_state<>'cancelled' AND t.equipment_id=? AND t.kind='inbound' AND t.purchase_invoice_id IS NULL AND (t.currency_code=? OR t.currency_code IS NULL) AND t.date<=? ORDER BY t.date,t.id",
     [equipmentId, currency, uptoDate],
   );
 
@@ -375,6 +375,41 @@ class EquipmentService {
         newData: {'total': total},
       );
       return id;
+    });
+  }
+
+  /// Voids a trip. Linked trips (already allocated to an invoice) must be
+  /// released by cancelling/correcting that invoice first.
+  Future<void> cancelTrip(int id, String reason) async {
+    session().need('equipment.trips');
+    if (reason.trim().isEmpty) throw AppException('سبب الإلغاء مطلوب');
+    await db.transaction(() async {
+      final t = await db.q1('SELECT * FROM equipment_trips WHERE id=?', [id]);
+      if (t == null || t['stock_state'] == 'cancelled') {
+        throw AppException('النقلة غير قابلة للإلغاء');
+      }
+      if (t['purchase_invoice_id'] != null || t['sale_invoice_id'] != null) {
+        throw AppException(
+          'النقلة مرتبطة بفاتورة؛ ألغِ أو صحّح الفاتورة أولاً',
+        );
+      }
+      if (t['stock_state'] == 'received') {
+        await inv.reverseSource(
+          'trip',
+          id,
+          DateTime.now().toIso8601String().substring(0, 10),
+        );
+      }
+      await db.upd(
+        "UPDATE equipment_trips SET stock_state='cancelled' WHERE id=?",
+        [id],
+      );
+      await acc.audit(
+        'cancel',
+        'equipment_trip',
+        id,
+        newData: {'reason': reason},
+      );
     });
   }
 

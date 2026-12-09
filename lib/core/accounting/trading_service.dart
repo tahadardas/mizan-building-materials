@@ -504,7 +504,9 @@ class TradingService {
     final prods = i.items.map((e) => e.productId).toSet();
     for (final tid in i.tripIds.toSet()) {
       final t = await db.q1('SELECT * FROM equipment_trips WHERE id=?', [tid]);
-      if (t == null) throw AppException('نقلة غير موجودة');
+      if (t == null || t['stock_state'] == 'cancelled') {
+        throw AppException('نقلة غير موجودة أو ملغاة');
+      }
       if (t['kind'] != 'inbound')
         throw AppException('النقلة المختارة ليست واردة');
       if (t['purchase_invoice_id'] != null) {

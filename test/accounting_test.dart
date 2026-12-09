@@ -195,4 +195,29 @@ void main() {
       );
     },
   );
+
+  test('batch voucher is atomic: one bad line saves nothing', () async {
+    final et = await id('SELECT id FROM expense_types LIMIT 1');
+    VoucherInput line(String amt, {String key = ''}) => VoucherInput(
+      type: 'expense',
+      date: '2026-03-01',
+      cashboxId: usdBox,
+      amount: d(amt),
+      expenseTypeId: et,
+      requestKey: key.isEmpty ? null : key,
+    );
+    await sv.treasury.openCashbox(usdBox, d('100'), r1, '2026-01-01');
+    final before = await db.scalarInt('SELECT COUNT(*) FROM vouchers');
+    await expectLater(
+      () => sv.treasury.createBatch([line('5'), line('0')]),
+      throwsA(isA<AppException>()),
+    );
+    expect(await db.scalarInt('SELECT COUNT(*) FROM vouchers'), before);
+    final ids = await sv.treasury.createBatch([
+      line('5', key: 'bk-0'),
+      line('7', key: 'bk-1'),
+    ]);
+    expect(ids.length, 2);
+    await expectBalanced();
+  });
 }

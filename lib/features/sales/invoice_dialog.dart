@@ -103,7 +103,11 @@ class _S extends ConsumerState<InvoiceDialog> {
   @override
   void initState() {
     super.initState();
-    _init();
+    _init().catchError((Object e) {
+      if (!mounted) return;
+      toast(context, 'تعذّر فتح النافذة: $e', error: true);
+      Navigator.pop(context);
+    });
   }
 
   Future<void> _init() async {

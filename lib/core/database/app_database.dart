@@ -158,9 +158,32 @@ class AppDatabase extends _$AppDatabase {
       }
     },
     beforeOpen: (d) async {
+      await _ensureColumns();
       await customStatement('PRAGMA foreign_keys = ON');
     },
   );
+
+  /// Self-healing for columns added after a user's database was created
+  /// (idempotent; runs on every open, never touches data).
+  Future<void> _ensureColumns() async {
+    const wanted = {
+      'contacts': [('currency_code', 'TEXT REFERENCES currencies(code)')],
+      'equipment_trips': [('stock_state', "TEXT NOT NULL DEFAULT 'none'")],
+    };
+    for (final e in wanted.entries) {
+      final cols = (await customSelect(
+        'PRAGMA table_info(${e.key})',
+      ).get()).map((r) => r.read<String>('name')).toSet();
+      if (cols.isEmpty) continue;
+      for (final c in e.value) {
+        if (!cols.contains(c.$1)) {
+          await customStatement(
+            'ALTER TABLE ${e.key} ADD COLUMN ${c.$1} ${c.$2}',
+          );
+        }
+      }
+    }
+  }
 
   /// V4: negative-stock layers/settlements, cost_adjustment movement type,
   /// exact historical cost/discount allocation (replaces the faulty V3 SQL).

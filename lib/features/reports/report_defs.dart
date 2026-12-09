@@ -22,12 +22,16 @@ class RData {
     this.numeric = const {},
     this.totals,
     this.note = '',
+    this.refs,
   });
   final List<String> headers;
   final List<List<String>> rows;
   final Set<int> numeric;
   final List<String>? totals;
   final String note;
+
+  /// Optional per-row document reference (`kind:id`) opened on double click.
+  final List<String?>? refs;
 }
 
 typedef RBuild = Future<RData> Function(Services sv, RParams p);
@@ -359,7 +363,7 @@ final reportDefs = <RDef>[
   }, filters: {'q'}),
   RDef('product_moves', 'حركة مادة', 'تجارية ومخزنية', (sv, p) async {
     final rows = await sv.db.q(
-      "SELECT m.date,p.name,m.type,m.qty_base,m.doc_no,m.notes FROM inventory_movements m JOIN products p ON p.id=m.product_id WHERE p.name LIKE ? AND m.date BETWEEN ? AND ? ORDER BY m.date,m.id",
+      "SELECT m.date,p.name,m.type,m.qty_base,m.doc_no,m.notes,m.source_type st,m.source_id sid FROM inventory_movements m JOIN products p ON p.id=m.product_id WHERE p.name LIKE ? AND m.date BETWEEN ? AND ? ORDER BY m.date,m.id",
       [_like(p), p.from, p.to],
     );
     return RData(
@@ -376,6 +380,7 @@ final reportDefs = <RDef>[
           ],
       ],
       numeric: {3},
+      refs: [for (final r in rows) '${r['st']}:${r['sid']}'],
       note: 'اكتب اسم المادة في خانة البحث',
     );
   }, filters: {'range', 'q'}),
@@ -578,7 +583,7 @@ Future<RData> _ledger(
   List<Object?> args,
 ) async {
   final rows = await sv.db.q(
-    "SELECT e.date,e.source_type st,e.description,a.name acc,l.currency_code cur,l.debit_orig d,l.credit_orig c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE $where AND e.date BETWEEN ? AND ? AND COALESCE(e.description,'') LIKE ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
+    "SELECT e.date,e.source_type st,e.source_id sid,e.description,a.name acc,l.currency_code cur,l.debit_orig d,l.credit_orig c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE $where AND e.date BETWEEN ? AND ? AND COALESCE(e.description,'') LIKE ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
     [...args, p.from, p.to, _like(p)],
   );
   return RData(
@@ -596,13 +601,14 @@ Future<RData> _ledger(
         ],
     ],
     numeric: {5, 6},
+    refs: [for (final r in rows) '${r['st']}:${r['sid']}'],
   );
 }
 
 final reportDefs2 = <RDef>[
   RDef('cash_moves', 'حركة الصندوق', 'مالية', (sv, p) async {
     final rows = await sv.db.q(
-      "SELECT e.date,c.name box,e.source_type st,e.description,l.currency_code cur,l.debit_orig d,l.credit_orig cr FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ? AND COALESCE(e.description,'') LIKE ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
+      "SELECT e.date,c.name box,e.source_type st,e.source_id sid,e.description,l.currency_code cur,l.debit_orig d,l.credit_orig cr FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ? AND COALESCE(e.description,'') LIKE ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
       [p.from, p.to, _like(p)],
     );
     return RData(
@@ -620,6 +626,7 @@ final reportDefs2 = <RDef>[
           ],
       ],
       numeric: {5, 6},
+      refs: [for (final r in rows) '${r['st']}:${r['sid']}'],
     );
   }, needs: 'reports.financial'),
   RDef(
@@ -813,7 +820,7 @@ final reportDefs2 = <RDef>[
     'تشغيلية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT e.name,v.currency_code cur,v.start_date,v.end_date,v.earned,v.advance_deducted,v.net FROM payroll_entries v JOIN employees e ON e.id=v.employee_id WHERE v.status='posted' AND v.end_date BETWEEN ? AND ? AND e.name LIKE ?${_cur(p, 'v.currency_code')} ORDER BY v.end_date DESC",
+        "SELECT v.id,e.name,v.currency_code cur,v.start_date,v.end_date,v.earned,v.advance_deducted,v.net FROM payroll_entries v JOIN employees e ON e.id=v.employee_id WHERE v.status='posted' AND v.end_date BETWEEN ? AND ? AND e.name LIKE ?${_cur(p, 'v.currency_code')} ORDER BY v.end_date DESC",
         [p.from, p.to, _like(p)],
       );
       return RData(
@@ -830,6 +837,7 @@ final reportDefs2 = <RDef>[
             ],
         ],
         numeric: {3, 4, 5},
+        refs: [for (final r in rows) 'payroll:${r['id']}'],
       );
     },
     needs: 'payroll:view',
@@ -855,7 +863,7 @@ final reportDefs2 = <RDef>[
     'تشغيلية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT r.date,e.name en,COALESCE(c.name,'نقدي') party,r.site,r.hours,r.hour_rate,r.currency_code cur,r.total,r.paid FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id WHERE r.status='posted' AND r.date BETWEEN ? AND ? AND COALESCE(c.name,'نقدي') LIKE ?${_cur(p, 'r.currency_code')} ORDER BY r.date DESC",
+        "SELECT r.id,r.date,e.name en,COALESCE(c.name,'نقدي') party,r.site,r.hours,r.hour_rate,r.currency_code cur,r.total,r.paid FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id WHERE r.status='posted' AND r.date BETWEEN ? AND ? AND COALESCE(c.name,'نقدي') LIKE ?${_cur(p, 'r.currency_code')} ORDER BY r.date DESC",
         [p.from, p.to, _like(p)],
       );
       return RData(
@@ -885,6 +893,7 @@ final reportDefs2 = <RDef>[
             ],
         ],
         numeric: {4, 5, 7, 8},
+        refs: [for (final r in rows) 'rental:${r['id']}'],
         totals: [
           'الإجمالي',
           '',
@@ -966,7 +975,7 @@ final reportDefs2 = <RDef>[
 
 Future<RData> _trips(Services sv, RParams p, String kind) async {
   final rows = await sv.db.q(
-    "SELECT t.date,e.name en,t.quarry,pr.name pn,t.trips_count n,t.qty_actual q,t.trip_cost c,t.currency_code cur,t.driver FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products pr ON pr.id=t.product_id WHERE t.kind=? AND t.date BETWEEN ? AND ? AND (COALESCE(pr.name,'') LIKE ? OR COALESCE(t.quarry,'') LIKE ?) ORDER BY t.date DESC",
+    "SELECT t.id,t.date,e.name en,t.quarry,pr.name pn,t.trips_count n,t.qty_actual q,t.trip_cost c,t.currency_code cur,t.driver FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products pr ON pr.id=t.product_id WHERE t.stock_state<>'cancelled' AND t.kind=? AND t.date BETWEEN ? AND ? AND (COALESCE(pr.name,'') LIKE ? OR COALESCE(t.quarry,'') LIKE ?) ORDER BY t.date DESC",
     [kind, p.from, p.to, _like(p), _like(p)],
   );
   return RData(
@@ -994,6 +1003,7 @@ Future<RData> _trips(Services sv, RParams p, String kind) async {
         ],
     ],
     numeric: {4, 5, 6},
+    refs: [for (final r in rows) 'trip:${r['id']}'],
     totals: [
       'الإجمالي',
       '',

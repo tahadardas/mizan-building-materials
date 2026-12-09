@@ -125,68 +125,70 @@ class _CS extends ConsumerState<_Center> {
     final sv = ref.read(servicesProvider);
     return Align(
       alignment: AlignmentDirectional.topStart,
-      child: SizedBox(
-        width: 520,
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TF(name, 'اسم المركز'),
-                gap(),
-                TF(phone, 'الهاتف'),
-                gap(),
-                TF(addr, 'العنوان'),
-                gap(),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text(
-                    'السماح بالبيع بالسالب (بيع كمية أكبر من المتوفر)',
+      child: SingleChildScrollView(
+        child: SizedBox(
+          width: 520,
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TF(name, 'اسم المركز'),
+                  gap(),
+                  TF(phone, 'الهاتف'),
+                  gap(),
+                  TF(addr, 'العنوان'),
+                  gap(),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'السماح بالبيع بالسالب (بيع كمية أكبر من المتوفر)',
+                    ),
+                    subtitle: const Text(
+                      'عند التفعيل يُسعَّر الجزء غير المتوفر بآخر تكلفة معروفة للمادة، ويظهر رصيدها بالسالب حتى يصل شراء جديد. يُنصح بتركه مغلقاً إلا للضرورة.',
+                      style: TextStyle(color: C.muted, fontSize: 12),
+                    ),
+                    value: negStock,
+                    onChanged: (v) => setState(() => negStock = v),
                   ),
-                  subtitle: const Text(
-                    'عند التفعيل يُسعَّر الجزء غير المتوفر بآخر تكلفة معروفة للمادة، ويظهر رصيدها بالسالب حتى يصل شراء جديد. يُنصح بتركه مغلقاً إلا للضرورة.',
-                    style: TextStyle(color: C.muted, fontSize: 12),
+                  gap(),
+                  FilledButton(
+                    onPressed: () => guard(context, () async {
+                      sv.session.need('settings:edit');
+                      await sv.accounting.setSetting(
+                        'center_name',
+                        name.text.trim(),
+                      );
+                      await sv.accounting.setSetting(
+                        'center_phone',
+                        phone.text.trim(),
+                      );
+                      await sv.accounting.setSetting(
+                        'center_address',
+                        addr.text.trim(),
+                      );
+                      final cur = await sv.accounting.setting(
+                        'allow_negative_stock',
+                        '0',
+                      );
+                      if (cur != (negStock ? '1' : '0'))
+                        sv.session.need('stock.negative');
+                      await sv.accounting.setSetting(
+                        'allow_negative_stock',
+                        negStock ? '1' : '0',
+                      );
+                      await sv.accounting.audit(
+                        'update',
+                        'settings',
+                        'center',
+                        newData: {'allow_negative_stock': negStock},
+                      );
+                    }, ok: 'تم الحفظ'),
+                    child: const Text('حفظ'),
                   ),
-                  value: negStock,
-                  onChanged: (v) => setState(() => negStock = v),
-                ),
-                gap(),
-                FilledButton(
-                  onPressed: () => guard(context, () async {
-                    sv.session.need('settings:edit');
-                    await sv.accounting.setSetting(
-                      'center_name',
-                      name.text.trim(),
-                    );
-                    await sv.accounting.setSetting(
-                      'center_phone',
-                      phone.text.trim(),
-                    );
-                    await sv.accounting.setSetting(
-                      'center_address',
-                      addr.text.trim(),
-                    );
-                    final cur = await sv.accounting.setting(
-                      'allow_negative_stock',
-                      '0',
-                    );
-                    if (cur != (negStock ? '1' : '0'))
-                      sv.session.need('stock.negative');
-                    await sv.accounting.setSetting(
-                      'allow_negative_stock',
-                      negStock ? '1' : '0',
-                    );
-                    await sv.accounting.audit(
-                      'update',
-                      'settings',
-                      'center',
-                      newData: {'allow_negative_stock': negStock},
-                    );
-                  }, ok: 'تم الحفظ'),
-                  child: const Text('حفظ'),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

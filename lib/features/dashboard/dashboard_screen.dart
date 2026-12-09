@@ -109,9 +109,12 @@ class DashboardScreen extends ConsumerWidget {
                           alignment: AlignmentDirectional.centerStart,
                           child: Text(
                             value,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
+                              color: value.trimLeft().startsWith('-')
+                                  ? C.danger
+                                  : null,
                             ),
                             overflow: TextOverflow.ellipsis,
                           ),

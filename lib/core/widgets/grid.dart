@@ -100,7 +100,8 @@ class _DataGridState extends State<DataGrid> {
       fontWeight: head || bold ? FontWeight.w700 : FontWeight.w400,
       color: head
           ? Colors.white
-          : (c.type == CT.status && r[c.key] == 'cancelled'
+          : ((c.type == CT.status && r[c.key] == 'cancelled') ||
+                    (c.numeric && t.trimLeft().startsWith('-'))
                 ? C.danger
                 : C.text),
     );

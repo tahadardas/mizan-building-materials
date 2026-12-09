@@ -10,6 +10,7 @@ import '../../core/widgets/grid.dart';
 import '../../core/widgets/master_screen.dart';
 import '../../core/widgets/tabs_page.dart';
 import 'custody_tab.dart';
+import 'batch_voucher_dialog.dart';
 import 'voucher_dialog.dart';
 
 class TreasuryScreen extends ConsumerWidget {
@@ -178,6 +179,15 @@ class _MS extends ConsumerState<_Movements> {
                     icon: const Icon(Icons.north_east),
                     label: const Text('سند صرف'),
                   ),
+                gap(),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    await showBatchVoucherDialog(context);
+                    reload();
+                  },
+                  icon: const Icon(Icons.table_rows_outlined),
+                  label: const Text('سند مجمّع'),
+                ),
                 gap(),
                 OutlinedButton(
                   onPressed: () async {

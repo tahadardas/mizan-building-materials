@@ -97,6 +97,11 @@ void main() {
     ]) {
       f();
       await settle();
+      expect(
+        find.byType(CircularProgressIndicator),
+        findsNothing,
+        reason: 'dialog $di still loading',
+      );
       final de = tester.takeException();
       if (de is FlutterError) debugPrint('DIALOG ${di} ${de.toStringDeep()}');
       expect(de, isNull, reason: 'dialog ${di++}');

@@ -66,6 +66,19 @@ class TreasuryService {
     return r;
   }
 
+  /// Multi-line voucher: every line becomes its own ledger voucher, all inside
+  /// ONE transaction (all saved or none).
+  Future<List<int>> createBatch(List<VoucherInput> lines) async {
+    if (lines.isEmpty) throw AppException('أضف سطراً واحداً على الأقل');
+    return db.transaction(() async {
+      final ids = <int>[];
+      for (final v in lines) {
+        ids.add(await create(v));
+      }
+      return ids;
+    });
+  }
+
   Future<int> create(VoucherInput v) async {
     session().need('treasury.${v.type}');
     if (v.amount <= 0) throw AppException('المبلغ يجب أن يكون أكبر من صفر');

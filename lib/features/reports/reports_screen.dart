@@ -7,6 +7,7 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/export_bar.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
+import 'doc_opener.dart';
 import 'report_defs.dart';
 
 class ReportsScreen extends ConsumerStatefulWidget {
@@ -240,6 +241,22 @@ class _S extends ConsumerState<ReportsScreen> {
                       child: d == null
                           ? const SizedBox()
                           : DataGrid(
+                              onOpen: d.refs == null
+                                  ? null
+                                  : (r) async {
+                                      final i = int.tryParse('${r['_i']}');
+                                      final dref = i == null
+                                          ? null
+                                          : d.refs![i];
+                                      if (dref == null) return;
+                                      if (await openDocument(
+                                        context,
+                                        ref,
+                                        dref,
+                                      )) {
+                                        _run();
+                                      }
+                                    },
                               cols: [
                                 for (var i = 0; i < d.headers.length; i++)
                                   Col(
@@ -253,10 +270,11 @@ class _S extends ConsumerState<ReportsScreen> {
                                   ),
                               ],
                               rows: [
-                                for (final r in d.rows)
+                                for (var ri = 0; ri < d.rows.length; ri++)
                                   {
-                                    for (var i = 0; i < r.length; i++)
-                                      '$i': r[i],
+                                    '_i': ri,
+                                    for (var i = 0; i < d.rows[ri].length; i++)
+                                      '$i': d.rows[ri][i],
                                   },
                               ],
                               footer: d.totals == null

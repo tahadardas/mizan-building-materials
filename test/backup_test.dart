@@ -31,7 +31,9 @@ void main() {
           'orig',
         );
         await d1.q("VACUUM INTO '${dir.path}/good.db'");
-        await d1.upd("UPDATE app_settings SET svalue='changed' WHERE skey='marker'");
+        await d1.upd(
+          "UPDATE app_settings SET svalue='changed' WHERE skey='marker'",
+        );
         await BackupService.restoreFile(f, '${dir.path}/good.db', d1.close);
         final d2 = await AppDatabase.open(f);
         expect(
@@ -43,8 +45,8 @@ void main() {
         await d2.close();
       } finally {
         try {
-        await dir.delete(recursive: true);
-      } catch (_) {}
+          await dir.delete(recursive: true);
+        } catch (_) {}
       }
     },
   );
