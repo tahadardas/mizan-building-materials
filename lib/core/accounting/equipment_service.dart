@@ -1,3 +1,4 @@
+import 'dart:convert';
 import '../database/app_database.dart';
 import '../fixed.dart';
 import '../permissions/permissions.dart';
@@ -255,8 +256,19 @@ class EquipmentService {
     if (hourRate < 0) throw AppException('سعر الساعة لا يمكن أن يكون سالباً');
     if (paid < 0) throw AppException('المبلغ المدفوع لا يمكن أن يكون سالباً');
     if (rate <= 0) throw AppException('سعر الصرف يجب أن يكون موجباً');
-    final hash =
-        '$equipmentId|$date|$contactId|$hours|$hourRate|$currency|$rate|$paid|$cashboxId';
+    final hash = jsonEncode([
+      equipmentId,
+      date,
+      contactId,
+      site ?? '',
+      hours,
+      hourRate,
+      currency,
+      rate,
+      paid,
+      cashboxId,
+      notes ?? '',
+    ]);
     return db.transaction(() async {
       if (requestKey != null) {
         final ex = await db.q1(

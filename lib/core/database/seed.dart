@@ -136,7 +136,7 @@ Future<void> seedFoundation(AppDatabase db) async {
   }
   final defaults = {
     'first_run_done': '0',
-    'center_name': '',
+    'center_name': 'مركز الرحمن لمواد البناء',
     'center_phone': '',
     'center_address': '',
     'base_currency': 'USD',

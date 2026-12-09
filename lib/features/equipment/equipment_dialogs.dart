@@ -120,6 +120,7 @@ Future<bool> showTripDialog(BuildContext context, {int? editId}) async {
       qty = TextEditingController(),
       cost = TextEditingController(),
       driver = TextEditingController(),
+      estCost = TextEditingController(),
       notes = TextEditingController();
   int? e =
           eq.where((o) => o.label.contains('التريلا')).firstOrNull?.id
@@ -228,7 +229,7 @@ Future<bool> showTripDialog(BuildContext context, {int? editId}) async {
       if (kind == 'inbound')
         DD(
           label:
-              'فاتورة الشراء المرتبطة (اتركها فارغة لإدخال الكمية للمخزون الآن)',
+              'فاتورة الشراء المرتبطة (اتركها فارغة: تُستلم الكمية الآن بتكلفة مؤقتة)',
           options: buys,
           value: pInv,
           allowNone: true,
@@ -241,6 +242,12 @@ Future<bool> showTripDialog(BuildContext context, {int? editId}) async {
           value: sInv,
           allowNone: true,
           onChanged: (v) => set(() => sInv = v as int?),
+        ),
+      if (kind == 'inbound' && pInv == null && p != null)
+        TF(
+          estCost,
+          'تكلفة تقديرية لوحدة المخزون (فقط إن لم توجد تكلفة سابقة للمادة)',
+          num: true,
         ),
       TF(notes, 'ملاحظات'),
     ],
@@ -265,6 +272,7 @@ Future<bool> showTripDialog(BuildContext context, {int? editId}) async {
           purchaseInvoiceId: kind == 'inbound' ? pInv : null,
           saleInvoiceId: kind == 'outbound' ? sInv : null,
           notes: notes.text.trim().isEmpty ? null : notes.text.trim(),
+          estUnitCost: estCost.text.trim().isEmpty ? null : moneyOf(estCost),
         ),
       );
       _bump(context);

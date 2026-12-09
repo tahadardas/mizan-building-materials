@@ -67,12 +67,15 @@ class InvoiceInput {
   String get fingerprint => sha256
       .convert(
         utf8.encode(
-          [
+          // canonical, unambiguous: a JSON array of typed values (no joining
+          // of strings that could collide) covering EVERY business field
+          jsonEncode([
             docType,
             date,
             currency,
             rate,
             contactId,
+            supplierRef ?? '',
             discount,
             transportMode,
             transportAmount,
@@ -83,11 +86,22 @@ class InvoiceInput {
             freightCarrierId,
             freightPaid,
             freightEquipmentId,
+            allocMethod,
+            notes ?? '',
             originalInvoiceId,
-            tripIds.join(','),
-            for (final i in items)
-              '${i.productId}/${i.unitId}/${i.qty}/${i.unitPrice}/${i.originalItemId}',
-          ].join('|'),
+            [...tripIds]..sort(),
+            [
+              for (final i in items)
+                [
+                  i.productId,
+                  i.unitId,
+                  i.qty,
+                  i.unitPrice,
+                  i.originalItemId,
+                  i.estUnitCost,
+                ],
+            ],
+          ]),
         ),
       )
       .toString();

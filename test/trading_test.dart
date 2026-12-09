@@ -227,4 +227,44 @@ void main() {
     // a zero-weight line never receives anything while others have weight
     expect(TradingService.shareOut(100, [0, 5, 5])[0], 0);
   });
+
+  test(
+    'D07/D08: same requestKey + different notes/allocMethod is rejected; identical retry is idempotent',
+    () async {
+      InvoiceInput mk({String? notes, String alloc = 'value'}) => InvoiceInput(
+        docType: 'purchase',
+        date: '2026-02-01',
+        currency: 'USD',
+        cashboxId: usdBox,
+        paid: d('50'),
+        notes: notes,
+        allocMethod: alloc,
+        requestKey: 'k-1',
+        items: [
+          ItemInput(
+            productId: sand,
+            unitId: m3,
+            qty: d('10'),
+            unitPrice: d('5'),
+          ),
+        ],
+      );
+      final a = await sv.trading.saveAndPost(mk());
+      expect(await sv.trading.saveAndPost(mk()), a);
+      await expectLater(
+        () => sv.trading.saveAndPost(mk(notes: 'x')),
+        throwsA(isA<AppException>()),
+      );
+      await expectLater(
+        () => sv.trading.saveAndPost(mk(alloc: 'qty')),
+        throwsA(isA<AppException>()),
+      );
+      expect(
+        await sv.db.scalarInt(
+          "SELECT COUNT(*) FROM invoices WHERE doc_type='purchase'",
+        ),
+        1,
+      );
+    },
+  );
 }
