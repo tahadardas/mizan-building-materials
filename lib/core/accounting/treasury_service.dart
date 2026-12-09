@@ -418,16 +418,31 @@ class TreasuryService {
       }[t] ??
       t;
 
-  Future<void> cancel(int id, String reason) async {
+  Future<void> cancel(
+    int id,
+    String reason, {
+    String? reverseDate,
+    bool viaClosing = false,
+  }) async {
     session().need('treasury:cancel');
     await db.transaction(() async {
       final v = await db.q1('SELECT * FROM vouchers WHERE id=?', [id]);
       if (v == null) throw AppException('السند غير موجود');
       if (v['status'] == 'cancelled') throw AppException('السند ملغى مسبقاً');
+      if (!viaClosing &&
+          await db.scalarInt(
+                "SELECT COUNT(*) FROM cash_closings WHERE adjustment_voucher_id=? AND status='active'",
+                [id],
+              ) >
+              0) {
+        throw AppException(
+          'هذا السند مرتبط بإغلاق صندوق فعّال؛ ألغِ الإغلاق من شاشة الصندوق',
+        );
+      }
       await acc.reverse(
         'voucher',
         id,
-        DateTime.now().toIso8601String().substring(0, 10),
+        reverseDate ?? DateTime.now().toIso8601String().substring(0, 10),
         'إلغاء ${_label(v['voucher_type'] as String)} ${v['fiscal_year']}-${v['number']}',
       );
       await db.upd(
@@ -542,7 +557,24 @@ class TreasuryService {
       if (c == null || c['status'] != 'active')
         throw AppException('الإغلاق غير فعال');
       final vid = c['adjustment_voucher_id'] as int?;
-      if (vid != null) await cancel(vid, 'إلغاء إغلاق صندوق: $reason');
+      final cdate = c['date'] as String;
+      // The reversal is dated at the closing date so a re-closing of that date
+      // does not count the adjustment twice; a closed period is never edited.
+      try {
+        await acc.checkPeriodOpen(cdate);
+      } on AppException {
+        throw AppException(
+          'فترة الإغلاق $cdate مغلقة محاسبياً؛ لا يمكن إلغاء الإغلاق. أنشئ مستند تصحيح بتاريخ في فترة مفتوحة.',
+        );
+      }
+      if (vid != null) {
+        await cancel(
+          vid,
+          'إلغاء إغلاق صندوق: $reason',
+          reverseDate: cdate,
+          viaClosing: true,
+        );
+      }
       await db.upd("UPDATE cash_closings SET status='cancelled' WHERE id=?", [
         closingId,
       ]);

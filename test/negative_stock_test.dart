@@ -517,26 +517,33 @@ void main() {
         ),
       );
 
-  test('A08 B04: return of customer 1 covers customer 2 negative layer', () async {
-    await buy(sand, m3, '10', '5');
-    await allowNeg();
-    final i1 = await sell(sand, m3, '10', '9', date: '2026-02-02');
-    await sell(sand, m3, '5', '9', date: '2026-02-03');
-    expect(await stock(sand), -d('5'));
-    final item = await id('SELECT id FROM invoice_items WHERE invoice_id=?', [i1]);
-    await ret(i1, item, '5', '9', '2026-02-04');
-    expect(await stock(sand), 0);
-    expect(await sv.negative.openQty(sand), 0);
-    expect(await sv_(sand), 0);
-    await integrity();
-  });
+  test(
+    'A08 B04: return of customer 1 covers customer 2 negative layer',
+    () async {
+      await buy(sand, m3, '10', '5');
+      await allowNeg();
+      final i1 = await sell(sand, m3, '10', '9', date: '2026-02-02');
+      await sell(sand, m3, '5', '9', date: '2026-02-03');
+      expect(await stock(sand), -d('5'));
+      final item = await id('SELECT id FROM invoice_items WHERE invoice_id=?', [
+        i1,
+      ]);
+      await ret(i1, item, '5', '9', '2026-02-04');
+      expect(await stock(sand), 0);
+      expect(await sv.negative.openQty(sand), 0);
+      expect(await sv_(sand), 0);
+      await integrity();
+    },
+  );
 
   test('A10 B04: cancelling a return restores the layer', () async {
     await buy(sand, m3, '10', '5');
     await allowNeg();
     await sell(sand, m3, '10', '9', date: '2026-02-02');
     final i2 = await sell(sand, m3, '5', '9', date: '2026-02-03');
-    final item = await id('SELECT id FROM invoice_items WHERE invoice_id=?', [i2]);
+    final item = await id('SELECT id FROM invoice_items WHERE invoice_id=?', [
+      i2,
+    ]);
     final r = await ret(i2, item, '3', '9', '2026-02-04');
     expect(await sv.negative.openQty(sand), d('2'));
     await sv.trading.cancel(r, 'test');

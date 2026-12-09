@@ -163,7 +163,16 @@ void main() {
         throwsA(isA<AppException>()),
       ); // reason required
       await sv.treasury.cancelClosing(cid, 'خطأ عد');
-      await sv.treasury.closeCashbox('2026-03-02', usdBox, before - d('5'));
+      await sv.treasury.closeCashbox(
+        '2026-03-02',
+        usdBox,
+        before - d('5'),
+        reason: 'عجز',
+      );
+      expect(
+        await sv.accounting.cashboxBalance(usdBox, asOf: '2026-03-02'),
+        before - d('5'),
+      ); // adjustment counted once
       await expectBalanced();
     },
   );
@@ -221,39 +230,44 @@ void main() {
     await expectBalanced();
   });
 
-  Future<int> boxBook(int box) async => (await db.q1(
-    'SELECT COALESCE(SUM(debit_base-credit_base),0) b FROM journal_lines WHERE cashbox_id=?',
-    [box],
-  ))!['b'] as int;
+  Future<int> boxBook(int box) async =>
+      (await db.q1(
+            'SELECT COALESCE(SUM(debit_base-credit_base),0) b FROM journal_lines WHERE cashbox_id=?',
+            [box],
+          ))!['b']
+          as int;
 
-  test('B01 B06: paying out a whole foreign box books the carrying value, diff to 5500', () async {
-    await sv.treasury.create(
-      VoucherInput(
-        type: 'capital',
-        date: '2026-03-01',
-        cashboxId: sypBox,
-        amount: d('1000000'),
-        rate: Fx.parse('0.0001', Fx.rScale),
-      ),
-    );
-    expect(await boxBook(sypBox), d('100'));
-    final et = await id('SELECT id FROM expense_types LIMIT 1');
-    await sv.treasury.create(
-      VoucherInput(
-        type: 'expense',
-        date: '2026-03-05',
-        cashboxId: sypBox,
-        amount: d('1000000'),
-        rate: Fx.parse('0.00008', Fx.rScale),
-        expenseTypeId: et,
-      ),
-    );
-    expect(await sv.accounting.cashboxBalance(sypBox), 0);
-    expect(await boxBook(sypBox), 0);
-    expect(await bal('5500'), d('20'));
-    expect(await bal('5400'), d('80'));
-    await expectBalanced();
-  });
+  test(
+    'B01 B06: paying out a whole foreign box books the carrying value, diff to 5500',
+    () async {
+      await sv.treasury.create(
+        VoucherInput(
+          type: 'capital',
+          date: '2026-03-01',
+          cashboxId: sypBox,
+          amount: d('1000000'),
+          rate: Fx.parse('0.0001', Fx.rScale),
+        ),
+      );
+      expect(await boxBook(sypBox), d('100'));
+      final et = await id('SELECT id FROM expense_types LIMIT 1');
+      await sv.treasury.create(
+        VoucherInput(
+          type: 'expense',
+          date: '2026-03-05',
+          cashboxId: sypBox,
+          amount: d('1000000'),
+          rate: Fx.parse('0.00008', Fx.rScale),
+          expenseTypeId: et,
+        ),
+      );
+      expect(await sv.accounting.cashboxBalance(sypBox), 0);
+      expect(await boxBook(sypBox), 0);
+      expect(await bal('5500'), d('20'));
+      expect(await bal('5400'), d('80'));
+      await expectBalanced();
+    },
+  );
 
   test('B04: same-currency transfer moves book value, no gain/loss', () async {
     final box2 = await db.ins(
@@ -283,4 +297,57 @@ void main() {
     expect(await bal('5500'), 0);
     await expectBalanced();
   });
+
+  test(
+    'A.B08 B07: cancel a back-dated closing and re-close it: adjustment counted once',
+    () async {
+      await sv.treasury.create(
+        VoucherInput(
+          type: 'capital',
+          date: '2026-03-01',
+          cashboxId: usdBox,
+          amount: d('100'),
+        ),
+      );
+      final c1 = await sv.treasury.closeCashbox(
+        '2026-03-02',
+        usdBox,
+        d('10100') - d('1') + d('1') - d('0'),
+        reason: 'فرق',
+      );
+      final bookBefore = await sv.accounting.cashboxBalance(
+        usdBox,
+        asOf: '2026-03-02',
+      );
+      await sv.treasury.cancelClosing(c1, 'خطأ');
+      final restored = await sv.accounting.cashboxBalance(
+        usdBox,
+        asOf: '2026-03-02',
+      );
+      expect(restored, d('10100'));
+      expect(bookBefore, d('10100'));
+      final c2 = await sv.treasury.closeCashbox(
+        '2026-03-02',
+        usdBox,
+        d('10050'),
+        reason: 'فرق',
+      );
+      expect(c2, c1);
+      final row = (await db.q1('SELECT * FROM cash_closings WHERE id=?', [
+        c2,
+      ]))!;
+      expect(row['book_balance'], d('10100'));
+      expect(row['diff'], -d('50'));
+      expect(
+        await sv.accounting.cashboxBalance(usdBox, asOf: '2026-03-02'),
+        d('10050'),
+      );
+      // the linked adjustment voucher cannot be cancelled on its own
+      await expectLater(
+        () => sv.treasury.cancel(row['adjustment_voucher_id'] as int, 'x'),
+        throwsA(isA<AppException>()),
+      );
+      await expectBalanced();
+    },
+  );
 }
