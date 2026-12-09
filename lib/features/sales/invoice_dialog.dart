@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/accounting/inventory_service.dart';
 import 'package:flutter/services.dart';
+import '../reports/doc_opener.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
@@ -161,6 +162,42 @@ class _S extends ConsumerState<InvoiceDialog> {
     }
   }
 
+  String docLabel = '';
+
+  /// Moves to the previous/next document of the same type, opening it for
+  /// editing (drafts and posted documents) or viewing (cancelled).
+  Future<void> _openId(int? n) async {
+    if (n == null) {
+      toast(context, 'لا يوجد مستند', error: true);
+      return;
+    }
+    final nav = Navigator.of(context, rootNavigator: true);
+    final ctx = nav.context;
+    final w = ref;
+    final h = await ref.read(servicesProvider).db.q1(
+      'SELECT status FROM invoices WHERE id=?',
+      [n],
+    );
+    if (!mounted) return;
+    nav.pop(true);
+    if (h?['status'] == 'cancelled') {
+      await openDocument(ctx, w, 'invoice:$n');
+    } else {
+      await showInvoiceDialog(
+        ctx,
+        widget.docType,
+        editId: n,
+        correct: h?['status'] == 'posted',
+      );
+    }
+  }
+
+  Future<void> _goNeighbor(int dir) async =>
+      _openId(await docNeighbor(ref, 'invoice', widget.editId!, dir));
+
+  Future<void> _goNumber(String t) async =>
+      _openId(await docByNumber(ref, 'invoice', widget.editId!, t));
+
   /// Authorized estimated unit costs (base unit, accounting currency) typed
   /// when selling a product that has no prior cost.
   final Map<int, int> est = {};
@@ -204,6 +241,7 @@ class _S extends ConsumerState<InvoiceDialog> {
     final db = ref.read(servicesProvider).db;
     final h = await db.q1('SELECT * FROM invoices WHERE id=?', [id]);
     if (h == null) return;
+    docLabel = '${h['fiscal_year']}-${h['number']}';
     cur = h['currency_code'] as String;
     contactId = h['contact_id'] as int?;
     rate.text = Fx.fmt(
@@ -705,6 +743,15 @@ class _S extends ConsumerState<InvoiceDialog> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (widget.editId != null && !isReturn) ...[
+                        DocNavBar(
+                          label: docLabel,
+                          onPrev: () => _goNeighbor(-1),
+                          onNext: () => _goNeighbor(1),
+                          onJump: _goNumber,
+                        ),
+                        gap(6),
+                      ],
                       Row(
                         children: [
                           Text(

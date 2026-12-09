@@ -14,11 +14,16 @@ Future<bool?> showVoucherDialog(
   String type, {
   int? contactId,
   int? employeeId,
+  int? editId,
 }) => showDialog<bool>(
   context: c,
   barrierDismissible: false,
-  builder: (_) =>
-      VoucherDialog(type, contactId: contactId, employeeId: employeeId),
+  builder: (_) => VoucherDialog(
+    type,
+    contactId: contactId,
+    employeeId: employeeId,
+    editId: editId,
+  ),
 );
 
 const voucherTypes = {
@@ -35,9 +40,15 @@ const voucherTypes = {
 };
 
 class VoucherDialog extends ConsumerStatefulWidget {
-  const VoucherDialog(this.type, {super.key, this.contactId, this.employeeId});
+  const VoucherDialog(
+    this.type, {
+    super.key,
+    this.contactId,
+    this.employeeId,
+    this.editId,
+  });
   final String type;
-  final int? contactId, employeeId;
+  final int? contactId, employeeId, editId;
   @override
   ConsumerState<VoucherDialog> createState() => _S();
 }
@@ -59,6 +70,7 @@ class _S extends ConsumerState<VoucherDialog> {
   int? boxId, toBoxId, contactId, employeeId, expType, equipId;
   int direction = 1;
   String hint = '';
+  bool prepay = false;
   bool loading = true, busy = false;
 
   @override
@@ -92,6 +104,48 @@ class _S extends ConsumerState<VoucherDialog> {
     )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
     if (boxes.isNotEmpty) boxId = boxes.first['id'] as int;
     await _boxChanged();
+    if (widget.editId != null) {
+      final o = (await db.q1('SELECT * FROM vouchers WHERE id=?', [
+        widget.editId,
+      ]))!;
+      type = o['voucher_type'] as String;
+      date.text = o['date'] as String;
+      boxId = o['cashbox_id'] as int?;
+      amount.text = Fx.fmt(
+        o['amount'] as int,
+        Fx.mScale,
+        trim: true,
+      ).replaceAll(',', '');
+      rate.text = Fx.fmt(
+        o['rate'] as int,
+        Fx.rScale,
+        trim: true,
+      ).replaceAll(',', '');
+      contactId = o['contact_id'] as int?;
+      employeeId = o['employee_id'] as int?;
+      expType = o['expense_type_id'] as int?;
+      equipId = o['equipment_id'] as int?;
+      toBoxId = o['to_cashbox_id'] as int?;
+      toAmount.text = Fx.fmt(
+        o['to_amount'] as int,
+        Fx.mScale,
+        trim: true,
+      ).replaceAll(',', '');
+      toRate.text = Fx.fmt(
+        o['to_rate'] as int,
+        Fx.rScale,
+        trim: true,
+      ).replaceAll(',', '');
+      debtCur = (o['debt_currency'] as String?) ?? debtCur;
+      debtAmt.text = Fx.fmt(
+        o['debt_amount'] as int,
+        Fx.mScale,
+        trim: true,
+      ).replaceAll(',', '');
+      direction = (o['direction'] as int?) ?? 1;
+      desc.text = (o['description'] as String?) ?? '';
+      await _hint();
+    }
     if (mounted) setState(() => loading = false);
   }
 
@@ -156,28 +210,31 @@ class _S extends ConsumerState<VoucherDialog> {
       if (boxId == null) throw AppException('حدد الصندوق');
       final r = boxCur == base ? Fx.rScale : rateOf(rate);
       if (r <= 0) throw AppException('أدخل سعر الصرف');
-      await sv.treasury.create(
-        VoucherInput(
-          type: type,
-          date: date.text.trim(),
-          cashboxId: boxId!,
-          amount: moneyOf(amount),
-          rate: r,
-          contactId: contactId,
-          employeeId: employeeId,
-          expenseTypeId: expType,
-          equipmentId: equipId,
-          toCashboxId: toBoxId,
-          toAmount: moneyOf(toAmount),
-          toRate: toCur == base ? Fx.rScale : rateOf(toRate),
-          debtCurrency: isDebt ? debtCur : null,
-          debtAmount: moneyOf(debtAmt),
-          direction: direction,
-          description: desc.text.trim().isEmpty ? null : desc.text.trim(),
-          requestKey: key,
-        ),
+      final input = VoucherInput(
+        type: type,
+        date: date.text.trim(),
+        cashboxId: boxId!,
+        amount: moneyOf(amount),
+        rate: r,
+        contactId: contactId,
+        employeeId: employeeId,
+        expenseTypeId: expType,
+        equipmentId: equipId,
+        toCashboxId: toBoxId,
+        toAmount: moneyOf(toAmount),
+        toRate: toCur == base ? Fx.rScale : rateOf(toRate),
+        debtCurrency: isDebt ? debtCur : null,
+        debtAmount: moneyOf(debtAmt),
+        direction: direction,
+        description: desc.text.trim().isEmpty ? null : desc.text.trim(),
+        requestKey: key,
       );
-    }, ok: 'تم تسجيل السند');
+      if (widget.editId != null) {
+        await sv.treasury.replace(widget.editId!, input);
+      } else {
+        await sv.treasury.create(input);
+      }
+    }, ok: widget.editId != null ? 'تم تعديل السند' : 'تم تسجيل السند');
     if (!mounted) return;
     setState(() => busy = false);
     if (ok) {
@@ -221,7 +278,7 @@ class _S extends ConsumerState<VoucherDialog> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                        voucherTypes[type]!,
+                        '${widget.editId != null ? 'تعديل: ' : ''}${voucherTypes[type]!}',
                         style: const TextStyle(
                           fontSize: 19,
                           fontWeight: FontWeight.w800,
@@ -360,6 +417,23 @@ class _S extends ConsumerState<VoucherDialog> {
                                       ),
                                     ),
                                   ),
+                                SwitchListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: Text(
+                                    type == 'receipt'
+                                        ? 'دفعة مقدمة على حساب الزبون (بدون دين قائم)'
+                                        : 'دفعة مقدمة على حساب المورد (بدون دين قائم)',
+                                  ),
+                                  subtitle: const Text(
+                                    'تُوثَّق الدفعة في حسابه كرصيد دائن يظهر في كشف الحساب ويُخصم من فواتيره اللاحقة دون أي قيود.',
+                                    style: TextStyle(
+                                      color: C.muted,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  value: prepay,
+                                  onChanged: (v) => setState(() => prepay = v),
+                                ),
                                 gap(),
                               ],
                               if (type == 'expense') ...[

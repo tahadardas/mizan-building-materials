@@ -2,11 +2,100 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
+import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/doc_preview.dart';
 import '../../core/widgets/fields.dart';
+import '../equipment/equipment_dialogs.dart';
 import '../sales/invoice_dialog.dart';
+import '../treasury/voucher_dialog.dart';
 import '../sales/invoice_doc.dart';
+
+const _labels = {
+  'date': 'التاريخ',
+  'voucher_type': 'نوع السند',
+  'kind': 'النوع',
+  'amount': 'المبلغ',
+  'currency_code': 'العملة',
+  'rate': 'سعر الصرف',
+  'description': 'البيان',
+  'notes': 'ملاحظات',
+  'status': 'الحالة',
+  'site': 'الموقع',
+  'hours': 'الساعات',
+  'hour_rate': 'سعر الساعة',
+  'total': 'الإجمالي',
+  'paid': 'المدفوع',
+  'remaining': 'المتبقي',
+  'quarry': 'المقلع',
+  'trips_count': 'عدد النقلات',
+  'qty_actual': 'الكمية',
+  'trip_cost': 'تكلفة النقلة',
+  'driver': 'السائق',
+  'liters': 'الليترات',
+  'payment': 'طريقة الدفع',
+  'debt_currency': 'عملة الدين',
+  'debt_amount': 'مبلغ الدين',
+  'to_amount': 'المبلغ المستلم',
+  'net': 'الصافي',
+  'earned': 'المستحق',
+  'start_date': 'من',
+  'end_date': 'إلى',
+  'advance_deducted': 'السلف المخصومة',
+};
+
+const _refs = {
+  'cashbox_id': ('cashboxes', 'الصندوق'),
+  'to_cashbox_id': ('cashboxes', 'الصندوق المستلم'),
+  'contact_id': ('contacts', 'الحساب'),
+  'employee_id': ('employees', 'الموظف'),
+  'equipment_id': ('equipment', 'الآلية'),
+  'product_id': ('products', 'المادة'),
+  'expense_type_id': ('expense_types', 'نوع المصروف'),
+};
+
+const _money = {
+  'amount',
+  'total',
+  'paid',
+  'remaining',
+  'trip_cost',
+  'hour_rate',
+  'debt_amount',
+  'to_amount',
+  'net',
+  'earned',
+  'advance_deducted',
+};
+const _qty = {'hours', 'qty_actual', 'liters'};
+
+Future<List<(String, String)>> _readable(
+  WidgetRef w,
+  Map<String, Object?> r,
+) async {
+  final db = w.read(servicesProvider).db;
+  final out = <(String, String)>[];
+  final cur = (r['currency_code'] ?? '') as Object;
+  for (final e in r.entries) {
+    final v = e.value;
+    if (v == null || '$v'.isEmpty) continue;
+    if (_refs.containsKey(e.key)) {
+      final t = _refs[e.key]!;
+      final n = await db.q1('SELECT name FROM ${t.$1} WHERE id=?', [v]);
+      out.add((t.$2, '${n?['name'] ?? v}'));
+    } else if (_labels.containsKey(e.key)) {
+      var txt = '$v';
+      if (v is int && _money.contains(e.key)) txt = fmtMoney(v, '$cur');
+      if (v is int && _qty.contains(e.key)) txt = Fx.qty(v);
+      if (e.key == 'rate' && v is int)
+        txt = Fx.fmt(v, Fx.rScale, trim: true).replaceAll(',', '');
+      if (e.key == 'voucher_type') txt = typeLabel('$v');
+      if (e.key == 'status') txt = statusLabel('$v');
+      out.add((_labels[e.key]!, txt));
+    }
+  }
+  return out;
+}
 
 class _Go {
   _Go(this.ref);
@@ -54,7 +143,7 @@ Future<bool> openDocument(
   }
 }
 
-Future<int?> _neighbor(WidgetRef w, String kind, int id, int dir) async {
+Future<int?> docNeighbor(WidgetRef w, String kind, int id, int dir) async {
   final t = _tables[kind]!;
   final grp = t.$3 == null
       ? ''
@@ -66,7 +155,7 @@ Future<int?> _neighbor(WidgetRef w, String kind, int id, int dir) async {
   return r?['id'] as int?;
 }
 
-Future<int?> _byNumber(WidgetRef w, String kind, int id, String text) async {
+Future<int?> docByNumber(WidgetRef w, String kind, int id, String text) async {
   final t = _tables[kind]!;
   final grp = t.$3 == null
       ? ''
@@ -90,8 +179,8 @@ Future<int?> _byNumber(WidgetRef w, String kind, int id, String text) async {
   return r?['id'] as int?;
 }
 
-class _NavBar extends StatelessWidget {
-  const _NavBar({
+class DocNavBar extends StatelessWidget {
+  const DocNavBar({
     required this.label,
     required this.onPrev,
     required this.onNext,
@@ -148,24 +237,24 @@ Future<Object?> _show(
   if (h == null || !context.mounted) return null;
   final label = t.$2 ? '${h['fiscal_year']}-${h['number']}' : '$id';
 
-  Widget nav(BuildContext dc) => _NavBar(
+  Widget nav(BuildContext dc) => DocNavBar(
     label: label,
     onPrev: () async {
-      final n = await _neighbor(w, kind, id, -1);
+      final n = await docNeighbor(w, kind, id, -1);
       if (!dc.mounted) return;
       n == null
           ? toast(dc, 'هذا أول مستند', error: true)
           : Navigator.pop(dc, _Go('$kind:$n'));
     },
     onNext: () async {
-      final n = await _neighbor(w, kind, id, 1);
+      final n = await docNeighbor(w, kind, id, 1);
       if (!dc.mounted) return;
       n == null
           ? toast(dc, 'هذا آخر مستند', error: true)
           : Navigator.pop(dc, _Go('$kind:$n'));
     },
     onJump: (s) async {
-      final n = await _byNumber(w, kind, id, s);
+      final n = await docByNumber(w, kind, id, s);
       if (!dc.mounted) return;
       n == null
           ? toast(dc, 'لا يوجد مستند بهذا الرقم', error: true)
@@ -382,11 +471,14 @@ Future<Object?> _simple(
   int id,
   String table,
   Future<void> Function(dynamic sv, String reason) cancel,
-  bool Function(Map<String, Object?> r) canCancel,
-) async {
+  bool Function(Map<String, Object?> r) canCancel, {
+  Future<bool?> Function(BuildContext)? edit,
+}) async {
   final sv = wref.read(servicesProvider);
   final r = await sv.db.q1('SELECT * FROM $table WHERE id=?', [id]);
   if (r == null || !context.mounted) return null;
+  final lines = await _readable(wref, r);
+  if (!context.mounted) return null;
   var changed = false;
   final res = await showDialog<Object?>(
     context: context,
@@ -406,17 +498,27 @@ Future<Object?> _simple(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (final e in r.entries)
-                if (e.value != null && '${e.value}'.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Text('${e.key}: ${e.value}'),
+              for (final e in lines)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 130,
+                        child: Text(
+                          e.$1,
+                          style: const TextStyle(color: C.muted),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          e.$2,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
                   ),
-              gap(),
-              const Text(
-                'للتصحيح: ألغِ هذا المستند (يُعكس أثره بقيد موثّق) ثم أنشئ المستند الصحيح.',
-                style: TextStyle(color: C.muted, fontSize: 12),
-              ),
+                ),
             ],
           ),
         ),
@@ -426,17 +528,14 @@ Future<Object?> _simple(
           onPressed: () => Navigator.pop(dc),
           child: const Text('إغلاق'),
         ),
-        if (canCancel(r))
-          FilledButton(
+        if (edit != null && canCancel(r))
+          FilledButton.icon(
             onPressed: () async {
-              final why = await _reason(dc, 'إلغاء $label');
-              if (why == null || why.isEmpty || !dc.mounted) return;
-              if (await guard(dc, () => cancel(sv, why), ok: 'تم الإلغاء')) {
-                changed = true;
-                if (dc.mounted) Navigator.pop(dc, true);
-              }
+              Navigator.pop(dc);
+              if (await edit(context) == true) changed = true;
             },
-            child: const Text('إلغاء المستند'),
+            icon: const Icon(Icons.edit),
+            label: const Text('تعديل'),
           ),
       ],
     ),

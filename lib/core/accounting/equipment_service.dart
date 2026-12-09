@@ -378,6 +378,24 @@ class EquipmentService {
     });
   }
 
+  /// Edit = void the old document and post the corrected one, atomically.
+  Future<T> replaceDoc<T>(String kind, int? id, Future<T> Function() create) {
+    if (id == null) return create();
+    return db.transaction(() async {
+      switch (kind) {
+        case 'trip':
+          await cancelTrip(id, 'تعديل');
+        case 'rental':
+          await cancelRental(id, 'تعديل');
+        case 'equip_exp':
+          await cancelExpense(id, 'تعديل');
+        default:
+          throw AppException('نوع غير معروف');
+      }
+      return create();
+    });
+  }
+
   /// Voids a trip. Linked trips (already allocated to an invoice) must be
   /// released by cancelling/correcting that invoice first.
   Future<void> cancelTrip(int id, String reason) async {

@@ -16,7 +16,7 @@ void _bump(BuildContext c) =>
 Future<List<Opt>> _opts(Services sv, String sql) async =>
     (await sv.db.q(sql)).map((r) => Opt(r['v']!, '${r['l']}', r['x'])).toList();
 
-Future<bool> showTripDialog(BuildContext context) async {
+Future<bool> showTripDialog(BuildContext context, {int? editId}) async {
   final sv = _sv(context);
   final eq = await _opts(
     sv,
@@ -53,10 +53,36 @@ Future<bool> showTripDialog(BuildContext context) async {
       pInv,
       sInv;
   String kind = 'inbound', cur = await sv.accounting.baseCurrency();
+  if (editId != null) {
+    final o = (await sv.db.q1('SELECT * FROM equipment_trips WHERE id=?', [
+      editId,
+    ]))!;
+    e = o['equipment_id'] as int?;
+    date.text = o['date'] as String;
+    kind = o['kind'] as String;
+    quarry.text = (o['quarry'] as String?) ?? '';
+    p = o['product_id'] as int?;
+    count.text = '${o['trips_count']}';
+    qty.text = Fx.fmt(
+      o['qty_actual'] as int,
+      Fx.qScale,
+      trim: true,
+    ).replaceAll(',', '');
+    cost.text = Fx.fmt(
+      o['trip_cost'] as int,
+      Fx.mScale,
+      trim: true,
+    ).replaceAll(',', '');
+    cur = (o['currency_code'] as String?) ?? cur;
+    driver.text = (o['driver'] as String?) ?? '';
+    pInv = o['purchase_invoice_id'] as int?;
+    sInv = o['sale_invoice_id'] as int?;
+    notes.text = (o['notes'] as String?) ?? '';
+  }
   if (!context.mounted) return false;
   return formDialog(
     context,
-    'تسجيل نقلة',
+    editId == null ? 'تسجيل نقلة' : 'تعديل نقلة',
     (set) => [
       Row(
         children: [
@@ -144,27 +170,33 @@ Future<bool> showTripDialog(BuildContext context) async {
     ],
     () async {
       if (e == null) throw AppException('حدد الآلية');
-      await sv.equipment.addTrip(
-        equipmentId: e!,
-        date: date.text,
-        kind: kind,
-        quarry: quarry.text.trim().isEmpty ? null : quarry.text.trim(),
-        productId: p,
-        trips: (qtyOf(count) ~/ Fx.qScale) < 1 ? 1 : qtyOf(count) ~/ Fx.qScale,
-        qtyActual: qtyOf(qty),
-        tripCost: moneyOf(cost),
-        currency: cur,
-        driver: driver.text.trim().isEmpty ? null : driver.text.trim(),
-        purchaseInvoiceId: kind == 'inbound' ? pInv : null,
-        saleInvoiceId: kind == 'outbound' ? sInv : null,
-        notes: notes.text.trim().isEmpty ? null : notes.text.trim(),
+      await sv.equipment.replaceDoc(
+        'trip',
+        editId,
+        () => sv.equipment.addTrip(
+          equipmentId: e!,
+          date: date.text,
+          kind: kind,
+          quarry: quarry.text.trim().isEmpty ? null : quarry.text.trim(),
+          productId: p,
+          trips: (qtyOf(count) ~/ Fx.qScale) < 1
+              ? 1
+              : qtyOf(count) ~/ Fx.qScale,
+          qtyActual: qtyOf(qty),
+          tripCost: moneyOf(cost),
+          currency: cur,
+          driver: driver.text.trim().isEmpty ? null : driver.text.trim(),
+          purchaseInvoiceId: kind == 'inbound' ? pInv : null,
+          saleInvoiceId: kind == 'outbound' ? sInv : null,
+          notes: notes.text.trim().isEmpty ? null : notes.text.trim(),
+        ),
       );
       _bump(context);
     },
   );
 }
 
-Future<bool> showRentalDialog(BuildContext context) async {
+Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
   final sv = _sv(context);
   final eq = await _opts(
     sv,
@@ -223,6 +255,38 @@ Future<bool> showRentalDialog(BuildContext context) async {
   }
 
   await setCur(cur);
+  if (editId != null) {
+    final o = (await sv.db.q1('SELECT * FROM equipment_rentals WHERE id=?', [
+      editId,
+    ]))!;
+    e = o['equipment_id'] as int?;
+    date.text = o['date'] as String;
+    c = o['contact_id'] as int?;
+    site.text = (o['site'] as String?) ?? '';
+    hours.text = Fx.fmt(
+      o['hours'] as int,
+      Fx.qScale,
+      trim: true,
+    ).replaceAll(',', '');
+    rate.text = Fx.fmt(
+      o['hour_rate'] as int,
+      Fx.mScale,
+      trim: true,
+    ).replaceAll(',', '');
+    cur = o['currency_code'] as String;
+    fx.text = Fx.fmt(
+      o['rate'] as int,
+      Fx.rScale,
+      trim: true,
+    ).replaceAll(',', '');
+    paid.text = Fx.fmt(
+      o['paid'] as int,
+      Fx.mScale,
+      trim: true,
+    ).replaceAll(',', '');
+    box = o['cashbox_id'] as int?;
+    notes.text = (o['notes'] as String?) ?? '';
+  }
   if (!context.mounted) return false;
   return formDialog(
     context,
@@ -319,19 +383,23 @@ Future<bool> showRentalDialog(BuildContext context) async {
     },
     () async {
       if (e == null) throw AppException('حدد الآلية');
-      await sv.equipment.addRental(
-        equipmentId: e!,
-        date: date.text,
-        contactId: c,
-        site: site.text.trim(),
-        hours: qtyOf(hours),
-        hourRate: moneyOf(rate),
-        currency: cur,
-        rate: cur == base ? Fx.rScale : rateOf(fx),
-        paid: moneyOf(paid),
-        cashboxId: box,
-        notes: notes.text.trim(),
-        requestKey: key,
+      await sv.equipment.replaceDoc(
+        'rental',
+        editId,
+        () => sv.equipment.addRental(
+          equipmentId: e!,
+          date: date.text,
+          contactId: c,
+          site: site.text.trim(),
+          hours: qtyOf(hours),
+          hourRate: moneyOf(rate),
+          currency: cur,
+          rate: cur == base ? Fx.rScale : rateOf(fx),
+          paid: moneyOf(paid),
+          cashboxId: box,
+          notes: notes.text.trim(),
+          requestKey: key,
+        ),
       );
       _bump(context);
     },
@@ -375,7 +443,7 @@ Future<bool> showHoursDialog(BuildContext context) async {
   );
 }
 
-Future<bool> showEquipExpenseDialog(BuildContext context) async {
+Future<bool> showEquipExpenseDialog(BuildContext context, {int? editId}) async {
   final sv = _sv(context);
   final eq = await _opts(
     sv,
@@ -413,10 +481,38 @@ Future<bool> showEquipExpenseDialog(BuildContext context) async {
   }
 
   await setCur(cur);
+  if (editId != null) {
+    final o = (await sv.db.q1('SELECT * FROM equipment_expenses WHERE id=?', [
+      editId,
+    ]))!;
+    e = o['equipment_id'] as int?;
+    date.text = o['date'] as String;
+    kind = o['kind'] as String;
+    liters.text = Fx.fmt(
+      o['liters'] as int,
+      Fx.qScale,
+      trim: true,
+    ).replaceAll(',', '');
+    amount.text = Fx.fmt(
+      o['amount'] as int,
+      Fx.mScale,
+      trim: true,
+    ).replaceAll(',', '');
+    cur = o['currency_code'] as String;
+    fx.text = Fx.fmt(
+      o['rate'] as int,
+      Fx.rScale,
+      trim: true,
+    ).replaceAll(',', '');
+    pay = o['payment'] as String;
+    box = o['cashbox_id'] as int?;
+    c = o['contact_id'] as int?;
+    notes.text = (o['notes'] as String?) ?? '';
+  }
   if (!context.mounted) return false;
   return formDialog(
     context,
-    'مصروف آلية',
+    editId == null ? 'مصروف آلية' : 'تعديل مصروف آلية',
     (set) => [
       Row(
         children: [
@@ -496,18 +592,22 @@ Future<bool> showEquipExpenseDialog(BuildContext context) async {
     ],
     () async {
       if (e == null) throw AppException('حدد الآلية');
-      await sv.equipment.addExpense(
-        equipmentId: e!,
-        date: date.text,
-        kind: kind,
-        liters: qtyOf(liters),
-        amount: moneyOf(amount),
-        currency: cur,
-        rate: cur == base ? Fx.rScale : rateOf(fx),
-        payment: pay,
-        cashboxId: pay == 'cash' ? box : null,
-        contactId: pay == 'credit' ? c : null,
-        notes: notes.text.trim(),
+      await sv.equipment.replaceDoc(
+        'equip_exp',
+        editId,
+        () => sv.equipment.addExpense(
+          equipmentId: e!,
+          date: date.text,
+          kind: kind,
+          liters: qtyOf(liters),
+          amount: moneyOf(amount),
+          currency: cur,
+          rate: cur == base ? Fx.rScale : rateOf(fx),
+          payment: pay,
+          cashboxId: pay == 'cash' ? box : null,
+          contactId: pay == 'credit' ? c : null,
+          notes: notes.text.trim(),
+        ),
       );
       _bump(context);
     },

@@ -79,6 +79,13 @@ class TreasuryService {
     });
   }
 
+  /// Edit a posted voucher: void the old one and post the corrected one in a
+  /// single transaction (nothing changes if the new data is rejected).
+  Future<int> replace(int oldId, VoucherInput v) => db.transaction(() async {
+    await cancel(oldId, 'تعديل');
+    return create(v);
+  });
+
   Future<int> create(VoucherInput v) async {
     session().need('treasury.${v.type}');
     if (v.amount <= 0) throw AppException('المبلغ يجب أن يكون أكبر من صفر');
