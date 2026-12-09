@@ -1,5 +1,6 @@
 import 'dart:convert';
 import '../database/app_database.dart';
+import '../fixed.dart';
 import '../permissions/permissions.dart';
 
 class AppException implements Exception {
@@ -63,6 +64,18 @@ class AccountingService {
   }
 
   Future<void> setSetting(String key, String value) async {
+    if (key == 'base_currency') {
+      final cur = await db.q1(
+        'SELECT svalue AS v FROM app_settings WHERE skey=?',
+        [key],
+      );
+      final used = await db.scalarInt('SELECT COUNT(*) FROM journal_entries');
+      if (cur != null && cur['v'] != value && used > 0) {
+        throw AppException(
+          'لا يمكن تغيير العملة المحاسبية بعد وجود قيود مرحّلة',
+        );
+      }
+    }
     await db.ins(
       'INSERT INTO app_settings(skey,svalue) VALUES(?,?) ON CONFLICT(skey) DO UPDATE SET svalue=excluded.svalue',
       [key, value],
@@ -128,11 +141,66 @@ class AccountingService {
     await setSetting('last_change_at', DateTime.now().toIso8601String());
   }
 
-  static int _toBase(int orig, int rate) {
-    // orig*rate/1e6 half-up
-    final n = BigInt.from(orig) * BigInt.from(rate);
-    final d = BigInt.from(10000000000);
-    return ((n * BigInt.two + d) ~/ (d * BigInt.two)).toInt();
+  static int _toBase(int orig, int rate) => Fx.toBase(orig, rate);
+
+  static const _sourceTables = {
+    'invoice': 'invoices',
+    'voucher': 'vouchers',
+    'payroll': 'payroll_entries',
+    'rental': 'equipment_rentals',
+    'equip_exp': 'equipment_expenses',
+    'custody': 'custody_txns',
+    'stock_count': 'stock_counts',
+  };
+
+  /// Structural checks on every journal line before anything is written.
+  Future<void> _validateLines(List<JLine> lines) async {
+    final base = await baseCurrency();
+    final curs = <String, bool>{};
+    for (final l in lines) {
+      if (l.amount < 0 || (l.baseOverride ?? 0) < 0) {
+        throw AppException('مبلغ سالب غير مسموح في القيد');
+      }
+      if (l.rate <= 0) throw AppException('سعر الصرف يجب أن يكون موجباً');
+      if (curs[l.currency] == null) {
+        final c = await db.q1('SELECT active FROM currencies WHERE code=?', [
+          l.currency,
+        ]);
+        if (c == null || c['active'] != 1) {
+          throw AppException('عملة غير موجودة أو موقوفة: ${l.currency}');
+        }
+        curs[l.currency] = true;
+      }
+      if (l.currency == base && l.baseOverride == null && l.rate != Fx.rScale) {
+        throw AppException('سعر صرف العملة المحاسبية ($base) يجب أن يساوي 1');
+      }
+      await accountId(l.code);
+      if (l.cashboxId != null) {
+        final b = await db.q1(
+          'SELECT currency_code FROM cashboxes WHERE id=?',
+          [l.cashboxId],
+        );
+        if (b == null) throw AppException('صندوق غير موجود');
+        if (b['currency_code'] != l.currency) {
+          throw AppException('عملة الصندوق لا تطابق عملة الحركة');
+        }
+      }
+      if (l.contactId != null &&
+          await db.q1('SELECT 1 FROM contacts WHERE id=?', [l.contactId]) ==
+              null) {
+        throw AppException('الطرف المرتبط بالقيد غير موجود');
+      }
+      if (l.employeeId != null &&
+          await db.q1('SELECT 1 FROM employees WHERE id=?', [l.employeeId]) ==
+              null) {
+        throw AppException('العامل المرتبط بالقيد غير موجود');
+      }
+      if (l.equipmentId != null &&
+          await db.q1('SELECT 1 FROM equipment WHERE id=?', [l.equipmentId]) ==
+              null) {
+        throw AppException('الآلية المرتبطة بالقيد غير موجودة');
+      }
+    }
   }
 
   /// Post a balanced double-entry journal for a source document.
@@ -146,6 +214,15 @@ class AccountingService {
     bool checkPeriod = true,
   }) async {
     if (checkPeriod) await checkPeriodOpen(date);
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
+      throw AppException('تاريخ غير صالح: $date');
+    }
+    final table = _sourceTables[sourceType];
+    if (table != null &&
+        await db.q1('SELECT 1 FROM $table WHERE id=?', [sourceId]) == null) {
+      throw AppException('المستند المصدر غير موجود ($sourceType/$sourceId)');
+    }
+    await _validateLines(lines);
     final dup = await db.q1(
       "SELECT id FROM journal_entries WHERE source_type=? AND source_id=? AND kind='orig'",
       [sourceType, sourceId],
@@ -240,6 +317,39 @@ class AccountingService {
       'SELECT ?,account_id,credit_base,debit_base,currency_code,credit_orig,debit_orig,rate,contact_id,cashbox_id,employee_id,equipment_id,memo FROM journal_lines WHERE entry_id=?',
       [eid, e['id']],
     );
+  }
+
+  /// Base-currency carrying value of settling [amt] (original currency) of a
+  /// party's open balance. [debitNormal] = the account normally holds a debit
+  /// balance (1200 receivables, 1300 advances) vs credit (2100, 2200).
+  /// The direction of the balance matters: settling a debt that does not exist
+  /// (or going past it) is refused instead of silently using abs().
+  Future<int> carry({
+    required String account,
+    int? contactId,
+    int? employeeId,
+    required String cur,
+    required int amt,
+    required bool debitNormal,
+    String what = 'الرصيد',
+  }) async {
+    final col = employeeId != null ? 'employee_id' : 'contact_id';
+    final r = await db.q1(
+      'SELECT COALESCE(SUM(debit_orig-credit_orig),0) o, COALESCE(SUM(debit_base-credit_base),0) b FROM journal_lines WHERE account_id=? AND $col=? AND currency_code=?',
+      [await accountId(account), employeeId ?? contactId, cur],
+    );
+    final sign = debitNormal ? 1 : -1;
+    final held = sign * (r!['o'] as int);
+    final heldBase = sign * (r['b'] as int);
+    if (held <= 0) {
+      throw AppException('لا يوجد $what مستحق بعملة $cur للتسديد');
+    }
+    if (amt > held) {
+      throw AppException(
+        'المبلغ يتجاوز $what المستحق (${Fx.money(held)} $cur)',
+      );
+    }
+    return amt == held ? heldBase : Fx.mulDiv(amt, heldBase, held);
   }
 
   /// Balance (debit-credit) in original currency for an account/party/box.

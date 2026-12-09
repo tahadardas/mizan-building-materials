@@ -75,6 +75,7 @@ class _S extends ConsumerState<InvoiceDialog> {
       freightMode = 'none',
       alloc = 'value';
   int? contactId, boxId, carrierId, equipId;
+  List<int> tripIds = [];
   bool wholesale = false, loading = true, busy = false;
   final lines = <_Line>[];
   DRow? original;
@@ -284,6 +285,7 @@ class _S extends ConsumerState<InvoiceDialog> {
           ? moneyOf(freightPaid)
           : 0,
       freightEquipmentId: equipId,
+      tripIds: freightMode == 'own' ? tripIds : const [],
       allocMethod: alloc,
       originalInvoiceId: widget.originalInvoiceId,
       requestKey: key,
@@ -326,11 +328,64 @@ class _S extends ConsumerState<InvoiceDialog> {
       toast(context, 'اختر الآلية أولاً', error: true);
       return;
     }
-    final v = await ref
+    final trips = await ref
         .read(servicesProvider)
         .equipment
-        .unallocatedTripCost(equipId!, cur, date.text);
-    transport.text = Fx.fmt(v, Fx.mScale, trim: true).replaceAll(',', '');
+        .selectableTrips(equipId!, cur, date.text);
+    if (!mounted) return;
+    if (trips.isEmpty) {
+      toast(context, 'لا توجد نقلات واردة غير مرتبطة بهذه الآلية', error: true);
+      return;
+    }
+    final sel = {...tripIds};
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dc) => StatefulBuilder(
+        builder: (dc, setD) => AlertDialog(
+          title: const Text('اختر النقلات المرتبطة بهذه الفاتورة'),
+          content: SizedBox(
+            width: 460,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final t in trips)
+                  CheckboxListTile(
+                    value: sel.contains(t['id'] as int),
+                    onChanged: (v) => setD(
+                      () => v == true
+                          ? sel.add(t['id'] as int)
+                          : sel.remove(t['id'] as int),
+                    ),
+                    title: Text(
+                      '${t['date']}  •  ${t['trips_count']} نقلة × ${Fx.fmt(t['trip_cost'] as int, Fx.mScale, trim: true)}',
+                    ),
+                    subtitle: Text(
+                      (t['pname'] as String?) ?? 'بدون مادة محددة',
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dc, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dc, true),
+              child: const Text('تأكيد'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    var total = 0;
+    for (final t in trips.where((t) => sel.contains(t['id'] as int))) {
+      total += (t['trips_count'] as int) * (t['trip_cost'] as int);
+    }
+    tripIds = sel.toList();
+    transport.text = Fx.fmt(total, Fx.mScale, trim: true).replaceAll(',', '');
     setState(() {});
   }
 

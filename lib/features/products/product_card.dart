@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/accounting/product_service.dart';
+import '../../core/permissions/permissions.dart';
 import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
@@ -19,12 +20,13 @@ class _UnitRow {
     String val = '1',
     this.canBuy = true,
     this.canSell = true,
+    this.confirmed = false,
   }) : val = TextEditingController(text: val);
   int? unitId;
   bool
   perBase; // true: "N of this unit in one base unit"; false: "1 unit = X base"
   final TextEditingController val;
-  bool canBuy, canSell;
+  bool canBuy, canSell, confirmed;
   final prices = <String, TextEditingController>{}; // "CUR|kind"
 }
 
@@ -111,6 +113,7 @@ class _S extends ConsumerState<ProductCard>
                 ).replaceAll(',', ''),
           canBuy: u['can_buy'] == 1,
           canSell: u['can_sell'] == 1,
+          confirmed: u['factor_confirmed'] == 1,
         );
         if (!small && f != Fx.fScale) r.perBase = false;
         _ensurePrices(r);
@@ -157,7 +160,9 @@ class _S extends ConsumerState<ProductCard>
             : (r.perBase
                   ? Fx.mulDiv(Fx.fScale, Fx.mScale, v)
                   : Fx.mulDiv(v, Fx.fScale, Fx.mScale));
-        us.add(PUnit(r.unitId!, f, r.canBuy, r.canSell));
+        us.add(
+          PUnit(r.unitId!, f, r.canBuy, r.canSell, confirmed: r.confirmed),
+        );
         for (final e in r.prices.entries) {
           final price = Fx.tryParse(e.value.text, Fx.mScale) ?? 0;
           if (price > 0)
@@ -349,6 +354,24 @@ class _S extends ConsumerState<ProductCard>
                   onChanged: (v) => setState(() => r.canSell = v ?? false),
                 ),
                 const Text('بيع'),
+                if (!isBase) ...[
+                  gap(),
+                  Checkbox(
+                    value: r.confirmed,
+                    onChanged: ref.read(sessionProvider).allows('units.approve')
+                        ? (v) => setState(() => r.confirmed = v ?? false)
+                        : null,
+                  ),
+                  Text(
+                    r.confirmed
+                        ? 'معامل معتمد'
+                        : 'معامل غير معتمد (لن تعمل الوحدة)',
+                    style: TextStyle(
+                      color: r.confirmed ? C.success : C.danger,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
               ],
             ),
             if (!isBase && r.unitId != null)
@@ -473,8 +496,8 @@ class _S extends ConsumerState<ProductCard>
 
   Widget _docs() => AsyncBox<List<DRow>>(
     future: ref.read(servicesProvider).db.q(
-      "SELECT v.date,v.doc_type,v.fiscal_year,v.number,v.currency_code cur,v.status,i.qty,i.unit_price,i.line_total,u.name unit,c.name party FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN units u ON u.id=i.unit_id LEFT JOIN contacts c ON c.id=v.contact_id WHERE i.product_id=? ORDER BY v.date DESC, v.id DESC LIMIT 500",
-      [widget.id],
+      "SELECT v.date,v.doc_type,v.fiscal_year,v.number,v.currency_code cur,v.status,i.qty,i.unit_price,i.line_total,u.name unit,c.name party FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN units u ON u.id=i.unit_id LEFT JOIN contacts c ON c.id=v.contact_id WHERE i.product_id=? AND (? OR v.doc_type NOT IN ('purchase','purchase_return')) ORDER BY v.date DESC, v.id DESC LIMIT 500",
+      [widget.id, ref.read(sessionProvider).allows('cost.view') ? 1 : 0],
     ),
     builder: (_, rows) => Padding(
       padding: const EdgeInsets.all(10),

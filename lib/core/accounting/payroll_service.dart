@@ -59,7 +59,7 @@ class PayrollService {
     int short = 0,
     String? notes,
   }) async {
-    session()?.require('payroll:add');
+    session().need('payroll:add');
     if (!['full', 'half', 'absent'].contains(status))
       throw AppException('حالة دوام غير صحيحة');
     if (await _locked(employeeId, date))
@@ -142,7 +142,7 @@ class PayrollService {
     int advanceDeduct = 0,
     required int rate,
   }) async {
-    session()?.require('payroll:add');
+    session().need('payroll:add');
     return db.transaction(() async {
       final dup = await db.scalarInt(
         "SELECT COUNT(*) FROM payroll_entries WHERE employee_id=? AND status='posted' AND start_date<=? AND end_date>=?",
@@ -201,6 +201,20 @@ class PayrollService {
           DateTime.now().toIso8601String(),
         ],
       );
+      // The advance leaves 1300 at its historical carrying value; the wage
+      // expense is the sum of what is actually settled (net at today's rate +
+      // advance at its original value) so no phantom balance remains.
+      final advBase = advanceDeduct > 0
+          ? await acc.carry(
+              account: '1300',
+              employeeId: employeeId,
+              cur: cur,
+              amt: advanceDeduct,
+              debitNormal: true,
+              what: 'سلفة',
+            )
+          : 0;
+      final netBase = net > 0 ? Fx.toBase(net, rate) : 0;
       await acc.post(
         date: end,
         sourceType: 'payroll',
@@ -211,7 +225,7 @@ class PayrollService {
             '5200',
             earned,
             currency: cur,
-            rate: rate,
+            baseOverride: netBase + advBase,
             employeeId: employeeId,
           ),
           if (advanceDeduct > 0)
@@ -219,7 +233,7 @@ class PayrollService {
               '1300',
               advanceDeduct,
               currency: cur,
-              rate: rate,
+              baseOverride: advBase,
               employeeId: employeeId,
             ),
           if (net > 0)
@@ -227,7 +241,7 @@ class PayrollService {
               '2200',
               net,
               currency: cur,
-              rate: rate,
+              baseOverride: netBase,
               employeeId: employeeId,
             ),
         ],
@@ -243,7 +257,7 @@ class PayrollService {
   }
 
   Future<void> cancel(int id, String reason) async {
-    session()?.require('payroll:cancel');
+    session().need('payroll:cancel');
     await db.transaction(() async {
       final p = await db.q1('SELECT * FROM payroll_entries WHERE id=?', [id]);
       if (p == null || p['status'] != 'posted')

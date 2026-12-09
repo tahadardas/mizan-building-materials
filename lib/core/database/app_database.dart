@@ -13,7 +13,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e, {this.file});
   final File? file;
 
-  static const currentVersion = 2;
+  static const currentVersion = 3;
 
   static Future<AppDatabase> open(File f) async {
     await f.parent.create(recursive: true);
@@ -58,6 +58,91 @@ class AppDatabase extends _$AppDatabase {
         );
         await customStatement(
           "INSERT OR IGNORE INTO accounts(code,name,type,is_system) VALUES('1310','عهد الموظفين','asset',1)",
+        );
+      }
+      if (from < 3) {
+        Future<void> addCol(String t, String c, String def) async {
+          final cols = await customSelect('PRAGMA table_info($t)').get();
+          if (!cols.any((r) => r.data['name'] == c)) {
+            await customStatement('ALTER TABLE $t ADD COLUMN $c $def');
+          }
+        }
+
+        await addCol('users', 'failed_attempts', 'INTEGER NOT NULL DEFAULT 0');
+        await addCol('users', 'locked_until', 'TEXT');
+        await addCol(
+          'product_units',
+          'factor_confirmed',
+          'INTEGER NOT NULL DEFAULT 0',
+        );
+        await addCol('product_units', 'active', 'INTEGER NOT NULL DEFAULT 1');
+        await addCol(
+          'invoice_items',
+          'alloc_discount',
+          'INTEGER NOT NULL DEFAULT 0',
+        );
+        await addCol(
+          'invoice_items',
+          'cost_value',
+          'INTEGER NOT NULL DEFAULT 0',
+        );
+        await addCol('invoices', 'request_hash', 'TEXT');
+        await addCol('invoices', 'corrects_id', 'INTEGER');
+        await addCol('invoices', 'corrected_by_id', 'INTEGER');
+        await addCol('cash_closings', 'reason', 'TEXT');
+        await addCol('cash_closings', 'adjustment_voucher_id', 'INTEGER');
+        await addCol('equipment_rentals', 'request_key', 'TEXT');
+        await addCol('equipment_rentals', 'request_hash', 'TEXT');
+        await addCol('custody_txns', 'request_key', 'TEXT');
+        await addCol('custody_txns', 'request_hash', 'TEXT');
+        await addCol('vouchers', 'request_hash', 'TEXT');
+        await addCol('employees', 'off_days', "TEXT NOT NULL DEFAULT '5'");
+        await customStatement(
+          'CREATE UNIQUE INDEX IF NOT EXISTS idx_rent_reqkey ON equipment_rentals(request_key) WHERE request_key IS NOT NULL',
+        );
+        await customStatement(
+          'CREATE UNIQUE INDEX IF NOT EXISTS idx_custody_reqkey ON custody_txns(request_key) WHERE request_key IS NOT NULL',
+        );
+        // Conversion factors already in use stay confirmed (history untouched).
+        await customStatement('UPDATE product_units SET factor_confirmed=1');
+        // Legacy items: derive allocated discount and actual cost value.
+        await customStatement(
+          "UPDATE invoice_items SET cost_value=COALESCE((SELECT ABS(SUM(m.value_base)) FROM inventory_movements m WHERE m.source_type='invoice' AND m.source_id=invoice_items.invoice_id AND m.product_id=invoice_items.product_id),0) WHERE cost_value=0 AND invoice_id IN (SELECT id FROM invoices WHERE doc_type IN ('sale','sale_return'))",
+        );
+        await customStatement(
+          "UPDATE invoice_items SET alloc_discount=COALESCE((SELECT CASE WHEN v.subtotal>0 THEN CAST(ROUND(v.discount*1.0*invoice_items.line_total/v.subtotal) AS INTEGER) ELSE 0 END FROM invoices v WHERE v.id=invoice_items.invoice_id),0) WHERE alloc_discount=0",
+        );
+        // Granular treasury / custody permissions: managers get all, others the minimum.
+        const gran = [
+          'treasury.receipt',
+          'treasury.payment',
+          'treasury.expense',
+          'treasury.advance',
+          'treasury.wage',
+          'treasury.transfer',
+          'treasury.exchange',
+          'treasury.adjustment',
+          'treasury.close',
+          'treasury.capital',
+          'treasury.drawing',
+          'custody.issue',
+          'custody.settle',
+        ];
+        for (final g in gran) {
+          await customStatement(
+            "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT id,'$g' FROM roles WHERE name='المدير'",
+          );
+          if (g != 'treasury.capital' && g != 'treasury.drawing') {
+            await customStatement(
+              "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT id,'$g' FROM roles WHERE name='المحاسب'",
+            );
+          }
+        }
+        await customStatement(
+          "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT role_id,'treasury.receipt' FROM role_permissions WHERE permission='treasury:add'",
+        );
+        await customStatement(
+          "DELETE FROM role_permissions WHERE permission='treasury:add' AND role_id IN (SELECT id FROM roles WHERE name='البائع')",
         );
       }
     },

@@ -1,5 +1,7 @@
 /// Fixed-point arithmetic. No `double` is ever used for money or quantities.
-/// Money, quantity: scaled by 10^4. Exchange rate: 10^6. Unit factor: 10^8.
+/// Money, quantity: scaled by 10^4. Exchange rate: 10^10. Unit factor: 10^8.
+/// Every multiplication goes through BigInt and the result is range-checked
+/// against signed 64-bit so an overflow can never wrap silently.
 library;
 
 class Fx {
@@ -12,7 +14,17 @@ class Fx {
   static int mulDiv(int a, int b, int div) {
     final n = BigInt.from(a) * BigInt.from(b);
     final d = BigInt.from(div);
-    return _divRound(n, d).toInt();
+    return _fit(_divRound(n, d));
+  }
+
+  static final BigInt _max = BigInt.parse('9223372036854775807');
+  static final BigInt _min = BigInt.parse('-9223372036854775808');
+
+  static int _fit(BigInt v) {
+    if (v > _max || v < _min) {
+      throw ArgumentError('القيمة تتجاوز الحد الأقصى المسموح للأرقام');
+    }
+    return v.toInt();
   }
 
   static BigInt _divRound(BigInt n, BigInt d) {
@@ -56,6 +68,15 @@ class Fx {
     var t = s.trim();
     if (t.isEmpty) return 0;
     const ar = '٠١٢٣٤٥٦٧٨٩';
+    // A comma is only accepted as a thousands separator (groups of exactly 3
+    // digits); "1,5" is ambiguous and rejected instead of silently becoming 15.
+    final norm = t.replaceAll('٬', ',').replaceAll('٫', '.');
+    if (norm.contains(',') &&
+        !RegExp(r'^-?\d{1,3}(,\d{3})+(\.\d*)?$').hasMatch(_latin(norm))) {
+      throw FormatException(
+        'فاصلة ملتبسة في القيمة "$s": استخدم النقطة للكسور (مثال 1.5)',
+      );
+    }
     final sb = StringBuffer();
     for (final ch in t.split('')) {
       final i = ar.indexOf(ch);
@@ -63,7 +84,7 @@ class Fx {
         sb.write(i);
       } else if (ch == '٫') {
         sb.write('.');
-      } else if (ch == ',' || ch == '٬' || ch == ' ') {
+      } else if (ch == ',' || ch == '٬' || ch == ' ' || ch == ' ') {
         continue;
       } else {
         sb.write(ch);
@@ -89,8 +110,18 @@ class Fx {
         whole * BigInt.from(scale) +
         (frac.isEmpty ? BigInt.zero : BigInt.parse(frac));
     if (roundUp) v += BigInt.one;
-    final r = v.toInt();
+    final r = _fit(v);
     return neg ? -r : r;
+  }
+
+  static String _latin(String t) {
+    const ar = '٠١٢٣٤٥٦٧٨٩';
+    final sb = StringBuffer();
+    for (final ch in t.split('')) {
+      final i = ar.indexOf(ch);
+      sb.write(i >= 0 ? '$i' : ch);
+    }
+    return sb.toString();
   }
 
   static int _digits(int scale) => scale.toString().length - 1;

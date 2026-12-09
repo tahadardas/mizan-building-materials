@@ -288,6 +288,7 @@ final reportDefs = <RDef>[
     'المشتريات اليومية',
     'تجارية ومخزنية',
     (sv, p) => _salesItems(sv, p, 'purchase'),
+    needs: 'cost.view',
     filters: {'range', 'cur', 'product'},
   ),
   RDef(
@@ -295,6 +296,7 @@ final reportDefs = <RDef>[
     'المشتريات الشهرية',
     'تجارية ومخزنية',
     (sv, p) => _salesByPeriod(sv, p, 'purchase', 7),
+    needs: 'cost.view',
     filters: {'range', 'cur'},
   ),
   RDef(
@@ -315,6 +317,7 @@ final reportDefs = <RDef>[
     'تجارية ومخزنية',
     (sv, p) =>
         _byItem(sv, p, 'purchase', "COALESCE(c.name,'بدون مورد')", 'المورد'),
+    needs: 'cost.view',
   ),
   RDef(
     'aging_customers',

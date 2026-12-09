@@ -32,7 +32,7 @@ class MasterService {
     List<String> required = const [],
   }) async {
     assert(_tables.contains(table));
-    session()?.require('$module:${id == null ? 'add' : 'edit'}');
+    session().need('$module:${id == null ? 'add' : 'edit'}');
     for (final r in required) {
       final v = values[r];
       if (v == null || (v is String && v.trim().isEmpty))
@@ -74,7 +74,7 @@ class MasterService {
     Object id,
     bool active,
   ) async {
-    session()?.require('$module:edit');
+    session().need('$module:edit');
     final keyCol = table == 'currencies' ? 'code' : 'id';
     if (table == 'users' && !active && session()?.userId == id)
       throw AppException('لا يمكنك إيقاف حسابك الحالي');

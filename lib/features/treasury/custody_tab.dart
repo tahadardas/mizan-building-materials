@@ -490,7 +490,7 @@ class _CT extends ConsumerState<CustodyTab> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (s.can('treasury:add')) ...[
+              if (s.can('custody.issue') || s.can('custody.settle')) ...[
                 FilledButton.icon(
                   onPressed: () => _simple('issue'),
                   icon: const Icon(Icons.north_east),

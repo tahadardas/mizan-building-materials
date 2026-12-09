@@ -29,7 +29,38 @@ class Perm {
     'stock.negative': 'السماح بالمخزون السالب',
     'period.close': 'إغلاق الفترات المالية',
     'reports.financial': 'التقارير المالية',
+    'units.approve': 'اعتماد معاملات تحويل الوحدات',
+    'treasury.receipt': 'الصندوق: سند قبض',
+    'treasury.payment': 'الصندوق: سند دفع لمورد',
+    'treasury.expense': 'الصندوق: سند مصروف',
+    'treasury.advance': 'الصندوق: سلفة عامل',
+    'treasury.wage': 'الصندوق: دفع أجور',
+    'treasury.transfer': 'الصندوق: تحويل بين الصناديق',
+    'treasury.exchange': 'الصندوق: صرافة',
+    'treasury.adjustment': 'الصندوق: تسوية',
+    'treasury.close': 'الصندوق: إغلاق اليومية',
+    'treasury.capital': 'الصندوق: رأس مال',
+    'treasury.drawing': 'الصندوق: مسحوبات',
+    'custody.issue': 'العهد: صرف عهدة',
+    'custody.settle': 'العهد: تصفية وإرجاع وتعويض',
   };
+
+  /// New granular treasury/custody permissions (v1.1).
+  static const treasuryGranular = <String>[
+    'treasury.receipt',
+    'treasury.payment',
+    'treasury.expense',
+    'treasury.advance',
+    'treasury.wage',
+    'treasury.transfer',
+    'treasury.exchange',
+    'treasury.adjustment',
+    'treasury.close',
+    'treasury.capital',
+    'treasury.drawing',
+    'custody.issue',
+    'custody.settle',
+  ];
 
   static List<String> all() => [
     for (final m in modules.keys)
@@ -66,6 +97,9 @@ class Perm {
       'cost.view',
       'profit.view',
       'reports.financial',
+      ...treasuryGranular.where(
+        (p) => !['treasury.capital', 'treasury.drawing'].contains(p),
+      ),
       'employees:view',
       'payroll:view',
       'equipment:view',
@@ -79,7 +113,7 @@ class Perm {
       'sales:add',
       'sales:print',
       'treasury:view',
-      'treasury:add',
+      'treasury.receipt',
     ],
     'المشرف': [
       ..._mods(
@@ -121,4 +155,15 @@ class Session {
 
   bool get canSeeCost => can('cost.view');
   bool get canSeeProfit => can('profit.view');
+}
+
+/// Fail-closed permission check: a missing session is always denied.
+extension SessionGuard on Session? {
+  void need(String perm) {
+    final s = this;
+    if (s == null) throw PermissionDenied(perm);
+    s.require(perm);
+  }
+
+  bool allows(String perm) => this?.can(perm) ?? false;
 }

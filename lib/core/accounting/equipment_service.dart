@@ -15,7 +15,7 @@ class EquipmentService {
     int hours, {
     String? notes,
   }) async {
-    session()?.require('equipment:add');
+    session().need('equipment:add');
     if (hours <= 0) throw AppException('عدد الساعات يجب أن يكون موجباً');
     final id = await db.ins(
       'INSERT INTO equipment_hours(equipment_id,date,hours,notes,created_by) VALUES(?,?,?,?,?)',
@@ -42,7 +42,7 @@ class EquipmentService {
     int? saleInvoiceId,
     String? notes,
   }) async {
-    session()?.require('equipment:add');
+    session().need('equipment:add');
     if (purchaseInvoiceId != null) {
       final p = await db.q1("SELECT doc_type,status FROM invoices WHERE id=?", [
         purchaseInvoiceId,
@@ -96,6 +96,16 @@ class EquipmentService {
     [equipmentId, currency, uptoDate],
   );
 
+  /// Inbound trips that can still be attached to a purchase invoice.
+  Future<List<DRow>> selectableTrips(
+    int equipmentId,
+    String currency,
+    String uptoDate,
+  ) => db.q(
+    "SELECT t.id,t.date,t.trips_count,t.trip_cost,t.qty_actual,t.quarry,p.name pname,t.product_id FROM equipment_trips t LEFT JOIN products p ON p.id=t.product_id WHERE t.equipment_id=? AND t.kind='inbound' AND t.purchase_invoice_id IS NULL AND (t.currency_code=? OR t.currency_code IS NULL) AND t.date<=? ORDER BY t.date,t.id",
+    [equipmentId, currency, uptoDate],
+  );
+
   Future<int> addExpense({
     required int equipmentId,
     required String date,
@@ -109,7 +119,7 @@ class EquipmentService {
     int? contactId,
     String? notes,
   }) async {
-    session()?.require('equipment:add');
+    session().need('equipment:add');
     if (amount <= 0) throw AppException('المبلغ يجب أن يكون موجباً');
     return db.transaction(() async {
       await acc.checkPeriodOpen(date);
@@ -200,9 +210,41 @@ class EquipmentService {
     String? notes,
     String? requestKey,
   }) async {
-    session()?.require('equipment:add');
+    session().need('equipment:add');
     if (hours <= 0) throw AppException('عدد الساعات يجب أن يكون موجباً');
+    if (hourRate < 0) throw AppException('سعر الساعة لا يمكن أن يكون سالباً');
+    if (paid < 0) throw AppException('المبلغ المدفوع لا يمكن أن يكون سالباً');
+    if (rate <= 0) throw AppException('سعر الصرف يجب أن يكون موجباً');
+    final hash =
+        '$equipmentId|$date|$contactId|$hours|$hourRate|$currency|$rate|$paid|$cashboxId';
     return db.transaction(() async {
+      if (requestKey != null) {
+        final ex = await db.q1(
+          'SELECT id,request_hash FROM equipment_rentals WHERE request_key=?',
+          [requestKey],
+        );
+        if (ex != null) {
+          if (ex['request_hash'] != hash) {
+            throw AppException('مفتاح الطلب مستخدم سابقاً ببيانات مختلفة');
+          }
+          return ex['id'] as int;
+        }
+      }
+      final eq = await db.q1('SELECT active FROM equipment WHERE id=?', [
+        equipmentId,
+      ]);
+      if (eq == null || eq['active'] != 1)
+        throw AppException('الآلية غير موجودة أو موقوفة');
+      if (contactId != null) {
+        final c = await db.q1('SELECT active FROM contacts WHERE id=?', [
+          contactId,
+        ]);
+        if (c == null || c['active'] != 1)
+          throw AppException('الزبون غير موجود أو موقوف');
+      }
+      if (currency == await acc.baseCurrency() && rate != Fx.rScale) {
+        throw AppException('سعر صرف العملة المحاسبية يساوي 1');
+      }
       await acc.checkPeriodOpen(date);
       final dec =
           (await db.q1('SELECT decimals FROM currencies WHERE code=?', [
@@ -219,13 +261,18 @@ class EquipmentService {
           'SELECT currency_code FROM cashboxes WHERE id=?',
           [cashboxId],
         );
-        if (cb == null || cb['currency_code'] != currency)
+        if (cb == null || cb['currency_code'] != currency) {
           throw AppException('حدد صندوقاً بنفس عملة الفاتورة');
+        }
+        final act = await db.q1('SELECT active FROM cashboxes WHERE id=?', [
+          cashboxId,
+        ]);
+        if (act?['active'] != 1) throw AppException('الصندوق موقوف');
       }
       final year = acc.fiscalYear(date);
       final no = await acc.nextNumber('rental', year);
       final id = await db.ins(
-        "INSERT INTO equipment_rentals(number,fiscal_year,date,equipment_id,contact_id,site,hours,hour_rate,currency_code,rate,total,paid,remaining,cashbox_id,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO equipment_rentals(number,fiscal_year,date,equipment_id,contact_id,site,hours,hour_rate,currency_code,rate,total,paid,remaining,cashbox_id,notes,request_key,request_hash,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         [
           no,
           year,
@@ -242,6 +289,8 @@ class EquipmentService {
           rem,
           cashboxId,
           notes,
+          requestKey,
+          hash,
           acc.userId,
         ],
       );
@@ -295,7 +344,7 @@ class EquipmentService {
       _cancel('equipment_expenses', 'equip_exp', id, reason);
 
   Future<void> _cancel(String table, String src, int id, String reason) async {
-    session()?.require('equipment:cancel');
+    session().need('equipment:cancel');
     await db.transaction(() async {
       final r = await db.q1('SELECT status FROM $table WHERE id=?', [id]);
       if (r == null || r['status'] == 'cancelled')

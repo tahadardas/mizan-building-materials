@@ -99,7 +99,7 @@ class _US extends ConsumerState<UsersTab> {
         ),
       ],
       () async {
-        sv.session?.require('users:edit');
+        sv.session.need('users:edit');
         if (sv.session?.userId == r['id'])
           throw AppException('لا يمكنك تغيير مجموعة حسابك الحالي');
         await sv.db.upd('UPDATE users SET role_id=? WHERE id=?', [
@@ -143,7 +143,7 @@ class _US extends ConsumerState<UsersTab> {
       'مجموعة صلاحيات جديدة',
       (_) => [TF(n, 'اسم المجموعة')],
       () async {
-        sv.session?.require('users:add');
+        sv.session.need('users:add');
         if (n.text.trim().isEmpty) throw AppException('الاسم مطلوب');
         await sv.db.ins('INSERT INTO roles(name) VALUES(?)', [n.text.trim()]);
         await sv.accounting.audit('create', 'roles', n.text.trim());
@@ -391,7 +391,7 @@ class _BS extends ConsumerState<BackupTab> {
   Future<void> _saveSettings() async {
     final a = ref.read(servicesProvider).accounting;
     await guard(context, () async {
-      ref.read(servicesProvider).session?.require('backup:edit');
+      ref.read(servicesProvider).session.need('backup:edit');
       await a.setSetting('backup_dir', dir.text.trim());
       await a.setSetting('backup_keep', '${int.tryParse(keep.text) ?? 14}');
       await a.setSetting('backup_daily', daily ? '1' : '0');
@@ -403,7 +403,7 @@ class _BS extends ConsumerState<BackupTab> {
   Future<void> _now() async {
     setState(() => busy = true);
     await guard(context, () async {
-      ref.read(servicesProvider).session?.require('backup:add');
+      ref.read(servicesProvider).session.need('backup:add');
       final p = await ref.read(servicesProvider).backup.backupNow();
       if (mounted) toast(context, 'تم إنشاء النسخة والتحقق منها: $p');
     });
@@ -422,7 +422,7 @@ class _BS extends ConsumerState<BackupTab> {
     if (!mounted) return;
     var ok = false;
     await guard(context, () async {
-      sv.session?.require('backup:edit');
+      sv.session.need('backup:edit');
       await sv.backup.prepareRestore(path);
       ok = true;
     });

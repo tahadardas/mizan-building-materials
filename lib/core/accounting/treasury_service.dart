@@ -22,7 +22,9 @@ class VoucherInput {
     this.direction = 1,
     this.description,
     this.requestKey,
+    this.prepayment = false,
   });
+  final bool prepayment;
   final String type, date;
   final int cashboxId, amount, rate;
   final int? contactId, employeeId, expenseTypeId, equipmentId, toCashboxId;
@@ -43,34 +45,8 @@ class TreasuryService {
     return r;
   }
 
-  /// Carrying base value of settling [amt] (orig) of a party's balance in [cur].
-  Future<int> _carry(
-    String account,
-    int contactId,
-    String cur,
-    int amt,
-    int fallbackRate, {
-    int? employeeId,
-  }) async {
-    final col = employeeId != null ? 'employee_id' : 'contact_id';
-    final r = await db.q1(
-      'SELECT COALESCE(SUM(debit_orig-credit_orig),0) o, COALESCE(SUM(debit_base-credit_base),0) b FROM journal_lines WHERE account_id=? AND $col=? AND currency_code=?',
-      [await acc.accountId(account), employeeId ?? contactId, cur],
-    );
-    final o = (r!['o'] as int).abs(), b = (r['b'] as int).abs();
-    if (o == 0) return Fx.toBase(amt, fallbackRate);
-    if (amt > o)
-      throw AppException('المبلغ يتجاوز الرصيد المستحق (${Fx.money(o)} $cur)');
-    return amt == o ? b : Fx.mulDiv(amt, b, o);
-  }
-
   Future<int> create(VoucherInput v) async {
-    final perm =
-        {'receipt': 'treasury:add', 'payment': 'treasury:add'}[v.type] ??
-        'treasury:add';
-    session()?.require(perm);
-    if (v.type == 'capital' || v.type == 'drawing' || v.type == 'adjustment')
-      session()?.require('treasury:edit');
+    session().need('treasury.${v.type}');
     if (v.requestKey != null) {
       final ex = await db.q1('SELECT id FROM vouchers WHERE request_key=?', [
         v.requestKey,
@@ -140,14 +116,16 @@ class TreasuryService {
         case 'receipt':
           if (v.contactId == null) throw AppException('حدد الزبون');
           if (damt <= 0) throw AppException('حدد مبلغ الدين المسدد');
-          final carry = await _carry(
-            '1200',
-            v.contactId!,
-            dcur,
-            damt,
-            v.rate,
-            employeeId: null,
-          );
+          final carry = v.prepayment
+              ? cashBase
+              : await acc.carry(
+                  account: '1200',
+                  contactId: v.contactId,
+                  cur: dcur,
+                  amt: damt,
+                  debitNormal: true,
+                  what: 'دين للزبون',
+                );
           lines.addAll([
             cashDr(),
             JLine.cr(
@@ -165,7 +143,16 @@ class TreasuryService {
         case 'payment':
           if (v.contactId == null) throw AppException('حدد المورد');
           if (damt <= 0) throw AppException('حدد مبلغ الدين المسدد');
-          final carry = await _carry('2100', v.contactId!, dcur, damt, v.rate);
+          final carry = v.prepayment
+              ? cashBase
+              : await acc.carry(
+                  account: '2100',
+                  contactId: v.contactId,
+                  cur: dcur,
+                  amt: damt,
+                  debitNormal: false,
+                  what: 'دين للمورد',
+                );
           lines.addAll([
             cashCr(),
             JLine.dr(
@@ -213,24 +200,25 @@ class TreasuryService {
           ]);
         case 'wage':
           if (v.employeeId == null) throw AppException('حدد العامل');
-          final due = -(await db.scalarInt(
-            'SELECT COALESCE(SUM(debit_orig-credit_orig),0) FROM journal_lines WHERE account_id=? AND employee_id=? AND currency_code=?',
-            [await acc.accountId('2200'), v.employeeId, cur],
-          ));
-          if (v.amount > due)
-            throw AppException(
-              'المبلغ أكبر من المستحق للعامل (${Fx.money(due)} $cur)',
-            );
+          final carry = await acc.carry(
+            account: '2200',
+            employeeId: v.employeeId,
+            cur: cur,
+            amt: v.amount,
+            debitNormal: false,
+            what: 'أجر للعامل',
+          );
           lines.addAll([
             JLine.dr(
               '2200',
               v.amount,
               currency: cur,
-              rate: v.rate,
+              baseOverride: carry,
               employeeId: v.employeeId,
             ),
             cashCr(),
           ]);
+          _fx(lines, carry - cashBase, base);
         case 'capital':
           lines.addAll([
             cashDr(),
@@ -348,7 +336,7 @@ class TreasuryService {
       t;
 
   Future<void> cancel(int id, String reason) async {
-    session()?.require('treasury:cancel');
+    session().need('treasury:cancel');
     await db.transaction(() async {
       final v = await db.q1('SELECT * FROM vouchers WHERE id=?', [id]);
       if (v == null) throw AppException('السند غير موجود');
@@ -374,7 +362,7 @@ class TreasuryService {
     int actual, {
     String? notes,
   }) async {
-    session()?.require('treasury:add');
+    session().need('treasury.close');
     return db.transaction(() async {
       final book = await acc.cashboxBalance(cashboxId);
       final diff = actual - book;

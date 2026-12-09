@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
+import '../../core/permissions/permissions.dart';
 import '../../app/theme.dart';
 import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
@@ -155,24 +156,28 @@ class _MS extends ConsumerState<_Movements> {
                   ),
                 ),
               const Spacer(),
-              if (s.can('treasury:add')) ...[
-                FilledButton.icon(
-                  onPressed: () async {
-                    await showVoucherDialog(context, 'receipt');
-                    reload();
-                  },
-                  icon: const Icon(Icons.south_west),
-                  label: const Text('سند قبض'),
-                ),
+              if (s.allows('treasury.receipt') ||
+                  s.allows('treasury.payment') ||
+                  s.allows('treasury.expense')) ...[
+                if (s.can('treasury.receipt'))
+                  FilledButton.icon(
+                    onPressed: () async {
+                      await showVoucherDialog(context, 'receipt');
+                      reload();
+                    },
+                    icon: const Icon(Icons.south_west),
+                    label: const Text('سند قبض'),
+                  ),
                 gap(),
-                FilledButton.icon(
-                  onPressed: () async {
-                    await showVoucherDialog(context, 'payment');
-                    reload();
-                  },
-                  icon: const Icon(Icons.north_east),
-                  label: const Text('سند صرف'),
-                ),
+                if (s.can('treasury.payment'))
+                  FilledButton.icon(
+                    onPressed: () async {
+                      await showVoucherDialog(context, 'payment');
+                      reload();
+                    },
+                    icon: const Icon(Icons.north_east),
+                    label: const Text('سند صرف'),
+                  ),
                 gap(),
                 OutlinedButton(
                   onPressed: () async {

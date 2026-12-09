@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
+import '../../core/permissions/permissions.dart';
 import '../../app/theme.dart';
 import '../../core/accounting/accounting_service.dart';
 import '../../core/currency/currency_service.dart';
@@ -103,7 +104,7 @@ class _CS extends ConsumerState<_Center> {
   final name = TextEditingController(),
       phone = TextEditingController(),
       addr = TextEditingController();
-  bool neg = false, loaded = false;
+  bool loaded = false;
 
   @override
   void initState() {
@@ -113,7 +114,6 @@ class _CS extends ConsumerState<_Center> {
       name.text = await a.setting('center_name');
       phone.text = await a.setting('center_phone');
       addr.text = await a.setting('center_address');
-      neg = await a.setting('allow_negative_stock') == '1';
       if (mounted) setState(() => loaded = true);
     }();
   }
@@ -138,20 +138,14 @@ class _CS extends ConsumerState<_Center> {
                 gap(),
                 TF(addr, 'العنوان'),
                 gap(),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text(
-                    'السماح بالمخزون السالب (تحذير: يُفسد دقة التكلفة)',
-                  ),
-                  value: neg,
-                  onChanged: sv.session!.can('stock.negative')
-                      ? (v) => setState(() => neg = v)
-                      : null,
+                const Text(
+                  'المخزون السالب ممنوع في هذا الإصدار حفاظاً على دقة التكلفة.',
+                  style: TextStyle(color: C.muted, fontSize: 12),
                 ),
                 gap(),
                 FilledButton(
                   onPressed: () => guard(context, () async {
-                    sv.session?.require('settings:edit');
+                    sv.session.need('settings:edit');
                     await sv.accounting.setSetting(
                       'center_name',
                       name.text.trim(),
@@ -164,11 +158,6 @@ class _CS extends ConsumerState<_Center> {
                       'center_address',
                       addr.text.trim(),
                     );
-                    if (sv.session!.can('stock.negative'))
-                      await sv.accounting.setSetting(
-                        'allow_negative_stock',
-                        neg ? '1' : '0',
-                      );
                     await sv.accounting.audit('update', 'settings', 'center');
                   }, ok: 'تم الحفظ'),
                   child: const Text('حفظ'),
@@ -234,7 +223,7 @@ class _CuS extends ConsumerState<_Currencies> {
         ),
       ],
       () async {
-        sv.session?.require('settings:edit');
+        sv.session.need('settings:edit');
         await sv.currency.setRate(
           cur,
           CurrencyService.rateFromQuote(cur, base, Fx.parse(v.text, Fx.mScale)),
@@ -415,7 +404,7 @@ class _SS extends ConsumerState<_System> {
                             return;
                           if (!context.mounted) return;
                           await guard(context, () async {
-                            sv.session?.require('period.close');
+                            sv.session.need('period.close');
                             if (closed.isNotEmpty &&
                                 date.text.compareTo(closed) < 0)
                               throw AppException(

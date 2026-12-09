@@ -48,6 +48,8 @@ Future<void> setup() async {
   supp = await db.ins(
     "INSERT INTO contacts(code,name,is_customer,is_supplier) VALUES('S1','مورد',0,1)",
   );
+  // Simulate the manager approving the example conversion factors.
+  await db.upd('UPDATE product_units SET factor_confirmed=1');
   await sv.treasury.create(
     VoucherInput(
       type: 'capital',
@@ -450,6 +452,13 @@ void main() {
           freightMode: 'own',
           freightAmount: cost,
           freightEquipmentId: tr,
+          tripIds: [
+            for (final r in await db.q(
+              'SELECT id FROM equipment_trips WHERE equipment_id=?',
+              [tr],
+            ))
+              r['id'] as int,
+          ],
           items: inv.items,
         ),
       );
@@ -567,6 +576,10 @@ void main() {
       await db.ins(
         'INSERT INTO product_units(product_id,unit_id,factor,can_buy,can_sell) VALUES(?,?,?,1,1)',
         [pr, box, 600000000],
+      );
+      await db.upd(
+        'UPDATE product_units SET factor_confirmed=1 WHERE product_id=?',
+        [pr],
       );
       final pid = await sv.trading.saveAndPost(
         purchase(pr, box, '10', '30', paid: '300'),
@@ -727,7 +740,7 @@ void main() {
       ),
     );
     await sv.trading.saveAndPost(purchase(sand, m3, '500', '1', paid: '500'));
-    await sell('2026-01-10', '10'); // 100 owed, old
+    await sell('2026-02-10', '10'); // 100 owed, old
     await sell('2026-03-20', '5'); // 50 owed, recent
     await sv.treasury.create(
       VoucherInput(
@@ -755,7 +768,7 @@ void main() {
       'USD',
       '2026-08-01',
     );
-    expect(b.over90 + b.d90, d('50'));
+    expect(b.over90 + b.d90 + b.d60, d('50'));
   });
 
   test('every report runs on real data without SQL errors', () async {

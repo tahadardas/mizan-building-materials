@@ -315,7 +315,8 @@ class _PS extends ConsumerState<_Payroll> {
                         ),
                     ],
                     gap(),
-                    if (emp != null && s.can('treasury:add'))
+                    if (emp != null &&
+                        (s.can('treasury.wage') || s.can('treasury.advance')))
                       Row(
                         children: [
                           Expanded(

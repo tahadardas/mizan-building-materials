@@ -105,6 +105,11 @@ Future<void> seedFoundation(AppDatabase db) async {
     [cem, ton, 20 * 100000000],
   );
 
+  // Base-unit factors are exact (1); extra-unit factors stay unconfirmed until
+  // the manager approves them from the product card.
+  await db.upd(
+    'UPDATE product_units SET factor_confirmed=1 WHERE factor=100000000',
+  );
   await db.ins(
     "INSERT INTO cashboxes(name,currency_code) VALUES('صندوق الدولار','USD')",
   );
