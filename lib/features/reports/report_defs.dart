@@ -506,6 +506,55 @@ final reportDefs = <RDef>[
     needs: 'profit.view',
     filters: {'range', 'q'},
   ),
+  RDef(
+    'negative_stock',
+    'المبيعات بالسالب غير المسوّاة',
+    'تجارية ومخزنية',
+    (sv, p) async {
+      final rows = await sv.db.q(
+        "SELECT l.id, l.sale_date, pr.name, v.number, l.original_negative_qty oq, l.remaining_negative_qty rq, l.provisional_unit_cost uc, l.remaining_provisional_cost rc, l.cost_source, l.status FROM negative_stock_layers l JOIN products pr ON pr.id=l.product_id LEFT JOIN invoices v ON v.id=l.source_invoice_id WHERE l.status IN ('open','partial') ORDER BY l.sale_date, l.id",
+      );
+      return RData(
+        [
+          'التاريخ',
+          'الفاتورة',
+          'المادة',
+          'الكمية المباعة بالسالب',
+          'المتبقي',
+          'تكلفة مؤقتة/وحدة',
+          'تكلفة مؤقتة متبقية',
+          'مصدر التكلفة',
+        ],
+        [
+          for (final r in rows)
+            [
+              '${r['sale_date']}',
+              '${r['number'] ?? ''}',
+              '${r['name']}',
+              _q(r['oq']),
+              _q(r['rq']),
+              _m(r['uc']),
+              _m(r['rc']),
+              r['cost_source'] == 'estimate' ? 'تقدير معتمد' : 'آخر تكلفة',
+            ],
+        ],
+        numeric: {3, 4, 5, 6},
+        totals: [
+          'الإجمالي',
+          '',
+          '',
+          '',
+          '',
+          '',
+          _m(rows.fold<int>(0, (a, r) => a + (r['rc'] as int))),
+          '',
+        ],
+        note: 'تُسوّى تلقائياً عند أول شراء/استلام للمادة (الأقدم أولاً).',
+      );
+    },
+    needs: 'cost.view',
+    filters: {},
+  ),
 ];
 
 String _mt(String t) =>

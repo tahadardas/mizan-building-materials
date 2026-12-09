@@ -63,6 +63,9 @@ class DashboardScreen extends ConsumerWidget {
       profit += r['v'] as int;
     }
     return {
+      'negCount': await sv.db.scalarInt(
+        "SELECT COUNT(*) FROM negative_stock_layers WHERE status IN ('open','partial')",
+      ),
       'base': base,
       'backupError': await sv.accounting.setting('backup_error', ''),
       'sales': per(sales),
@@ -145,6 +148,19 @@ class DashboardScreen extends ConsumerWidget {
                   child: Text(
                     'فشل النسخ الاحتياطي التلقائي: ${d['backupError']}',
                     style: const TextStyle(color: C.danger),
+                  ),
+                ),
+                gap(),
+              ],
+              if ((d['negCount'] as int) > 0) ...[
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD97706).withValues(alpha: .12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'توجد ${d['negCount']} عمليات بيع بالسالب بتكلفة مؤقتة بانتظار شراء يسوّيها (تقرير: المبيعات بالسالب غير المسوّاة).',
                   ),
                 ),
                 gap(),
