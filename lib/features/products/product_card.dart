@@ -575,9 +575,11 @@ class _S extends ConsumerState<ProductCard>
   @override
   Widget build(BuildContext context) {
     final isNew = widget.id == null;
-    return CallbackShortcuts(
+    return KeyScope(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.pop(context),
       },
       child: Dialog(
         child: ConstrainedBox(

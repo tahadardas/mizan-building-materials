@@ -46,8 +46,10 @@ class DocPreview extends StatelessWidget {
     DRow toRow(List<String> l) => {
       for (var i = 0; i < l.length; i++) '$i': l[i],
     };
-    return CallbackShortcuts(
+    return KeyScope(
       bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.pop(context),
         const SingleActivator(LogicalKeyboardKey.keyP, control: true): () =>
             _export(context, () async {
               await ExportService.print(doc);

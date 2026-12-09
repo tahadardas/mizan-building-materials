@@ -720,7 +720,7 @@ class _S extends ConsumerState<InvoiceDialog> {
     final isPurchase = widget.docType == 'purchase';
     final cashBoxes = boxes.where((b) => b.extra == cur).toList();
     final canCost = ref.watch(sessionProvider)!.canSeeCost;
-    return CallbackShortcuts(
+    return KeyScope(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
             _save(),

@@ -228,6 +228,7 @@ class _S extends ConsumerState<VoucherDialog> {
         direction: direction,
         description: desc.text.trim().isEmpty ? null : desc.text.trim(),
         requestKey: key,
+        prepayment: isDebt && prepay,
       );
       if (widget.editId != null) {
         await sv.treasury.replace(widget.editId!, input);
@@ -257,7 +258,7 @@ class _S extends ConsumerState<VoucherDialog> {
               : true,
         )
         .toList();
-    return CallbackShortcuts(
+    return KeyScope(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
         const SingleActivator(LogicalKeyboardKey.escape): () =>

@@ -286,9 +286,11 @@ class _FS extends ConsumerState<_MasterForm> {
   @override
   Widget build(BuildContext context) {
     final c = widget.cfg;
-    return CallbackShortcuts(
+    return KeyScope(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.pop(context),
       },
       child: Dialog(
         child: ConstrainedBox(

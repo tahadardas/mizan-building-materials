@@ -44,7 +44,7 @@ class _FS extends State<_FormDlg> {
   }
 
   @override
-  Widget build(BuildContext context) => CallbackShortcuts(
+  Widget build(BuildContext context) => KeyScope(
     bindings: {
       const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
       const SingleActivator(LogicalKeyboardKey.escape): () =>
