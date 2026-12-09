@@ -14582,6 +14582,16 @@ class CashClosings extends Table with TableInfo<CashClosings, CashClosing> {
     requiredDuringInsert: false,
     $customConstraints: '',
   );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT \'active\'',
+    defaultValue: const CustomExpression('\'active\''),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -14595,6 +14605,7 @@ class CashClosings extends Table with TableInfo<CashClosings, CashClosing> {
     ts,
     reason,
     adjustmentVoucherId,
+    status,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -14689,6 +14700,12 @@ class CashClosings extends Table with TableInfo<CashClosings, CashClosing> {
         ),
       );
     }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
     return context;
   }
 
@@ -14746,6 +14763,10 @@ class CashClosings extends Table with TableInfo<CashClosings, CashClosing> {
         DriftSqlType.int,
         data['${effectivePrefix}adjustment_voucher_id'],
       ),
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
     );
   }
 
@@ -14772,6 +14793,7 @@ class CashClosing extends DataClass implements Insertable<CashClosing> {
   final String ts;
   final String? reason;
   final int? adjustmentVoucherId;
+  final String status;
   const CashClosing({
     required this.id,
     required this.date,
@@ -14784,6 +14806,7 @@ class CashClosing extends DataClass implements Insertable<CashClosing> {
     required this.ts,
     this.reason,
     this.adjustmentVoucherId,
+    required this.status,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -14807,6 +14830,7 @@ class CashClosing extends DataClass implements Insertable<CashClosing> {
     if (!nullToAbsent || adjustmentVoucherId != null) {
       map['adjustment_voucher_id'] = Variable<int>(adjustmentVoucherId);
     }
+    map['status'] = Variable<String>(status);
     return map;
   }
 
@@ -14831,6 +14855,7 @@ class CashClosing extends DataClass implements Insertable<CashClosing> {
       adjustmentVoucherId: adjustmentVoucherId == null && nullToAbsent
           ? const Value.absent()
           : Value(adjustmentVoucherId),
+      status: Value(status),
     );
   }
 
@@ -14853,6 +14878,7 @@ class CashClosing extends DataClass implements Insertable<CashClosing> {
       adjustmentVoucherId: serializer.fromJson<int?>(
         json['adjustment_voucher_id'],
       ),
+      status: serializer.fromJson<String>(json['status']),
     );
   }
   @override
@@ -14870,6 +14896,7 @@ class CashClosing extends DataClass implements Insertable<CashClosing> {
       'ts': serializer.toJson<String>(ts),
       'reason': serializer.toJson<String?>(reason),
       'adjustment_voucher_id': serializer.toJson<int?>(adjustmentVoucherId),
+      'status': serializer.toJson<String>(status),
     };
   }
 
@@ -14885,6 +14912,7 @@ class CashClosing extends DataClass implements Insertable<CashClosing> {
     String? ts,
     Value<String?> reason = const Value.absent(),
     Value<int?> adjustmentVoucherId = const Value.absent(),
+    String? status,
   }) => CashClosing(
     id: id ?? this.id,
     date: date ?? this.date,
@@ -14899,6 +14927,7 @@ class CashClosing extends DataClass implements Insertable<CashClosing> {
     adjustmentVoucherId: adjustmentVoucherId.present
         ? adjustmentVoucherId.value
         : this.adjustmentVoucherId,
+    status: status ?? this.status,
   );
   CashClosing copyWithCompanion(CashClosingsCompanion data) {
     return CashClosing(
@@ -14919,6 +14948,7 @@ class CashClosing extends DataClass implements Insertable<CashClosing> {
       adjustmentVoucherId: data.adjustmentVoucherId.present
           ? data.adjustmentVoucherId.value
           : this.adjustmentVoucherId,
+      status: data.status.present ? data.status.value : this.status,
     );
   }
 
@@ -14935,7 +14965,8 @@ class CashClosing extends DataClass implements Insertable<CashClosing> {
           ..write('userId: $userId, ')
           ..write('ts: $ts, ')
           ..write('reason: $reason, ')
-          ..write('adjustmentVoucherId: $adjustmentVoucherId')
+          ..write('adjustmentVoucherId: $adjustmentVoucherId, ')
+          ..write('status: $status')
           ..write(')'))
         .toString();
   }
@@ -14953,6 +14984,7 @@ class CashClosing extends DataClass implements Insertable<CashClosing> {
     ts,
     reason,
     adjustmentVoucherId,
+    status,
   );
   @override
   bool operator ==(Object other) =>
@@ -14968,7 +15000,8 @@ class CashClosing extends DataClass implements Insertable<CashClosing> {
           other.userId == this.userId &&
           other.ts == this.ts &&
           other.reason == this.reason &&
-          other.adjustmentVoucherId == this.adjustmentVoucherId);
+          other.adjustmentVoucherId == this.adjustmentVoucherId &&
+          other.status == this.status);
 }
 
 class CashClosingsCompanion extends UpdateCompanion<CashClosing> {
@@ -14983,6 +15016,7 @@ class CashClosingsCompanion extends UpdateCompanion<CashClosing> {
   final Value<String> ts;
   final Value<String?> reason;
   final Value<int?> adjustmentVoucherId;
+  final Value<String> status;
   const CashClosingsCompanion({
     this.id = const Value.absent(),
     this.date = const Value.absent(),
@@ -14995,6 +15029,7 @@ class CashClosingsCompanion extends UpdateCompanion<CashClosing> {
     this.ts = const Value.absent(),
     this.reason = const Value.absent(),
     this.adjustmentVoucherId = const Value.absent(),
+    this.status = const Value.absent(),
   });
   CashClosingsCompanion.insert({
     this.id = const Value.absent(),
@@ -15008,6 +15043,7 @@ class CashClosingsCompanion extends UpdateCompanion<CashClosing> {
     required String ts,
     this.reason = const Value.absent(),
     this.adjustmentVoucherId = const Value.absent(),
+    this.status = const Value.absent(),
   }) : date = Value(date),
        cashboxId = Value(cashboxId),
        bookBalance = Value(bookBalance),
@@ -15026,6 +15062,7 @@ class CashClosingsCompanion extends UpdateCompanion<CashClosing> {
     Expression<String>? ts,
     Expression<String>? reason,
     Expression<int>? adjustmentVoucherId,
+    Expression<String>? status,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -15040,6 +15077,7 @@ class CashClosingsCompanion extends UpdateCompanion<CashClosing> {
       if (reason != null) 'reason': reason,
       if (adjustmentVoucherId != null)
         'adjustment_voucher_id': adjustmentVoucherId,
+      if (status != null) 'status': status,
     });
   }
 
@@ -15055,6 +15093,7 @@ class CashClosingsCompanion extends UpdateCompanion<CashClosing> {
     Value<String>? ts,
     Value<String?>? reason,
     Value<int?>? adjustmentVoucherId,
+    Value<String>? status,
   }) {
     return CashClosingsCompanion(
       id: id ?? this.id,
@@ -15068,6 +15107,7 @@ class CashClosingsCompanion extends UpdateCompanion<CashClosing> {
       ts: ts ?? this.ts,
       reason: reason ?? this.reason,
       adjustmentVoucherId: adjustmentVoucherId ?? this.adjustmentVoucherId,
+      status: status ?? this.status,
     );
   }
 
@@ -15107,6 +15147,9 @@ class CashClosingsCompanion extends UpdateCompanion<CashClosing> {
     if (adjustmentVoucherId.present) {
       map['adjustment_voucher_id'] = Variable<int>(adjustmentVoucherId.value);
     }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
     return map;
   }
 
@@ -15123,7 +15166,8 @@ class CashClosingsCompanion extends UpdateCompanion<CashClosing> {
           ..write('userId: $userId, ')
           ..write('ts: $ts, ')
           ..write('reason: $reason, ')
-          ..write('adjustmentVoucherId: $adjustmentVoucherId')
+          ..write('adjustmentVoucherId: $adjustmentVoucherId, ')
+          ..write('status: $status')
           ..write(')'))
         .toString();
   }
@@ -40423,6 +40467,7 @@ typedef $CashClosingsCreateCompanionBuilder =
       required String ts,
       Value<String?> reason,
       Value<int?> adjustmentVoucherId,
+      Value<String> status,
     });
 typedef $CashClosingsUpdateCompanionBuilder =
     CashClosingsCompanion Function({
@@ -40437,6 +40482,7 @@ typedef $CashClosingsUpdateCompanionBuilder =
       Value<String> ts,
       Value<String?> reason,
       Value<int?> adjustmentVoucherId,
+      Value<String> status,
     });
 
 final class $CashClosingsReferences
@@ -40517,6 +40563,11 @@ class $CashClosingsFilterComposer
 
   ColumnFilters<int> get adjustmentVoucherId => $composableBuilder(
     column: $table.adjustmentVoucherId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -40603,6 +40654,11 @@ class $CashClosingsOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $CashboxesOrderingComposer get cashboxId {
     final $CashboxesOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -40672,6 +40728,9 @@ class $CashClosingsAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
   $CashboxesAnnotationComposer get cashboxId {
     final $CashboxesAnnotationComposer composer = $composerBuilder(
       composer: this,
@@ -40735,6 +40794,7 @@ class $CashClosingsTableManager
                 Value<String> ts = const Value.absent(),
                 Value<String?> reason = const Value.absent(),
                 Value<int?> adjustmentVoucherId = const Value.absent(),
+                Value<String> status = const Value.absent(),
               }) => CashClosingsCompanion(
                 id: id,
                 date: date,
@@ -40747,6 +40807,7 @@ class $CashClosingsTableManager
                 ts: ts,
                 reason: reason,
                 adjustmentVoucherId: adjustmentVoucherId,
+                status: status,
               ),
           createCompanionCallback:
               ({
@@ -40761,6 +40822,7 @@ class $CashClosingsTableManager
                 required String ts,
                 Value<String?> reason = const Value.absent(),
                 Value<int?> adjustmentVoucherId = const Value.absent(),
+                Value<String> status = const Value.absent(),
               }) => CashClosingsCompanion.insert(
                 id: id,
                 date: date,
@@ -40773,6 +40835,7 @@ class $CashClosingsTableManager
                 ts: ts,
                 reason: reason,
                 adjustmentVoucherId: adjustmentVoucherId,
+                status: status,
               ),
           withReferenceMapper: (p0) => p0
               .map(

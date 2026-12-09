@@ -78,6 +78,31 @@ class CustodyService {
     return r;
   }
 
+  /// Duplicate-click protection: same key + same data returns the original id,
+  /// same key + different data is refused. Runs inside the transaction.
+  Future<int?> _dup(String? key, String hash) async {
+    if (key == null) return null;
+    final ex = await db.q1(
+      'SELECT id,request_hash FROM custody_txns WHERE request_key=?',
+      [key],
+    );
+    if (ex == null) return null;
+    if (ex['request_hash'] != hash) {
+      throw AppException('مفتاح الطلب مستخدم سابقاً ببيانات مختلفة');
+    }
+    return ex['id'] as int;
+  }
+
+  Future<int> _stamp(int id, String? key, String hash) async {
+    if (key != null) {
+      await db.upd(
+        'UPDATE custody_txns SET request_key=?, request_hash=? WHERE id=?',
+        [key, hash, id],
+      );
+    }
+    return id;
+  }
+
   Future<int> _insert(
     String kind,
     String date,
@@ -142,10 +167,15 @@ class CustodyService {
     required String date,
     int rate = 10000000000,
     String? description,
+    String? requestKey,
   }) async {
     session().need('custody.issue');
     if (amount <= 0) throw AppException('المبلغ يجب أن يكون أكبر من صفر');
+    final h =
+        'issue|$employeeId|$cashboxId|$amount|$date|$rate|${description ?? ''}';
     return db.transaction(() async {
+      final dup = await _dup(requestKey, h);
+      if (dup != null) return dup;
       await _ensureAccount();
       await acc.checkPeriodOpen(date);
       final box = await _box(cashboxId);
@@ -164,6 +194,7 @@ class CustodyService {
         null,
         description,
       );
+      await _stamp(id, requestKey, h);
       final base = Fx.toBase(amount, rate);
       return _post(
         id,
@@ -395,12 +426,24 @@ class CustodyService {
     required int amount,
     required String date,
     String? description,
+    String? requestKey,
   }) {
     session().need('custody.settle');
+    final h =
+        'return|$employeeId|$cashboxId|$amount|$date|${description ?? ''}';
     return db.transaction(() async {
+      final dup = await _dup(requestKey, h);
+      if (dup != null) return dup;
       await _ensureAccount();
       await acc.checkPeriodOpen(date);
-      return _return(employeeId, cashboxId, amount, date, description);
+      final rid = await _return(
+        employeeId,
+        cashboxId,
+        amount,
+        date,
+        description,
+      );
+      return _stamp(rid, requestKey, h);
     });
   }
 
@@ -411,9 +454,14 @@ class CustodyService {
     required int amount,
     required String date,
     String? description,
+    String? requestKey,
   }) {
     session().need('custody.settle');
+    final h =
+        'reimburse|$employeeId|$cashboxId|$amount|$date|${description ?? ''}';
     return db.transaction(() async {
+      final dup = await _dup(requestKey, h);
+      if (dup != null) return dup;
       await _ensureAccount();
       await acc.checkPeriodOpen(date);
       final box = await _box(cashboxId);
@@ -443,6 +491,7 @@ class CustodyService {
         null,
         description,
       );
+      await _stamp(id, requestKey, h);
       return _post(
         id,
         'reimburse',

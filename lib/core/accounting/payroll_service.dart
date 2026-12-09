@@ -231,39 +231,68 @@ class PayrollService {
               amt: advanceDeduct,
               debitNormal: true,
               what: 'سلفة',
+              asOf: end,
             )
           : 0;
       final netBase = net > 0 ? Fx.toBase(net, rate) : 0;
+      // Wage expense is recognised at the document rate (net + advance at that
+      // rate); the advance leaves 1300 at its carrying value and the
+      // difference is an exchange difference (5500), never wage expense.
+      final advAtRate = advanceDeduct > 0 ? Fx.toBase(advanceDeduct, rate) : 0;
+      final lines = <JLine>[
+        JLine.dr(
+          '5200',
+          earned,
+          currency: cur,
+          baseOverride: netBase + advAtRate,
+          employeeId: employeeId,
+        ),
+        if (advanceDeduct > 0)
+          JLine.cr(
+            '1300',
+            advanceDeduct,
+            currency: cur,
+            baseOverride: advBase,
+            employeeId: employeeId,
+          ),
+        if (net > 0)
+          JLine.cr(
+            '2200',
+            net,
+            currency: cur,
+            baseOverride: netBase,
+            employeeId: employeeId,
+          ),
+      ];
+      final fxDiff =
+          advAtRate - advBase; // >0: advance carried below its current value
+      if (fxDiff > 0) {
+        lines.add(
+          JLine.cr(
+            '5500',
+            0,
+            currency: await acc.baseCurrency(),
+            baseOverride: fxDiff,
+            memo: 'فرق صرف سلفة',
+          ),
+        );
+      } else if (fxDiff < 0) {
+        lines.add(
+          JLine.dr(
+            '5500',
+            0,
+            currency: await acc.baseCurrency(),
+            baseOverride: -fxDiff,
+            memo: 'فرق صرف سلفة',
+          ),
+        );
+      }
       await acc.post(
         date: end,
         sourceType: 'payroll',
         sourceId: id,
         description: 'أجور ${e['name']} $start → $end',
-        lines: [
-          JLine.dr(
-            '5200',
-            earned,
-            currency: cur,
-            baseOverride: netBase + advBase,
-            employeeId: employeeId,
-          ),
-          if (advanceDeduct > 0)
-            JLine.cr(
-              '1300',
-              advanceDeduct,
-              currency: cur,
-              baseOverride: advBase,
-              employeeId: employeeId,
-            ),
-          if (net > 0)
-            JLine.cr(
-              '2200',
-              net,
-              currency: cur,
-              baseOverride: netBase,
-              employeeId: employeeId,
-            ),
-        ],
+        lines: lines,
       );
       await acc.audit(
         'post',

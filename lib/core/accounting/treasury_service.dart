@@ -30,6 +30,27 @@ class VoucherInput {
   final int? contactId, employeeId, expenseTypeId, equipmentId, toCashboxId;
   final int toAmount, toRate, debtAmount, direction;
   final String? debtCurrency, description, requestKey;
+
+  /// Stable digest of every business field (used with requestKey).
+  String get hash => [
+    type,
+    date,
+    cashboxId,
+    amount,
+    rate,
+    contactId,
+    employeeId,
+    expenseTypeId,
+    equipmentId,
+    toCashboxId,
+    toAmount,
+    toRate,
+    debtCurrency,
+    debtAmount,
+    direction,
+    (description ?? '').trim(),
+    prepayment,
+  ].join('|');
 }
 
 class TreasuryService {
@@ -47,14 +68,20 @@ class TreasuryService {
 
   Future<int> create(VoucherInput v) async {
     session().need('treasury.${v.type}');
-    if (v.requestKey != null) {
-      final ex = await db.q1('SELECT id FROM vouchers WHERE request_key=?', [
-        v.requestKey,
-      ]);
-      if (ex != null) return ex['id'] as int;
-    }
     if (v.amount <= 0) throw AppException('المبلغ يجب أن يكون أكبر من صفر');
     return db.transaction(() async {
+      if (v.requestKey != null) {
+        final ex = await db.q1(
+          'SELECT id,request_hash FROM vouchers WHERE request_key=?',
+          [v.requestKey],
+        );
+        if (ex != null) {
+          if (ex['request_hash'] != null && ex['request_hash'] != v.hash) {
+            throw AppException('مفتاح الطلب مستخدم سابقاً ببيانات مختلفة');
+          }
+          return ex['id'] as int;
+        }
+      }
       await acc.checkPeriodOpen(v.date);
       final box = await _box(v.cashboxId);
       final cur = box['currency_code'] as String;
@@ -68,8 +95,8 @@ class TreasuryService {
           ? (dcur == cur ? v.amount : v.debtAmount)
           : 0;
       final id = await db.ins(
-        'INSERT INTO vouchers(voucher_type,number,fiscal_year,date,status,cashbox_id,currency_code,amount,rate,contact_id,employee_id,expense_type_id,equipment_id,to_cashbox_id,to_amount,to_rate,debt_currency,debt_amount,direction,description,request_key,created_by,created_at) '
-        "VALUES(?,?,?,?,'posted',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        'INSERT INTO vouchers(voucher_type,number,fiscal_year,date,status,cashbox_id,currency_code,amount,rate,contact_id,employee_id,expense_type_id,equipment_id,to_cashbox_id,to_amount,to_rate,debt_currency,debt_amount,direction,description,request_key,request_hash,created_by,created_at) '
+        "VALUES(?,?,?,?,'posted',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         [
           v.type,
           no,
@@ -91,6 +118,7 @@ class TreasuryService {
           v.direction,
           v.description,
           v.requestKey,
+          v.requestKey == null ? null : v.hash,
           acc.userId,
           DateTime.now().toIso8601String(),
         ],
@@ -125,6 +153,7 @@ class TreasuryService {
                   amt: damt,
                   debitNormal: true,
                   what: 'دين للزبون',
+                  asOf: v.date,
                 );
           lines.addAll([
             cashDr(),
@@ -152,6 +181,7 @@ class TreasuryService {
                   amt: damt,
                   debitNormal: false,
                   what: 'دين للمورد',
+                  asOf: v.date,
                 );
           lines.addAll([
             cashCr(),
@@ -207,6 +237,7 @@ class TreasuryService {
             amt: v.amount,
             debitNormal: false,
             what: 'أجر للعامل',
+            asOf: v.date,
           );
           lines.addAll([
             JLine.dr(
@@ -265,17 +296,34 @@ class TreasuryService {
           if (tcur == cur) throw AppException('الصرافة بين عملتين مختلفتين');
           if (v.toAmount <= 0) throw AppException('حدد المبلغ المستلم');
           final inBase = Fx.toBase(v.toAmount, v.toRate);
+          final outBook = await acc.carry(
+            account: '1010',
+            cashboxId: v.cashboxId,
+            cur: cur,
+            amt: v.amount,
+            debitNormal: true,
+            what: 'رصيد الصندوق',
+            asOf: v.date,
+          );
           lines.addAll([
             JLine.dr(
               '1010',
               v.toAmount,
               currency: tcur,
               rate: v.toRate,
+              baseOverride: inBase,
               cashboxId: v.toCashboxId,
             ),
-            cashCr(),
+            JLine.cr(
+              '1010',
+              v.amount,
+              currency: cur,
+              baseOverride: outBook,
+              cashboxId: v.cashboxId,
+            ),
           ]);
-          _fx(lines, cashBase - inBase, base);
+          // Book value of the outgoing foreign cash vs value received.
+          _fx(lines, inBase - outBook, base);
         default:
           throw AppException('نوع سند غير معروف');
       }
@@ -355,29 +403,53 @@ class TreasuryService {
     });
   }
 
-  /// Daily cashbox closing: compares book vs actual; posts adjustment for any difference.
+  /// Cashbox closing as of [date]: compares the book balance up to the END of
+  /// that date with the counted cash; any difference becomes a linked
+  /// adjustment voucher (with a mandatory reason). A closed date can only be
+  /// re-closed after [cancelClosing].
   Future<int> closeCashbox(
     String date,
     int cashboxId,
     int actual, {
     String? notes,
+    String? reason,
   }) async {
     session().need('treasury.close');
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
+      throw AppException('تاريخ غير صالح');
+    }
+    if (actual < 0) throw AppException('الرصيد الفعلي لا يمكن أن يكون سالباً');
     return db.transaction(() async {
-      final book = await acc.cashboxBalance(cashboxId);
+      await acc.checkPeriodOpen(date);
+      final box = await _box(cashboxId);
+      final old = await db.q1(
+        'SELECT * FROM cash_closings WHERE date=? AND cashbox_id=?',
+        [date, cashboxId],
+      );
+      if (old != null && old['status'] == 'active') {
+        throw AppException(
+          'تم إغلاق هذا الصندوق بتاريخ $date مسبقاً. ألغِ الإغلاق السابق أولاً ثم أعد الإغلاق.',
+        );
+      }
+      final book = await acc.cashboxBalance(cashboxId, asOf: date);
       final diff = actual - book;
+      if (diff != 0 && (reason == null || reason.trim().isEmpty)) {
+        throw AppException('اكتب سبب الفرق بين الرصيد الدفتري والفعلي');
+      }
+      int? vid;
       if (diff != 0) {
-        final box = await _box(cashboxId);
         final base = await acc.baseCurrency();
-        final rate = box['currency_code'] == base
+        final cur = box['currency_code'] as String;
+        final rate = cur == base
             ? Fx.rScale
             : (await db.q1(
-                    'SELECT rate_to_base FROM exchange_rates WHERE currency_code=? ORDER BY date DESC,id DESC LIMIT 1',
-                    [box['currency_code']],
+                    'SELECT rate_to_base FROM exchange_rates WHERE currency_code=? AND date<=? ORDER BY date DESC,id DESC LIMIT 1',
+                    [cur, date],
                   ))?['rate_to_base']
                   as int?;
-        if (rate == null) throw AppException('أدخل سعر الصرف أولاً');
-        await create(
+        if (rate == null)
+          throw AppException('أدخل سعر صرف $cur بتاريخ $date أولاً');
+        vid = await create(
           VoucherInput(
             type: 'adjustment',
             date: date,
@@ -385,24 +457,66 @@ class TreasuryService {
             amount: diff.abs(),
             rate: rate,
             direction: diff > 0 ? 1 : -1,
-            description: 'تسوية إغلاق الصندوق',
+            description: 'تسوية إغلاق الصندوق: ${reason!.trim()}',
           ),
         );
       }
-      final id = await db.ins(
-        'INSERT INTO cash_closings(date,cashbox_id,book_balance,actual_balance,diff,notes,user_id,ts) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(date,cashbox_id) DO UPDATE SET book_balance=excluded.book_balance, actual_balance=excluded.actual_balance, diff=excluded.diff, notes=excluded.notes, ts=excluded.ts',
-        [
-          date,
-          cashboxId,
-          book,
-          actual,
-          diff,
-          notes,
-          acc.userId,
-          DateTime.now().toIso8601String(),
-        ],
+      final now = DateTime.now().toIso8601String();
+      int id;
+      if (old != null) {
+        id = old['id'] as int;
+        await db.upd(
+          "UPDATE cash_closings SET book_balance=?,actual_balance=?,diff=?,notes=?,reason=?,adjustment_voucher_id=?,status='active',user_id=?,ts=? WHERE id=?",
+          [book, actual, diff, notes, reason, vid, acc.userId, now, id],
+        );
+      } else {
+        id = await db.ins(
+          'INSERT INTO cash_closings(date,cashbox_id,book_balance,actual_balance,diff,notes,reason,adjustment_voucher_id,user_id,ts) VALUES(?,?,?,?,?,?,?,?,?,?)',
+          [
+            date,
+            cashboxId,
+            book,
+            actual,
+            diff,
+            notes,
+            reason,
+            vid,
+            acc.userId,
+            now,
+          ],
+        );
+      }
+      await acc.audit(
+        'close',
+        'cash_closing',
+        id,
+        newData: {'date': date, 'diff': diff},
       );
       return id;
+    });
+  }
+
+  /// Cancels a closing and its adjustment voucher so the date can be closed again.
+  Future<void> cancelClosing(int closingId, String reason) async {
+    session().need('treasury.close');
+    if (reason.trim().isEmpty) throw AppException('اكتب سبب إلغاء الإغلاق');
+    await db.transaction(() async {
+      final c = await db.q1('SELECT * FROM cash_closings WHERE id=?', [
+        closingId,
+      ]);
+      if (c == null || c['status'] != 'active')
+        throw AppException('الإغلاق غير فعال');
+      final vid = c['adjustment_voucher_id'] as int?;
+      if (vid != null) await cancel(vid, 'إلغاء إغلاق صندوق: $reason');
+      await db.upd("UPDATE cash_closings SET status='cancelled' WHERE id=?", [
+        closingId,
+      ]);
+      await acc.audit(
+        'cancel',
+        'cash_closing',
+        closingId,
+        newData: {'reason': reason},
+      );
     });
   }
 

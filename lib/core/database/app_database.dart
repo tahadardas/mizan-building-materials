@@ -216,6 +216,12 @@ class AppDatabase extends _$AppDatabase {
         'ALTER TABLE invoice_items ADD COLUMN est_unit_cost INTEGER',
       );
     }
+    final cc = await customSelect('PRAGMA table_info(cash_closings)').get();
+    if (!cc.any((r) => r.data['name'] == 'status')) {
+      await customStatement(
+        "ALTER TABLE cash_closings ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
+      );
+    }
     // 3. permissions
     for (final g in ['stock.negative', 'stock.sell_negative']) {
       await customStatement(

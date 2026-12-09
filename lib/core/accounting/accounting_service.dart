@@ -332,11 +332,22 @@ class AccountingService {
     required int amt,
     required bool debitNormal,
     String what = 'الرصيد',
+    int? cashboxId,
+    String? asOf,
   }) async {
-    final col = employeeId != null ? 'employee_id' : 'contact_id';
+    final col = cashboxId != null
+        ? 'cashbox_id'
+        : (employeeId != null ? 'employee_id' : 'contact_id');
+    // Carrying value is measured up to the document date, never from the future.
     final r = await db.q1(
-      'SELECT COALESCE(SUM(debit_orig-credit_orig),0) o, COALESCE(SUM(debit_base-credit_base),0) b FROM journal_lines WHERE account_id=? AND $col=? AND currency_code=?',
-      [await accountId(account), employeeId ?? contactId, cur],
+      'SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) o, COALESCE(SUM(l.debit_base-l.credit_base),0) b FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id=? AND l.$col=? AND l.currency_code=? AND (? IS NULL OR e.date<=?)',
+      [
+        await accountId(account),
+        cashboxId ?? employeeId ?? contactId,
+        cur,
+        asOf,
+        asOf,
+      ],
     );
     final sign = debitNormal ? 1 : -1;
     final held = sign * (r!['o'] as int);
@@ -365,10 +376,10 @@ class AccountingService {
     return r!['b'] as int;
   }
 
-  Future<int> cashboxBalance(int cashboxId) async {
+  Future<int> cashboxBalance(int cashboxId, {String? asOf}) async {
     final r = await db.q1(
-      'SELECT COALESCE(SUM(debit_orig-credit_orig),0) b FROM journal_lines WHERE cashbox_id=?',
-      [cashboxId],
+      'SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) b FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.cashbox_id=? AND (? IS NULL OR e.date<=?)',
+      [cashboxId, asOf, asOf],
     );
     return r!['b'] as int;
   }

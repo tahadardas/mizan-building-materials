@@ -379,7 +379,40 @@ class _CS extends ConsumerState<_Closing> {
       toast(context, 'أدخل النقد الفعلي', error: true);
       return;
     }
-    final diff = a - (b['bal'] as int);
+    final sv = ref.read(servicesProvider);
+    final book = await sv.accounting.cashboxBalance(
+      b['id'] as int,
+      asOf: date.text,
+    );
+    final diff = a - book;
+    String? reason;
+    if (diff != 0) {
+      final rc = TextEditingController();
+      reason = await showDialog<String>(
+        context: context,
+        builder: (dc) => AlertDialog(
+          title: Text(
+            'الفرق ${fmtMoney(diff, b['cur'] as String)} ${b['cur']} (الدفتري ${fmtMoney(book, b['cur'] as String)})',
+          ),
+          content: TextField(
+            controller: rc,
+            autofocus: true,
+            decoration: const InputDecoration(labelText: 'سبب الفرق (إلزامي)'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dc),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dc, rc.text.trim()),
+              child: const Text('متابعة'),
+            ),
+          ],
+        ),
+      );
+      if (reason == null || reason.isEmpty) return;
+    }
     if (!await confirm(
       context,
       diff == 0
@@ -393,7 +426,7 @@ class _CS extends ConsumerState<_Closing> {
       () => ref
           .read(servicesProvider)
           .treasury
-          .closeCashbox(date.text, b['id'] as int, a),
+          .closeCashbox(date.text, b['id'] as int, a, reason: reason),
       ok: 'تم إغلاق الصندوق',
     )) {
       ref.read(tickProvider.notifier).bump();
