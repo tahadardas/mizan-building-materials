@@ -208,6 +208,7 @@ class GoodsReceiptService {
       final dCov = aSplit[0] - pSplit[0];
       final dPos = aSplit[1] - pSplit[1];
       var s = 0;
+      final seeds = <int, int>{};
       if (dCov != 0 && coveredPart > 0) {
         // units cLo..cHi of the covered pool belong to settlements in order
         final unitsBy = <(DRow, int)>[];
@@ -222,6 +223,13 @@ class GoodsReceiptService {
         final shares = _split(dCov, [for (final u in unitsBy) u.$2]);
         for (var j = 0; j < unitsBy.length; j++) {
           if (shares[j] == 0) continue;
+          final sm = await db.q1(
+            "SELECT id FROM inventory_movements WHERE source_item_id=? AND type='sale'",
+            [unitsBy[j].$1['item']],
+          );
+          if (sm != null) {
+            seeds[sm['id'] as int] = (seeds[sm['id']] ?? 0) + shares[j];
+          }
           await db.ins(
             'INSERT INTO cost_adjustments(product_id,invoice_item_id,date,amount,source_type,source_id,reason,created_at) VALUES(?,?,?,?,?,?,?,?)',
             [
@@ -238,11 +246,15 @@ class GoodsReceiptService {
         }
         s += dCov;
       }
-      if (dPos != 0) {
+      if (dPos != 0 || dCov != 0) {
+        // the receipt now costs its actual value (covered and stock parts)
+        final mid = r['movement_id'] as int;
+        seeds[mid] = (seeds[mid] ?? 0) + dCov + dPos;
         final diffs = await inv.repriceAfter(
           productId,
-          r['movement_id'] as int,
-          dPos,
+          seeds,
+          sourceType: 'invoice',
+          sourceId: invoiceId,
         );
         var sp = 0;
         for (final x in diffs) {
@@ -287,6 +299,7 @@ class GoodsReceiptService {
           sourceId: invoiceId,
           docNo: docNo,
           notes: 'تسوية تكلفة نقلة مستلمة قبل الفوترة',
+          costBasis: 'reprice',
         );
       }
       final newInv = (r['qty_invoiced'] as int) + q;
@@ -353,6 +366,7 @@ class GoodsReceiptService {
   /// A cancelled purchase invoice gives its receipts back (unbilled again);
   /// the ledger/journal reversal itself is done by the caller.
   Future<void> reverseBillings(int invoiceId, String date) async {
+    await inv.undoReprices('invoice', invoiceId);
     final bs = await db.q(
       "SELECT * FROM receipt_billings WHERE invoice_id=? AND status='active'",
       [invoiceId],

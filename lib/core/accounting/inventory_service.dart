@@ -216,6 +216,7 @@ class InventoryService {
     String? docNo,
     String? notes,
     int? reversesId,
+    String costBasis = 'cost_adjustment',
   }) async {
     if (delta == 0) return;
     final b = await balance(productId);
@@ -224,7 +225,7 @@ class InventoryService {
       [productId, b.qty, b.value + delta],
     );
     await db.ins(
-      "INSERT INTO inventory_movements(product_id,date,type,qty_base,unit_cost_base,value_base,source_type,source_id,doc_no,notes,user_id,ts,cost_basis,reverses_id) VALUES(?,?,'cost_adjustment',0,0,?,?,?,?,?,?,?,'cost_adjustment',?)",
+      "INSERT INTO inventory_movements(product_id,date,type,qty_base,unit_cost_base,value_base,source_type,source_id,doc_no,notes,user_id,ts,cost_basis,reverses_id) VALUES(?,?,'cost_adjustment',0,0,?,?,?,?,?,?,?,?,?)",
       [
         productId,
         date,
@@ -235,35 +236,57 @@ class InventoryService {
         notes,
         acc.userId,
         DateTime.now().toIso8601String(),
+        costBasis,
         reversesId,
       ],
     );
   }
 
-  /// Analytic re-costing: replays the movements of [productId] from
-  /// [fromMovementId] on, assuming that movement's value changes by [delta],
-  /// and returns the outbound movements whose moving-average cost would change.
-  /// Nothing is written: callers record the differences as separate cost
-  /// adjustments (history is never edited). Outbound movements that were not
-  /// priced by the running average (overrides, provisional negative cost,
-  /// reversals, returns) are left as recorded.
+  /// Corrections already made to the value of each movement of [productId]
+  /// (re-costing never edits history; the effective value is the recorded one
+  /// plus these).
+  Future<Map<int, int>> _reprices(int productId) async => {
+    for (final r in await db.q(
+      'SELECT c.movement_id m, SUM(c.delta) d FROM cost_reprices c JOIN inventory_movements im ON im.id=c.movement_id WHERE im.product_id=? GROUP BY c.movement_id',
+      [productId],
+    ))
+      r['m'] as int: r['d'] as int,
+  };
+
+  Future<void> _addReprice(
+    int movementId,
+    int delta,
+    String src,
+    int srcId,
+  ) => db.ins(
+    'INSERT INTO cost_reprices(movement_id,delta,source_type,source_id,created_at) VALUES(?,?,?,?,?)',
+    [movementId, delta, src, srcId, DateTime.now().toIso8601String()],
+  );
+
+  /// A cancelled billing document takes its value corrections back.
+  Future<void> undoReprices(String sourceType, int sourceId) => db.upd(
+    "INSERT INTO cost_reprices(movement_id,delta,source_type,source_id,created_at) SELECT movement_id,-delta,source_type||'_cancel',source_id,strftime('%Y-%m-%dT%H:%M:%S','now') FROM cost_reprices WHERE source_type=? AND source_id=?",
+    [sourceType, sourceId],
+  );
+
+  /// Incremental re-costing. [seeds] are value changes (positive magnitude) of
+  /// specific movements of [productId], e.g. a receipt that got its actual cost.
+  /// The later movements are replayed on EFFECTIVE values, only the new
+  /// differences are returned (callers book them as dated cost adjustments) and
+  /// remembered in cost_reprices so a later run never books them again.
+  /// Moving-average outbounds follow the average; a mixed sale re-prices only
+  /// its covered part; returns follow the sale they undo.
   Future<
     List<
       ({int movementId, String type, String sourceType, int sourceId, int diff})
     >
   >
-  repriceAfter(int productId, int fromMovementId, int delta) async {
-    final pre = await db.q1(
-      'SELECT COALESCE(SUM(qty_base),0) q, COALESCE(SUM(value_base),0) v FROM inventory_movements WHERE product_id=? AND id<?',
-      [productId, fromMovementId],
-    );
-    var qa = pre!['q'] as int, va = pre['v'] as int;
-    var qb = qa, vb = va;
-    int cost(int q, int v, int out) {
-      if (out >= q) return v;
-      return Fx.mulDiv(Fx.mulDiv(v, Fx.qScale, q), out, Fx.qScale);
-    }
-
+  repriceAfter(
+    int productId,
+    Map<int, int> seeds, {
+    required String sourceType,
+    required int sourceId,
+  }) async {
     final out =
         <
           ({
@@ -274,48 +297,73 @@ class InventoryService {
             int diff,
           })
         >[];
+    if (seeds.isEmpty) return out;
+    final from = seeds.keys.reduce((a, b) => a < b ? a : b);
+    final extra = await _reprices(productId);
+    int eff(DRow m) =>
+        (m['value_base'] as int).abs() + (extra[m['id'] as int] ?? 0);
+    var qa = 0, va = 0;
+    for (final m in await db.q(
+      'SELECT * FROM inventory_movements WHERE product_id=? AND id<? ORDER BY id',
+      [productId, from],
+    )) {
+      final q = m['qty_base'] as int;
+      if (q == 0) {
+        if (m['cost_basis'] != 'reprice') va += m['value_base'] as int;
+      } else {
+        qa += q;
+        va += q > 0 ? eff(m) : -eff(m);
+      }
+    }
+    var qb = qa, vb = va;
+    int cost(int q, int v, int o) {
+      if (o >= q) return v;
+      return Fx.mulDiv(Fx.mulDiv(v, Fx.qScale, q), o, Fx.qScale);
+    }
+
+    // sale item -> (old, new) total effective cost, for later returns
     final saleChange = <int, (int, int)>{};
-    // movements whose value changes, so that their reversal follows them
+    final saleMoves = <int, DRow>{};
+    // movements whose value changed, so that their reversal follows them
     final changed = <int, ({String type, int value})>{};
+    Future<int> settled(int itemId) => db.scalarInt(
+      "SELECT COALESCE(SUM(amount),0) FROM cost_adjustments WHERE invoice_item_id=? AND source_type='neg_settle'",
+      [itemId],
+    );
     final rows = await db.q(
       'SELECT * FROM inventory_movements WHERE product_id=? AND id>=? ORDER BY id',
-      [productId, fromMovementId],
+      [productId, from],
     );
     for (final m in rows) {
-      final q = m['qty_base'] as int, v = m['value_base'] as int;
-      if (m['id'] == fromMovementId) {
-        qa += q;
-        va += v;
-        qb += q;
-        vb += v + delta;
-        continue;
-      }
+      final id = m['id'] as int;
+      final q = m['qty_base'] as int;
       final t = m['type'] as String;
       final basis = m['cost_basis'] as String?;
-      // A reversal mirrors its original: it must carry the original's NEW
-      // value, otherwise a cancelled movement would still receive a cost
-      // difference. Its difference is booked against the original (same item,
-      // same account), so the pair nets to zero.
+      if (q == 0) {
+        // 'reprice' rows are consequences of earlier runs, already part of the
+        // effective values
+        if (basis != 'reprice') {
+          va += m['value_base'] as int;
+          vb += m['value_base'] as int;
+        }
+        continue;
+      }
+      final r = eff(m), seed = seeds[id] ?? 0;
+      var nv = r + seed;
       final revOf = m['reverses_id'] as int?;
       final orig = t == 'reversal' && revOf != null ? changed[revOf] : null;
       if (orig != null) {
-        final nv = orig.value;
-        final old = v.abs();
+        // A reversal carries its original's NEW value; the difference is booked
+        // against the original so the pair nets to zero.
+        nv = orig.value;
         out.add((
           movementId: revOf!,
           type: orig.type,
           sourceType: m['source_type'] as String,
           sourceId: m['source_id'] as int,
-          diff: q > 0 ? -(nv - old) : nv - old,
+          diff: q > 0 ? -(nv - r) : nv - r,
         ));
-        qa += q;
-        va += v;
-        qb += q;
-        vb += q > 0 ? nv : -nv;
-        continue;
-      }
-      if (q > 0) {
-        var nv = v;
+      } else if (q > 0) {
         // a sale return re-enters at the (re-costed) cost of the sale it undoes
         final itemId = m['source_item_id'] as int?;
         if (t == 'sale_return' && itemId != null) {
@@ -325,7 +373,7 @@ class InventoryService {
           );
           final ch = oi == null ? null : saleChange[oi['original_item_id']];
           if (ch != null && ch.$1 > 0) {
-            nv = Fx.mulDiv(v, ch.$2, ch.$1);
+            nv = Fx.mulDiv(r, ch.$2, ch.$1) + seed;
           }
         }
         // a count surplus was valued at the running average
@@ -333,66 +381,106 @@ class InventoryService {
             qa > 0 &&
             qb > 0 &&
             (basis == 'moving_average' ||
-                (basis == null && (Fx.mulDiv(va, q, qa) - v).abs() <= 1))) {
+                (basis == null && (Fx.mulDiv(va, q, qa) - r).abs() <= 1))) {
           nv = Fx.mulDiv(vb, q, qb);
         }
-        if (nv != v) {
-          changed[m['id'] as int] = (type: t, value: nv);
+        final dv = nv - r - seed;
+        if (dv != 0) {
           out.add((
-            movementId: m['id'] as int,
+            movementId: id,
             type: t,
             sourceType: m['source_type'] as String,
             sourceId: m['source_id'] as int,
-            diff: -(nv - v), // COGS effect of a larger inbound value is lower
+            diff: -dv, // a dearer inbound lowers cost of goods sold
+          ));
+          // part of it covered earlier negative sales: pass that share on
+          final sets = await db.q(
+            'SELECT s.qty, l.source_invoice_item_id item FROM negative_stock_settlements s JOIN negative_stock_layers l ON l.id=s.layer_id WHERE s.in_source_type=? AND s.in_source_id=? AND s.in_item_id IN (0,?) ORDER BY s.id',
+            [m['source_type'], m['source_id'], m['source_item_id'] ?? 0],
+          );
+          final covered = sets.fold<int>(0, (a, s) => a + (s['qty'] as int));
+          if (covered > 0) {
+            final share = Fx.mulDiv(dv, covered < q ? covered : q, q);
+            var left = share, qtyLeft = covered;
+            for (final s in sets) {
+              final item = s['item'] as int;
+              final part = Fx.mulDiv(left, s['qty'] as int, qtyLeft);
+              left -= part;
+              qtyLeft -= s['qty'] as int;
+              final sm =
+                  saleMoves[item] ??
+                  await db.q1(
+                    "SELECT * FROM inventory_movements WHERE source_item_id=? AND type='sale'",
+                    [item],
+                  );
+              if (part == 0 || sm == null) continue;
+              out.add((
+                movementId: sm['id'] as int,
+                type: 'sale',
+                sourceType: 'invoice',
+                sourceId: sm['source_id'] as int,
+                diff: part,
+              ));
+              await _addReprice(sm['id'] as int, part, sourceType, sourceId);
+              final ch = saleChange[item];
+              final old = ch?.$1 ?? eff(sm) + await settled(item);
+              saleChange[item] = (old, (ch?.$2 ?? old) + part);
+              vb -= part;
+            }
+          }
+        }
+      } else {
+        final o = -q;
+        var nb = r;
+        // Only movements valued by the running average are re-costed. Legacy
+        // rows without a basis fall back to the numeric match.
+        final byAverage = basis != null
+            ? basis == 'moving_average'
+            : (qa > 0 && qb > 0 && cost(qa, va, o) == r);
+        if (const {
+              'sale',
+              'purchase_return',
+              'count_loss',
+              'waste',
+            }.contains(t) &&
+            byAverage &&
+            qa > 0 &&
+            qb > 0) {
+          nb = cost(qb, vb, o);
+        } else if (t == 'sale' &&
+            (basis == 'provisional_negative' || basis == 'manual_estimate') &&
+            qa > 0 &&
+            qb > 0 &&
+            o > qa) {
+          // mixed sale: the part taken from stock cost exactly the stock value
+          // then (va); the uncovered part keeps its provisional cost
+          nb = vb + (r - va);
+        }
+        nv = nb + seed;
+        final itemId = m['source_item_id'] as int?;
+        if (t == 'sale' && itemId != null) {
+          final adj = await settled(itemId);
+          saleMoves[itemId] = m;
+          saleChange[itemId] = (r + adj, nv + adj);
+        }
+        if (nv - r - seed != 0) {
+          out.add((
+            movementId: id,
+            type: t,
+            sourceType: m['source_type'] as String,
+            sourceId: m['source_id'] as int,
+            diff: nv - r - seed,
           ));
         }
-        qa += q;
-        va += v;
-        qb += q;
-        vb += nv;
-        continue;
       }
-      if (q == 0) {
-        // value-only movements are part of the recorded value history
-        va += v;
-        vb += v;
-        continue;
-      }
-      final o = -q, r = -v;
-      var nb = r;
-      // Only movements valued by the running average are re-costed. Legacy
-      // rows without a basis fall back to the numeric match.
-      final byAverage = basis != null
-          ? basis == 'moving_average'
-          : (qa > 0 && qb > 0 && cost(qa, va, o) == r);
-      if (const {
-            'sale',
-            'purchase_return',
-            'count_loss',
-            'waste',
-          }.contains(t) &&
-          byAverage &&
-          qa > 0 &&
-          qb > 0) {
-        nb = cost(qb, vb, o);
-      }
-      if (t == 'sale' && m['source_item_id'] != null) {
-        saleChange[m['source_item_id'] as int] = (r, nb);
-      }
-      if (nb != r) {
-        changed[m['id'] as int] = (type: t, value: nb);
-        out.add((
-          movementId: m['id'] as int,
-          type: t,
-          sourceType: m['source_type'] as String,
-          sourceId: m['source_id'] as int,
-          diff: nb - r,
-        ));
+      if (nv != r) {
+        changed[id] = (type: t, value: nv);
+        await _addReprice(id, nv - r, sourceType, sourceId);
       }
       qa += q;
-      va -= r;
       qb += q;
-      vb -= nb;
+      va += q > 0 ? r : -r;
+      vb += q > 0 ? nv : -nv;
     }
     return out;
   }
@@ -442,6 +530,10 @@ class InventoryService {
     }
     for (final m in ms.reversed) {
       final q = m['qty_base'] as int;
+      final repriced = await db.scalarInt(
+        'SELECT COALESCE(SUM(delta),0) FROM cost_reprices WHERE movement_id=?',
+        [m['id']],
+      );
       if (q == 0) {
         // value-only cost adjustment: mirror with the opposite value
         await adjustValue(
@@ -453,10 +545,13 @@ class InventoryService {
           docNo: m['doc_no'] as String?,
           notes: 'عكس تسوية تكلفة',
           reversesId: m['id'] as int,
+          costBasis: m['cost_basis'] == 'reprice'
+              ? 'reprice'
+              : 'cost_adjustment',
         );
         continue;
       }
-      final v = (m['value_base'] as int).abs();
+      final v = (m['value_base'] as int).abs() + repriced;
       await move(
         productId: m['product_id'] as int,
         date: date,

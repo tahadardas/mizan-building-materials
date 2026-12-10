@@ -66,3 +66,6 @@ CREATE TABLE cost_adjustments (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id 
 CREATE INDEX idx_ca_item ON cost_adjustments(invoice_item_id);
 CREATE INDEX idx_ca_date ON cost_adjustments(date);
 CREATE TABLE layer_returns (id INTEGER PRIMARY KEY AUTOINCREMENT, layer_id INTEGER NOT NULL REFERENCES negative_stock_layers(id), return_invoice_id INTEGER NOT NULL REFERENCES invoices(id), qty INTEGER NOT NULL, cost INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','cancelled')), created_at TEXT NOT NULL);
+-- V7: append-only corrections of a movement's effective value (re-costing)
+CREATE TABLE cost_reprices (id INTEGER PRIMARY KEY AUTOINCREMENT, movement_id INTEGER NOT NULL REFERENCES inventory_movements(id), delta INTEGER NOT NULL, source_type TEXT NOT NULL, source_id INTEGER NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX idx_cr_mov ON cost_reprices(movement_id);

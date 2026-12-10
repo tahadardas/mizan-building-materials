@@ -473,19 +473,22 @@ void main() {
     },
   );
 
-  test('C04: a sale cancelled before billing receives no cost difference', () async {
-    final t = await trip('10', date: '2026-02-01');
-    final i = await sell(sand, m3, '4', '20', date: '2026-02-02');
-    await sv.trading.cancel(i, 'x', reverseDate: '2026-02-03');
-    await billTrips([t], '10', '8', date: '2026-02-10');
-    expect(await bal('5100'), 0);
-    expect(await sv_(sand), d('80'));
-    final net = await db.scalarInt(
-      'SELECT COALESCE(SUM(amount),0) FROM cost_adjustments',
-    );
-    expect(net, 0);
-    await integrity();
-  });
+  test(
+    'C04: a sale cancelled before billing receives no cost difference',
+    () async {
+      final t = await trip('10', date: '2026-02-01');
+      final i = await sell(sand, m3, '4', '20', date: '2026-02-02');
+      await sv.trading.cancel(i, 'x', reverseDate: '2026-02-03');
+      await billTrips([t], '10', '8', date: '2026-02-10');
+      expect(await bal('5100'), 0);
+      expect(await sv_(sand), d('80'));
+      final net = await db.scalarInt(
+        'SELECT COALESCE(SUM(amount),0) FROM cost_adjustments',
+      );
+      expect(net, 0);
+      await integrity();
+    },
+  );
 
   test('C04: a count surplus follows the re-costed average', () async {
     final t = await trip('10', date: '2026-02-01');
@@ -496,6 +499,81 @@ void main() {
     expect(await stock(sand), d('12'));
     expect(await sv_(sand), d('96'));
     expect(await bal('5600'), -d('16'));
+    await integrity();
+  });
+
+  Future<void> allowNeg() =>
+      sv.accounting.setSetting('allow_negative_stock', '1');
+
+  test(
+    'D01: mixed positive/negative sale is re-costed on its covered part',
+    () async {
+      await allowNeg();
+      final t = await trip('10');
+      await sell(sand, m3, '15', '20', date: '2026-02-05');
+      expect(await bal('5100'), d('75'));
+      expect(await sv_(sand), -d('25'));
+      await billTrips([t], '10', '8');
+      expect(await stock(sand), -d('5'));
+      expect(await sv_(sand), -d('25'));
+      expect(await bal('5100'), d('105'));
+      expect(await bal('2150'), 0);
+      await integrity();
+      await buy(sand, m3, '5', '9', date: '2026-02-12');
+      expect(await stock(sand), 0);
+      expect(await sv_(sand), 0);
+      expect(await bal('5100'), d('125'));
+      await integrity();
+    },
+  );
+
+  test(
+    'D02: returned units get their share of the billing difference',
+    () async {
+      await allowNeg();
+      // last reliable cost 5, then sell 10 with no stock at all
+      await buy(sand, m3, '1', '5', date: '2026-02-01');
+      await sell(sand, m3, '1', '20', date: '2026-02-01');
+      final i = await sell(sand, m3, '10', '20', date: '2026-02-02');
+      final t = await trip('10', date: '2026-02-03');
+      await ret(i, '5', '20', date: '2026-02-04');
+      await billTrips([t], '10', '8');
+      expect(await stock(sand), d('5'));
+      expect(await sv_(sand), d('40'));
+      expect(await bal('5100'), d('45')); // 5 (first sale) + 40
+      expect(await bal('2150'), 0);
+      await integrity();
+    },
+  );
+
+  test(
+    'D02b: returned goods resold before billing are re-costed too',
+    () async {
+      await allowNeg();
+      await buy(sand, m3, '1', '5', date: '2026-02-01');
+      await sell(sand, m3, '1', '20', date: '2026-02-01');
+      final i = await sell(sand, m3, '10', '20', date: '2026-02-02');
+      final t = await trip('10', date: '2026-02-03');
+      await ret(i, '5', '20', date: '2026-02-04');
+      await sell(sand, m3, '5', '20', date: '2026-02-05');
+      await billTrips([t], '10', '8');
+      expect(await stock(sand), 0);
+      expect(await sv_(sand), 0);
+      expect(await bal('5100'), d('85'));
+      await integrity();
+    },
+  );
+
+  test('repeated partial billing re-costs incrementally', () async {
+    final t = await trip('10', date: '2026-02-01');
+    await sell(sand, m3, '4', '20', date: '2026-02-02');
+    await billTrips([t], '5', '8', date: '2026-02-03');
+    await sell(sand, m3, '2', '20', date: '2026-02-04');
+    await billTrips([t], '5', '6', date: '2026-02-05');
+    expect(await stock(sand), d('4'));
+    expect(await sv_(sand), d('28'));
+    expect(await bal('5100'), d('42'));
+    expect(await bal('2150'), 0);
     await integrity();
   });
 }

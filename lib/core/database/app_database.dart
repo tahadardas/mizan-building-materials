@@ -14,7 +14,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e, {this.file});
   final File? file;
 
-  static const currentVersion = 6;
+  static const currentVersion = 7;
 
   static Future<AppDatabase> open(File f) async {
     await f.parent.create(recursive: true);
@@ -161,6 +161,9 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 6) {
         await _migrateV6();
+      }
+      if (from < 7) {
+        await _migrateV7();
       }
     },
     beforeOpen: (d) async {
@@ -310,6 +313,21 @@ class AppDatabase extends _$AppDatabase {
         ],
       );
     }
+  }
+
+  /// V7: effective-value corrections used by incremental re-costing. Partial
+  /// billings made before V7 have no correction rows: reported, not guessed.
+  Future<void> _migrateV7() async {
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS cost_reprices (id INTEGER PRIMARY KEY AUTOINCREMENT, movement_id INTEGER NOT NULL REFERENCES inventory_movements(id), delta INTEGER NOT NULL, source_type TEXT NOT NULL, source_id INTEGER NOT NULL, created_at TEXT NOT NULL)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_cr_mov ON cost_reprices(movement_id)',
+    );
+    await customStatement(
+      "INSERT INTO migration_exceptions(kind,ref,detail,created_at) SELECT 'partial_billing_before_v7','trip:'||trip_id,'نقلة مفوترة جزئياً قبل الإصدار 1.3.2؛ راجع تكلفتها بعد إكمال الفوترة',? FROM goods_receipts WHERE status='partial'",
+      [DateTime.now().toIso8601String()],
+    );
   }
 
   /// Adopts legacy received trips (no goods receipt) as unbilled receipts,

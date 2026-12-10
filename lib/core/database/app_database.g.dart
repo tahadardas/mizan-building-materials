@@ -27839,6 +27839,407 @@ class LayerReturnsCompanion extends UpdateCompanion<LayerReturn> {
   }
 }
 
+class CostReprices extends Table with TableInfo<CostReprices, CostReprice> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  CostReprices(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'PRIMARY KEY AUTOINCREMENT',
+  );
+  static const VerificationMeta _movementIdMeta = const VerificationMeta(
+    'movementId',
+  );
+  late final GeneratedColumn<int> movementId = GeneratedColumn<int>(
+    'movement_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL REFERENCES inventory_movements(id)',
+  );
+  static const VerificationMeta _deltaMeta = const VerificationMeta('delta');
+  late final GeneratedColumn<int> delta = GeneratedColumn<int>(
+    'delta',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _sourceTypeMeta = const VerificationMeta(
+    'sourceType',
+  );
+  late final GeneratedColumn<String> sourceType = GeneratedColumn<String>(
+    'source_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _sourceIdMeta = const VerificationMeta(
+    'sourceId',
+  );
+  late final GeneratedColumn<int> sourceId = GeneratedColumn<int>(
+    'source_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  late final GeneratedColumn<String> createdAt = GeneratedColumn<String>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    movementId,
+    delta,
+    sourceType,
+    sourceId,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'cost_reprices';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CostReprice> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('movement_id')) {
+      context.handle(
+        _movementIdMeta,
+        movementId.isAcceptableOrUnknown(data['movement_id']!, _movementIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_movementIdMeta);
+    }
+    if (data.containsKey('delta')) {
+      context.handle(
+        _deltaMeta,
+        delta.isAcceptableOrUnknown(data['delta']!, _deltaMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_deltaMeta);
+    }
+    if (data.containsKey('source_type')) {
+      context.handle(
+        _sourceTypeMeta,
+        sourceType.isAcceptableOrUnknown(data['source_type']!, _sourceTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceTypeMeta);
+    }
+    if (data.containsKey('source_id')) {
+      context.handle(
+        _sourceIdMeta,
+        sourceId.isAcceptableOrUnknown(data['source_id']!, _sourceIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceIdMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  CostReprice map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CostReprice(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      movementId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}movement_id'],
+      )!,
+      delta: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}delta'],
+      )!,
+      sourceType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_type'],
+      )!,
+      sourceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}source_id'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  CostReprices createAlias(String alias) {
+    return CostReprices(attachedDatabase, alias);
+  }
+
+  @override
+  bool get dontWriteConstraints => true;
+}
+
+class CostReprice extends DataClass implements Insertable<CostReprice> {
+  final int id;
+  final int movementId;
+  final int delta;
+  final String sourceType;
+  final int sourceId;
+  final String createdAt;
+  const CostReprice({
+    required this.id,
+    required this.movementId,
+    required this.delta,
+    required this.sourceType,
+    required this.sourceId,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['movement_id'] = Variable<int>(movementId);
+    map['delta'] = Variable<int>(delta);
+    map['source_type'] = Variable<String>(sourceType);
+    map['source_id'] = Variable<int>(sourceId);
+    map['created_at'] = Variable<String>(createdAt);
+    return map;
+  }
+
+  CostRepricesCompanion toCompanion(bool nullToAbsent) {
+    return CostRepricesCompanion(
+      id: Value(id),
+      movementId: Value(movementId),
+      delta: Value(delta),
+      sourceType: Value(sourceType),
+      sourceId: Value(sourceId),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory CostReprice.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CostReprice(
+      id: serializer.fromJson<int>(json['id']),
+      movementId: serializer.fromJson<int>(json['movement_id']),
+      delta: serializer.fromJson<int>(json['delta']),
+      sourceType: serializer.fromJson<String>(json['source_type']),
+      sourceId: serializer.fromJson<int>(json['source_id']),
+      createdAt: serializer.fromJson<String>(json['created_at']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'movement_id': serializer.toJson<int>(movementId),
+      'delta': serializer.toJson<int>(delta),
+      'source_type': serializer.toJson<String>(sourceType),
+      'source_id': serializer.toJson<int>(sourceId),
+      'created_at': serializer.toJson<String>(createdAt),
+    };
+  }
+
+  CostReprice copyWith({
+    int? id,
+    int? movementId,
+    int? delta,
+    String? sourceType,
+    int? sourceId,
+    String? createdAt,
+  }) => CostReprice(
+    id: id ?? this.id,
+    movementId: movementId ?? this.movementId,
+    delta: delta ?? this.delta,
+    sourceType: sourceType ?? this.sourceType,
+    sourceId: sourceId ?? this.sourceId,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  CostReprice copyWithCompanion(CostRepricesCompanion data) {
+    return CostReprice(
+      id: data.id.present ? data.id.value : this.id,
+      movementId: data.movementId.present
+          ? data.movementId.value
+          : this.movementId,
+      delta: data.delta.present ? data.delta.value : this.delta,
+      sourceType: data.sourceType.present
+          ? data.sourceType.value
+          : this.sourceType,
+      sourceId: data.sourceId.present ? data.sourceId.value : this.sourceId,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CostReprice(')
+          ..write('id: $id, ')
+          ..write('movementId: $movementId, ')
+          ..write('delta: $delta, ')
+          ..write('sourceType: $sourceType, ')
+          ..write('sourceId: $sourceId, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, movementId, delta, sourceType, sourceId, createdAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CostReprice &&
+          other.id == this.id &&
+          other.movementId == this.movementId &&
+          other.delta == this.delta &&
+          other.sourceType == this.sourceType &&
+          other.sourceId == this.sourceId &&
+          other.createdAt == this.createdAt);
+}
+
+class CostRepricesCompanion extends UpdateCompanion<CostReprice> {
+  final Value<int> id;
+  final Value<int> movementId;
+  final Value<int> delta;
+  final Value<String> sourceType;
+  final Value<int> sourceId;
+  final Value<String> createdAt;
+  const CostRepricesCompanion({
+    this.id = const Value.absent(),
+    this.movementId = const Value.absent(),
+    this.delta = const Value.absent(),
+    this.sourceType = const Value.absent(),
+    this.sourceId = const Value.absent(),
+    this.createdAt = const Value.absent(),
+  });
+  CostRepricesCompanion.insert({
+    this.id = const Value.absent(),
+    required int movementId,
+    required int delta,
+    required String sourceType,
+    required int sourceId,
+    required String createdAt,
+  }) : movementId = Value(movementId),
+       delta = Value(delta),
+       sourceType = Value(sourceType),
+       sourceId = Value(sourceId),
+       createdAt = Value(createdAt);
+  static Insertable<CostReprice> custom({
+    Expression<int>? id,
+    Expression<int>? movementId,
+    Expression<int>? delta,
+    Expression<String>? sourceType,
+    Expression<int>? sourceId,
+    Expression<String>? createdAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (movementId != null) 'movement_id': movementId,
+      if (delta != null) 'delta': delta,
+      if (sourceType != null) 'source_type': sourceType,
+      if (sourceId != null) 'source_id': sourceId,
+      if (createdAt != null) 'created_at': createdAt,
+    });
+  }
+
+  CostRepricesCompanion copyWith({
+    Value<int>? id,
+    Value<int>? movementId,
+    Value<int>? delta,
+    Value<String>? sourceType,
+    Value<int>? sourceId,
+    Value<String>? createdAt,
+  }) {
+    return CostRepricesCompanion(
+      id: id ?? this.id,
+      movementId: movementId ?? this.movementId,
+      delta: delta ?? this.delta,
+      sourceType: sourceType ?? this.sourceType,
+      sourceId: sourceId ?? this.sourceId,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (movementId.present) {
+      map['movement_id'] = Variable<int>(movementId.value);
+    }
+    if (delta.present) {
+      map['delta'] = Variable<int>(delta.value);
+    }
+    if (sourceType.present) {
+      map['source_type'] = Variable<String>(sourceType.value);
+    }
+    if (sourceId.present) {
+      map['source_id'] = Variable<int>(sourceId.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<String>(createdAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CostRepricesCompanion(')
+          ..write('id: $id, ')
+          ..write('movementId: $movementId, ')
+          ..write('delta: $delta, ')
+          ..write('sourceType: $sourceType, ')
+          ..write('sourceId: $sourceId, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -27974,6 +28375,11 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'CREATE INDEX idx_ca_date ON cost_adjustments (date)',
   );
   late final LayerReturns layerReturns = LayerReturns(this);
+  late final CostReprices costReprices = CostReprices(this);
+  late final Index idxCrMov = Index(
+    'idx_cr_mov',
+    'CREATE INDEX idx_cr_mov ON cost_reprices (movement_id)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -28045,6 +28451,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     idxCaItem,
     idxCaDate,
     layerReturns,
+    costReprices,
+    idxCrMov,
   ];
 }
 
@@ -41126,6 +41534,24 @@ final class $InventoryMovementsReferences
       manager.$state.copyWith(prefetchedData: [item]),
     );
   }
+
+  static MultiTypedResultKey<CostReprices, List<CostReprice>>
+  _costRepricesRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.costReprices,
+    aliasName: 'inventory_movements__id__cost_reprices__movement_id',
+  );
+
+  $CostRepricesProcessedTableManager get costRepricesRefs {
+    final manager = $CostRepricesTableManager(
+      $_db,
+      $_db.costReprices,
+    ).filter((f) => f.movementId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_costRepricesRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $InventoryMovementsFilterComposer
@@ -41233,6 +41659,31 @@ class $InventoryMovementsFilterComposer
           ),
     );
     return composer;
+  }
+
+  Expression<bool> costRepricesRefs(
+    Expression<bool> Function($CostRepricesFilterComposer f) f,
+  ) {
+    final $CostRepricesFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.costReprices,
+      getReferencedColumn: (t) => t.movementId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CostRepricesFilterComposer(
+            $db: $db,
+            $table: $db.costReprices,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
   }
 }
 
@@ -41428,6 +41879,31 @@ class $InventoryMovementsAnnotationComposer
     );
     return composer;
   }
+
+  Expression<T> costRepricesRefs<T extends Object>(
+    Expression<T> Function($CostRepricesAnnotationComposer a) f,
+  ) {
+    final $CostRepricesAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.costReprices,
+      getReferencedColumn: (t) => t.movementId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $CostRepricesAnnotationComposer(
+            $db: $db,
+            $table: $db.costReprices,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $InventoryMovementsTableManager
@@ -41443,7 +41919,7 @@ class $InventoryMovementsTableManager
           $InventoryMovementsUpdateCompanionBuilder,
           (InventoryMovement, $InventoryMovementsReferences),
           InventoryMovement,
-          PrefetchHooks Function({bool productId})
+          PrefetchHooks Function({bool productId, bool costRepricesRefs})
         > {
   $InventoryMovementsTableManager(_$AppDatabase db, InventoryMovements table)
     : super(
@@ -41536,47 +42012,73 @@ class $InventoryMovementsTableManager
                 ),
               )
               .toList(),
-          prefetchHooksCallback: ({productId = false}) {
-            return PrefetchHooks(
-              db: db,
-              explicitlyWatchedTables: [],
-              addJoins:
-                  <
-                    T extends TableManagerState<
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic
-                    >
-                  >(state) {
-                    if (productId) {
-                      state =
-                          state.withJoin(
-                                currentTable: table,
-                                currentColumn: table.productId,
-                                referencedTable: $InventoryMovementsReferences
-                                    ._productIdTable(db),
-                                referencedColumn: $InventoryMovementsReferences
-                                    ._productIdTable(db)
-                                    .id,
-                              )
-                              as T;
-                    }
+          prefetchHooksCallback:
+              ({productId = false, costRepricesRefs = false}) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [
+                    if (costRepricesRefs) db.costReprices,
+                  ],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (productId) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.productId,
+                                    referencedTable:
+                                        $InventoryMovementsReferences
+                                            ._productIdTable(db),
+                                    referencedColumn:
+                                        $InventoryMovementsReferences
+                                            ._productIdTable(db)
+                                            .id,
+                                  )
+                                  as T;
+                        }
 
-                    return state;
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [
+                      if (costRepricesRefs)
+                        await $_getPrefetchedDataByColumns<
+                          InventoryMovement,
+                          InventoryMovements,
+                          CostReprice,
+                          CostReprices
+                        >(
+                          currentTable: table,
+                          referencedTable: $InventoryMovementsReferences
+                              ._costRepricesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $InventoryMovementsReferences(
+                                db,
+                                table,
+                                p0,
+                              ).costRepricesRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'movement_id',
+                          typedResults: items,
+                        ),
+                    ];
                   },
-              getPrefetchedDataCallback: (items) async {
-                return [];
+                );
               },
-            );
-          },
         ),
       );
 }
@@ -41593,7 +42095,7 @@ typedef $InventoryMovementsProcessedTableManager =
       $InventoryMovementsUpdateCompanionBuilder,
       (InventoryMovement, $InventoryMovementsReferences),
       InventoryMovement,
-      PrefetchHooks Function({bool productId})
+      PrefetchHooks Function({bool productId, bool costRepricesRefs})
     >;
 typedef $StockBalancesCreateCompanionBuilder =
     StockBalancesCompanion Function({
@@ -54636,6 +55138,339 @@ typedef $LayerReturnsProcessedTableManager =
       LayerReturn,
       PrefetchHooks Function({bool layerId, bool returnInvoiceId})
     >;
+typedef $CostRepricesCreateCompanionBuilder =
+    CostRepricesCompanion Function({
+      Value<int> id,
+      required int movementId,
+      required int delta,
+      required String sourceType,
+      required int sourceId,
+      required String createdAt,
+    });
+typedef $CostRepricesUpdateCompanionBuilder =
+    CostRepricesCompanion Function({
+      Value<int> id,
+      Value<int> movementId,
+      Value<int> delta,
+      Value<String> sourceType,
+      Value<int> sourceId,
+      Value<String> createdAt,
+    });
+
+final class $CostRepricesReferences
+    extends BaseReferences<_$AppDatabase, CostReprices, CostReprice> {
+  $CostRepricesReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static InventoryMovements _movementIdTable(_$AppDatabase db) => db
+      .inventoryMovements
+      .createAlias('cost_reprices__movement_id__inventory_movements__id');
+
+  $InventoryMovementsProcessedTableManager get movementId {
+    final $_column = $_itemColumn<int>('movement_id')!;
+
+    final manager = $InventoryMovementsTableManager(
+      $_db,
+      $_db.inventoryMovements,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_movementIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $CostRepricesFilterComposer
+    extends Composer<_$AppDatabase, CostReprices> {
+  $CostRepricesFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get delta => $composableBuilder(
+    column: $table.delta,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceType => $composableBuilder(
+    column: $table.sourceType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sourceId => $composableBuilder(
+    column: $table.sourceId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $InventoryMovementsFilterComposer get movementId {
+    final $InventoryMovementsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.movementId,
+      referencedTable: $db.inventoryMovements,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InventoryMovementsFilterComposer(
+            $db: $db,
+            $table: $db.inventoryMovements,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $CostRepricesOrderingComposer
+    extends Composer<_$AppDatabase, CostReprices> {
+  $CostRepricesOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get delta => $composableBuilder(
+    column: $table.delta,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceType => $composableBuilder(
+    column: $table.sourceType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sourceId => $composableBuilder(
+    column: $table.sourceId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $InventoryMovementsOrderingComposer get movementId {
+    final $InventoryMovementsOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.movementId,
+      referencedTable: $db.inventoryMovements,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InventoryMovementsOrderingComposer(
+            $db: $db,
+            $table: $db.inventoryMovements,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $CostRepricesAnnotationComposer
+    extends Composer<_$AppDatabase, CostReprices> {
+  $CostRepricesAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get delta =>
+      $composableBuilder(column: $table.delta, builder: (column) => column);
+
+  GeneratedColumn<String> get sourceType => $composableBuilder(
+    column: $table.sourceType,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get sourceId =>
+      $composableBuilder(column: $table.sourceId, builder: (column) => column);
+
+  GeneratedColumn<String> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  $InventoryMovementsAnnotationComposer get movementId {
+    final $InventoryMovementsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.movementId,
+      referencedTable: $db.inventoryMovements,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InventoryMovementsAnnotationComposer(
+            $db: $db,
+            $table: $db.inventoryMovements,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $CostRepricesTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          CostReprices,
+          CostReprice,
+          $CostRepricesFilterComposer,
+          $CostRepricesOrderingComposer,
+          $CostRepricesAnnotationComposer,
+          $CostRepricesCreateCompanionBuilder,
+          $CostRepricesUpdateCompanionBuilder,
+          (CostReprice, $CostRepricesReferences),
+          CostReprice,
+          PrefetchHooks Function({bool movementId})
+        > {
+  $CostRepricesTableManager(_$AppDatabase db, CostReprices table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $CostRepricesFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $CostRepricesOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $CostRepricesAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> movementId = const Value.absent(),
+                Value<int> delta = const Value.absent(),
+                Value<String> sourceType = const Value.absent(),
+                Value<int> sourceId = const Value.absent(),
+                Value<String> createdAt = const Value.absent(),
+              }) => CostRepricesCompanion(
+                id: id,
+                movementId: movementId,
+                delta: delta,
+                sourceType: sourceType,
+                sourceId: sourceId,
+                createdAt: createdAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int movementId,
+                required int delta,
+                required String sourceType,
+                required int sourceId,
+                required String createdAt,
+              }) => CostRepricesCompanion.insert(
+                id: id,
+                movementId: movementId,
+                delta: delta,
+                sourceType: sourceType,
+                sourceId: sourceId,
+                createdAt: createdAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<CostReprices, CostReprice>(table),
+                  $CostRepricesReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({movementId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (movementId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.movementId,
+                                referencedTable: $CostRepricesReferences
+                                    ._movementIdTable(db),
+                                referencedColumn: $CostRepricesReferences
+                                    ._movementIdTable(db)
+                                    .id,
+                              )
+                              as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $CostRepricesProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      CostReprices,
+      CostReprice,
+      $CostRepricesFilterComposer,
+      $CostRepricesOrderingComposer,
+      $CostRepricesAnnotationComposer,
+      $CostRepricesCreateCompanionBuilder,
+      $CostRepricesUpdateCompanionBuilder,
+      (CostReprice, $CostRepricesReferences),
+      CostReprice,
+      PrefetchHooks Function({bool movementId})
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -54727,4 +55562,6 @@ class $AppDatabaseManager {
       $CostAdjustmentsTableManager(_db, _db.costAdjustments);
   $LayerReturnsTableManager get layerReturns =>
       $LayerReturnsTableManager(_db, _db.layerReturns);
+  $CostRepricesTableManager get costReprices =>
+      $CostRepricesTableManager(_db, _db.costReprices);
 }
