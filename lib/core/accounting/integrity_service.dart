@@ -175,6 +175,34 @@ class IntegrityService {
       'سلامة ملف قاعدة البيانات',
       ic.first.values.first == 'ok' ? [] : ['${ic.first.values.first}'],
     );
+    // negative cash is never legitimate (legacy boxes are only reported)
+    add('أرصدة الصناديق النقدية السالبة', [
+      for (final r in await db.q(
+        "SELECT c.name,l.currency_code cur,SUM(l.debit_orig-l.credit_orig) o FROM journal_lines l JOIN cashboxes c ON c.id=l.cashbox_id JOIN accounts a ON a.id=l.account_id WHERE a.code='1010' GROUP BY l.cashbox_id,l.currency_code HAVING o<0",
+      ))
+        'الصندوق ${r['name']} (${r['cur']}) رصيده سالب',
+    ]);
+    // billing cost adjustments (net of their reversals) agree with the
+    // billing records they came from
+    add('تسويات تكلفة الفوترة مقابل سجلات الفوترة', [
+      for (final r in await db.q("""SELECT b.invoice_id,
+             COALESCE((SELECT SUM(amount) FROM cost_adjustments WHERE source_type='invoice' AND source_id=b.invoice_id),0) adj,
+             SUM(CASE WHEN b.status='active' THEN b.cogs_diff ELSE 0 END) rec
+           FROM receipt_billings b GROUP BY b.invoice_id
+           HAVING adj<>rec"""))
+        'فاتورة ${r['invoice_id']}: تسويات ${r['adj']} مقابل ${r['rec']}',
+    ]);
+    // each stock movement / journal entry reversed at most once
+    add('حركات أو قيود معكوسة أكثر من مرة', [
+      for (final r in await db.q(
+        'SELECT reverses_id id,COUNT(*) n FROM inventory_movements WHERE reverses_id IS NOT NULL GROUP BY reverses_id HAVING n>1',
+      ))
+        'حركة مخزون ${r['id']} عُكست ${r['n']} مرات',
+      for (final r in await db.q(
+        "SELECT source_type st,source_id si,COUNT(*) n FROM journal_entries WHERE kind='reversal' GROUP BY source_type,source_id HAVING n>1",
+      ))
+        'قيد ${r['st']}/${r['si']} عُكس ${r['n']} مرات',
+    ]);
     // legacy migration exceptions
     final mig =
         await db.scalarInt(
