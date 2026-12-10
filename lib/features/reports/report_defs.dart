@@ -98,6 +98,28 @@ Future<List<DRow>> _docs(
   return out;
 }
 
+/// Join that gives a document its accounting sign inside [from, to]: +1 when it
+/// is dated in the range and not reversed by `to`, -1 when it is older and its
+/// reversal entry falls in the range. A later cancellation therefore never
+/// rewrites an earlier period. [alias] is the document table alias, [src] its
+/// journal source type, [dateCol] its date column. Binds: from,to,to,from,from,to.
+String _signed(String alias, String src, String dateCol) {
+  String rev(String cond) =>
+      "EXISTS(SELECT 1 FROM journal_entries je WHERE je.source_type='$src' AND je.source_id=$alias.id AND je.kind='reversal' AND $cond)";
+  return "JOIN (SELECT 1 sg UNION ALL SELECT -1) sgn ON "
+      "(sgn.sg=1 AND $alias.$dateCol BETWEEN ? AND ? AND NOT ${rev('je.date<=?')} AND ($alias.status='posted' OR ${rev('1=1')})) "
+      "OR (sgn.sg=-1 AND $alias.$dateCol<? AND ${rev('je.date BETWEEN ? AND ?')})";
+}
+
+List<Object?> _signedArgs(RParams p) => [
+  p.from,
+  p.to,
+  p.to,
+  p.from,
+  p.from,
+  p.to,
+];
+
 Future<RData> _salesByPeriod(
   Services sv,
   RParams p,
@@ -920,8 +942,8 @@ final reportDefs2 = <RDef>[
     'تشغيلية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT v.id,e.name,v.currency_code cur,v.start_date,v.end_date,v.earned,v.advance_deducted,v.net FROM payroll_entries v JOIN employees e ON e.id=v.employee_id WHERE v.status='posted' AND v.end_date BETWEEN ? AND ? AND e.name LIKE ?${_cur(p, 'v.currency_code')} ORDER BY v.end_date DESC",
-        [p.from, p.to, _like(p)],
+        "SELECT v.id,e.name,v.currency_code cur,v.start_date,v.end_date,sgn.sg*v.earned earned,sgn.sg*v.advance_deducted advance_deducted,sgn.sg*v.net net FROM payroll_entries v JOIN employees e ON e.id=v.employee_id ${_signed('v', 'payroll', 'end_date')} WHERE e.name LIKE ?${_cur(p, 'v.currency_code')} ORDER BY v.end_date DESC",
+        [..._signedArgs(p), _like(p)],
       );
       return RData(
         ['العامل', 'الفترة', 'العملة', 'المستحق', 'السلف المخصومة', 'الصافي'],
@@ -963,8 +985,8 @@ final reportDefs2 = <RDef>[
     'تشغيلية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT r.id,r.date,e.name en,COALESCE(c.name,'نقدي') party,r.site,r.hours,r.hour_rate,r.currency_code cur,r.total,r.paid FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id WHERE r.status='posted' AND r.date BETWEEN ? AND ? AND COALESCE(c.name,'نقدي') LIKE ?${_cur(p, 'r.currency_code')} ORDER BY r.date DESC",
-        [p.from, p.to, _like(p)],
+        "SELECT r.id,r.date,e.name en,COALESCE(c.name,'نقدي') party,r.site,sgn.sg*r.hours hours,r.hour_rate,r.currency_code cur,sgn.sg*r.total total,sgn.sg*r.paid paid FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id ${_signed('r', 'rental', 'date')} WHERE COALESCE(c.name,'نقدي') LIKE ?${_cur(p, 'r.currency_code')} ORDER BY r.date DESC",
+        [..._signedArgs(p), _like(p)],
       );
       return RData(
         [
@@ -1016,8 +1038,8 @@ final reportDefs2 = <RDef>[
     'تشغيلية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT e.name,x.kind,x.currency_code cur,SUM(x.amount) amt,SUM(x.liters) lit FROM equipment_expenses x JOIN equipment e ON e.id=x.equipment_id WHERE x.status='posted' AND x.date BETWEEN ? AND ? AND e.name LIKE ?${_cur(p, 'x.currency_code')} GROUP BY e.id,x.kind,x.currency_code ORDER BY e.name",
-        [p.from, p.to, _like(p)],
+        "SELECT e.name,x.kind,x.currency_code cur,SUM(sgn.sg*x.amount) amt,SUM(sgn.sg*x.liters) lit FROM equipment_expenses x JOIN equipment e ON e.id=x.equipment_id ${_signed('x', 'equip_exp', 'date')} WHERE e.name LIKE ?${_cur(p, 'x.currency_code')} GROUP BY e.id,x.kind,x.currency_code ORDER BY e.name",
+        [..._signedArgs(p), _like(p)],
       );
       return RData(
         ['الآلية', 'النوع', 'العملة', 'المبلغ', 'الليترات'],

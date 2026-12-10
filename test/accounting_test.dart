@@ -496,4 +496,26 @@ void main() {
       expect(await sv.accounting.setting('closed_through'), '');
     },
   );
+
+  test('C08: a rental cancelled later stays in its own period', () async {
+    final eq = await id("SELECT id FROM equipment WHERE name='التركس'");
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    final r = await sv.equipment.addRental(
+      equipmentId: eq,
+      date: '2026-02-03',
+      contactId: cust,
+      hours: d('2'),
+      hourRate: d('20'),
+      currency: 'USD',
+      rate: r1,
+    );
+    await sv.equipment.cancelRental(r, 'x'); // reversal dated today
+    final def = [...reportDefs, ...reportDefs2].firstWhere((x) => x.id == 'rental_hours');
+    final feb = await def.build(sv, RParams(from: '2026-02-01', to: '2026-02-28'));
+    expect(feb.rows.length, 1);
+    final rev = await def.build(sv, RParams(from: today, to: today));
+    expect(rev.rows.single[7], fmtMoney(-d('40'), 'USD'));
+    final all = await def.build(sv, RParams(from: '2026-02-01', to: today));
+    expect(all.rows, isEmpty);
+  });
 }
