@@ -358,6 +358,7 @@ class AccountingService {
       throw AppException(
         'تم ترحيل هذا المستند محاسبياً مسبقاً ($sourceType/$sourceId)',
       );
+    await _guardCashOut(lines, date);
     var dr = 0, cr = 0;
     final rows = <(JLine, int)>[];
     // Foreign cash leaves the box at its CARRYING value; the difference to the
@@ -443,6 +444,48 @@ class AccountingService {
       );
     }
     return eid;
+  }
+
+  /// Negative STOCK is a business decision, negative CASH is not: money that is
+  /// not in the box cannot be paid out. Every credit on 1010 (also those that
+  /// carry an explicit base override, such as transfers) must find an active
+  /// box of the same currency with enough balance both at the entry date and
+  /// overall (a back-dated payment must not overdraw later balances).
+  Future<void> _guardCashOut(List<JLine> lines, String date) async {
+    final need = <int, int>{}; // cashbox -> amount leaving (orig)
+    final cur = <int, String>{};
+    for (final l in lines) {
+      if (l.isDebit || l.code != '1010' || l.amount <= 0) continue;
+      final cb = l.cashboxId;
+      if (cb == null) continue;
+      need[cb] = (need[cb] ?? 0) + l.amount;
+      cur[cb] = l.currency;
+    }
+    for (final e in need.entries) {
+      final b = await db.q1(
+        'SELECT name,currency_code,active FROM cashboxes WHERE id=?',
+        [e.key],
+      );
+      if (b == null) throw AppException('الصندوق غير موجود');
+      if (b['active'] != 1) {
+        throw AppException('الصندوق ${b['name']} غير مفعّل');
+      }
+      if (b['currency_code'] != cur[e.key]) {
+        throw AppException('عملة الصندوق ${b['name']} لا تطابق عملة العملية');
+      }
+      final acct = await accountId('1010');
+      final r = await db.q1(
+        'SELECT COALESCE(SUM(CASE WHEN e.date<=? THEN l.debit_orig-l.credit_orig ELSE 0 END),0) asof, COALESCE(SUM(l.debit_orig-l.credit_orig),0) total FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id=? AND l.cashbox_id=? AND l.currency_code=?',
+        [date, acct, e.key, cur[e.key]],
+      );
+      final asOf = r!['asof'] as int, total = r['total'] as int;
+      if (e.value > asOf || e.value > total) {
+        final h = asOf < total ? asOf : total;
+        throw AppException(
+          'رصيد الصندوق ${b['name']} لا يكفي: المتوفر ${Fx.money(h < 0 ? 0 : h)} ${cur[e.key]} والمطلوب ${Fx.money(e.value)}',
+        );
+      }
+    }
   }
 
   /// Reverse a posted source document's entry (mirror lines, kind='reversal').

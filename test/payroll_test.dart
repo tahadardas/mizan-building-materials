@@ -84,6 +84,16 @@ void main() {
         "INSERT INTO employees(code,name,pay_system,wage,currency_code,workdays_per_week,hours_per_day) VALUES('W8','عامل','weekly',?,'SYP',6,80000)",
         [d('600000')],
       );
+      // cash in the SYP box at 1 SYP = 0.0001 USD
+      await sv.treasury.create(
+        VoucherInput(
+          type: 'capital',
+          date: '2026-02-01',
+          cashboxId: sypBox,
+          amount: d('1000000'),
+          rate: Fx.parse('0.0001', Fx.rScale),
+        ),
+      );
       // advance of 100,000 SYP when 1 SYP = 0.0001 USD (book 10 USD)
       await sv.treasury.create(
         VoucherInput(

@@ -350,4 +350,80 @@ void main() {
       await expectBalanced();
     },
   );
+
+  // ---- V1.3.1 C06: cash carrying value and no negative cash ----
+  Future<int> acct(String c) async =>
+      (await db.q1(
+            'SELECT COALESCE(SUM(l.debit_base-l.credit_base),0) b FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.code=?',
+            [c],
+          ))!['b']
+          as int;
+
+  test('C01/C14 C06: full SYP box spent at a lower rate → book 0, fx loss 20', () async {
+    await sv.treasury.create(
+      VoucherInput(
+        type: 'capital',
+        date: '2026-02-01',
+        cashboxId: sypBox,
+        amount: d('1000000'),
+        rate: Fx.parse('0.0001', Fx.rScale),
+      ),
+    );
+    expect(await acct('1010'), d('100') + d('10000'));
+    await sv.treasury.create(
+      VoucherInput(
+        type: 'drawing',
+        date: '2026-02-05',
+        cashboxId: sypBox,
+        amount: d('1000000'),
+        rate: Fx.parse('0.00008', Fx.rScale),
+      ),
+    );
+    expect(await cash(sypBox), 0);
+    final book = await db.q1(
+      "SELECT COALESCE(SUM(l.debit_base-l.credit_base),0) b FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.code='1010' AND l.cashbox_id=?",
+      [sypBox],
+    );
+    expect(book!['b'], 0, reason: 'no book value may remain in an empty box');
+    expect(await acct('5500'), d('20'));
+    await expectBalanced();
+  });
+
+  test('C02 C06: spending more than the box holds is refused (also with override)', () async {
+    await sv.treasury.create(
+      VoucherInput(
+        type: 'capital',
+        date: '2026-02-01',
+        cashboxId: sypBox,
+        amount: d('1000'),
+        rate: Fx.parse('0.0001', Fx.rScale),
+      ),
+    );
+    await expectLater(
+      () => sv.treasury.create(
+        VoucherInput(
+          type: 'drawing',
+          date: '2026-02-02',
+          cashboxId: sypBox,
+          amount: d('1001'),
+          rate: Fx.parse('0.0001', Fx.rScale),
+        ),
+      ),
+      throwsA(isA<AppException>()),
+    );
+    // back-dated payment must not overdraw the box as of that date
+    await expectLater(
+      () => sv.treasury.create(
+        VoucherInput(
+          type: 'drawing',
+          date: '2026-01-15',
+          cashboxId: sypBox,
+          amount: d('10'),
+          rate: Fx.parse('0.0001', Fx.rScale),
+        ),
+      ),
+      throwsA(isA<AppException>()),
+    );
+    expect(await cash(sypBox), d('1000'));
+  });
 }

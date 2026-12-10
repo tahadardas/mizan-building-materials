@@ -587,7 +587,7 @@ class _S extends ConsumerState<InvoiceDialog> {
     final trips = await ref
         .read(servicesProvider)
         .equipment
-        .selectableTrips(equipId!, cur, date.text, forInvoiceId: id);
+        .selectableTrips(equipId!, cur, date.text, forInvoiceId: widget.editId);
     if (!mounted) return;
     if (trips.isEmpty) {
       toast(context, 'لا توجد نقلات واردة غير مرتبطة بهذه الآلية', error: true);

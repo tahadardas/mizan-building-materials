@@ -136,7 +136,7 @@ class EquipmentService {
     int qtyInvoiced,
     int billQty,
   ) {
-    if (qtyReceived <= 0) return billQty > 0 ? tripTotal : 0;
+    if (qtyReceived <= 0) return qtyInvoiced > 0 ? 0 : tripTotal;
     final done = Fx.mulDiv(tripTotal, qtyInvoiced, qtyReceived);
     if (qtyInvoiced + billQty >= qtyReceived) return tripTotal - done;
     return Fx.mulDiv(tripTotal, qtyInvoiced + billQty, qtyReceived) - done;
