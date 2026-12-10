@@ -458,4 +458,16 @@ void main() {
     expect(all.rows, isEmpty);
     expect(await acct('4100'), 0);
   });
+
+  test('C09 period close: negative stock without a layer is a hard stop', () async {
+    await db.upd(
+      'INSERT INTO stock_balances(product_id,qty,value_base) VALUES(?,?,0) ON CONFLICT(product_id) DO UPDATE SET qty=excluded.qty',
+      [sand, -d('3')],
+    );
+    await expectLater(
+      () => sv.accounting.closePeriod('2026-03-01'),
+      throwsA(isA<AppException>()),
+    );
+    expect(await sv.accounting.setting('closed_through'), '');
+  });
 }

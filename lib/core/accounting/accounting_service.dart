@@ -205,12 +205,40 @@ class AccountingService {
         'قيمة المخزون لا تطابق الحساب 1100؛ شغّل فحص سلامة النظام قبل الإغلاق',
       );
     }
+    // Both directions: open layer quantity must equal max(0, -stock) for every
+    // product (a negative balance without a layer is as wrong as a layer
+    // larger than the negative balance). Products with movements AFTER the
+    // closing date cannot be judged from today's balances and are skipped.
     final badLayers = await db.scalarInt(
-      "SELECT COUNT(*) FROM (SELECT l.product_id, SUM(l.remaining_negative_qty) q FROM negative_stock_layers l WHERE l.status IN ('open','partial') GROUP BY l.product_id) x LEFT JOIN stock_balances b ON b.product_id=x.product_id WHERE x.q > MAX(0,-COALESCE(b.qty,0))",
+      """SELECT COUNT(*) FROM products p
+         LEFT JOIN stock_balances b ON b.product_id=p.id
+         LEFT JOIN (SELECT product_id, SUM(remaining_negative_qty) q FROM negative_stock_layers WHERE status IN ('open','partial') GROUP BY product_id) x ON x.product_id=p.id
+         WHERE COALESCE(x.q,0) <> MAX(0,-COALESCE(b.qty,0))
+           AND NOT EXISTS(SELECT 1 FROM inventory_movements m WHERE m.product_id=p.id AND m.date>?)""",
+      [through],
     );
     if (badLayers > 0) {
       throw AppException(
-        'طبقات سالبة غير مطابقة للكميات في $badLayers مادة؛ شغّل فحص سلامة النظام',
+        'كميات الطبقات السالبة لا تطابق الأرصدة السالبة في $badLayers مادة؛ شغّل فحص سلامة النظام',
+      );
+    }
+    // unbilled receipts (as of the closing date) must equal GRNI 2150
+    final grniRow = await db.q1(
+      "SELECT COALESCE(SUM(l.debit_base-l.credit_base),0) b FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE a.code='2150' AND e.date<=?",
+      [through],
+    );
+    final grniLedger = -(grniRow!['b'] as int);
+    final recvProv = await db.scalarInt(
+      "SELECT COALESCE(SUM(provisional_cost),0) FROM goods_receipts WHERE receipt_date<=? AND status<>'cancelled'",
+      [through],
+    );
+    final billedProv = await db.scalarInt(
+      "SELECT COALESCE(SUM(rb.provisional_cost),0) FROM receipt_billings rb JOIN invoices v ON v.id=rb.invoice_id JOIN goods_receipts g ON g.id=rb.receipt_id WHERE rb.status='active' AND v.date<=? AND g.receipt_date<=?",
+      [through, through],
+    );
+    if (grniLedger != recvProv - billedProv) {
+      throw AppException(
+        'الاستلامات غير المفوترة (${Fx.money(recvProv - billedProv)}) لا تطابق الحساب 2150 (${Fx.money(grniLedger)}) حتى $through؛ شغّل فحص سلامة النظام',
       );
     }
     final o = await openBalances(through);
