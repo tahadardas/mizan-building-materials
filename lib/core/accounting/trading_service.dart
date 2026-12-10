@@ -1300,6 +1300,17 @@ class TradingService {
           );
         final today =
             reverseDate ?? DateTime.now().toIso8601String().substring(0, 10);
+        // pre-GRNI invoices replaced the cost of received trips; undoing them
+        // would put goods back at zero cost with nothing owed to anyone.
+        final legacy = await db.scalarInt(
+          "SELECT COUNT(*) FROM equipment_trips WHERE purchase_invoice_id=? AND stock_state='replaced'",
+          [id],
+        );
+        if (legacy > 0) {
+          throw AppException(
+            'لا يمكن إلغاء فاتورة قديمة حلّت محل نقلات مستلمة. استخدم مرتجع شراء أو مستند تصحيح.',
+          );
+        }
         await _guardCostDependencies(id, h['doc_type'] as String);
         if (h['doc_type'] == 'purchase')
           await neg.guardReceiptCancel('invoice', id);
@@ -1321,29 +1332,6 @@ class TradingService {
           id,
           reverseDate ?? DateTime.now().toIso8601String().substring(0, 10),
         );
-        for (final t in await db.q(
-          "SELECT * FROM equipment_trips WHERE purchase_invoice_id=? AND stock_state='replaced'",
-          [id],
-        )) {
-          final tid = t['id'] as int;
-          await inv.move(
-            productId: t['product_id'] as int,
-            date:
-                reverseDate ??
-                DateTime.now().toIso8601String().substring(0, 10),
-            type: 'purchase',
-            qtyBase: t['qty_actual'] as int,
-            valueBase: 0,
-            sourceType: 'trip_rerec',
-            sourceId: id,
-            docNo: 'نقلة-$tid',
-            notes: 'إعادة استلام بعد إلغاء فاتورة الشراء',
-          );
-          await db.upd(
-            "UPDATE equipment_trips SET stock_state='received' WHERE id=?",
-            [tid],
-          );
-        }
       }
       await db.upd(
         'UPDATE equipment_trips SET purchase_invoice_id=NULL WHERE purchase_invoice_id=?',

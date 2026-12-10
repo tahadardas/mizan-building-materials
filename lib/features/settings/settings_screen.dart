@@ -364,7 +364,7 @@ class _SS extends ConsumerState<_System> {
   }
 
   Future<void> _resolve(DRow e) async {
-    final c = TextEditingController();
+    final c = TextEditingController(), doc = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (dc) => AlertDialog(
@@ -384,6 +384,12 @@ class _SS extends ConsumerState<_System> {
                   labelText: 'ما الذي تمت مراجعته/معالجته؟ (إلزامي)',
                 ),
               ),
+              TextField(
+                controller: doc,
+                decoration: const InputDecoration(
+                  labelText: 'رقم مستند التصحيح (للمعالجة النهائية)',
+                ),
+              ),
               const SizedBox(height: 6),
               const Text(
                 'هذا الإجراء يوثّق المراجعة فقط ولا ينشئ قيوداً؛ التصحيح يتم بمستند مرتجع أو جرد معتمد.',
@@ -394,8 +400,12 @@ class _SS extends ConsumerState<_System> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dc, false),
+            onPressed: () => Navigator.pop(dc),
             child: const Text('إلغاء'),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(dc, false),
+            child: const Text('تمت المراجعة فقط'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dc, true),
@@ -404,12 +414,16 @@ class _SS extends ConsumerState<_System> {
         ],
       ),
     );
-    if (ok != true || !mounted) return;
+    if (ok == null || !mounted) return;
     await guard(context, () async {
-      await ref
-          .read(servicesProvider)
-          .integrity
-          .resolveException(e['id'] as int, c.text);
+      final integrity = ref.read(servicesProvider).integrity;
+      ok
+          ? await integrity.resolveException(
+              e['id'] as int,
+              c.text,
+              docRef: doc.text,
+            )
+          : await integrity.reviewException(e['id'] as int, c.text);
       await _loadExceptions();
     }, ok: 'تم توثيق المعالجة');
   }

@@ -755,4 +755,54 @@ void main() {
     expect(now.negProducts, 0);
     expect(now.unbilled, 0);
   });
+
+  test('D10: an exception is resolved only when its check passes', () async {
+    await db.customStatement(
+      'CREATE TABLE IF NOT EXISTS migration_exceptions (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ref TEXT, detail TEXT, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT \'open\', resolution TEXT, resolved_by INTEGER, resolved_at TEXT)',
+    );
+    final e = await db.ins(
+      "INSERT INTO migration_exceptions(kind,ref,detail,created_at) VALUES('negative_without_layer','product:$sand','x','2026-01-01')",
+    );
+    await db.upd(
+      'INSERT INTO stock_balances(product_id,qty,value_base) VALUES(?,?,0) ON CONFLICT(product_id) DO UPDATE SET qty=excluded.qty',
+      [sand, -d('3')],
+    );
+    await expectLater(
+      () => sv.integrity.resolveException(e, 'تم', docRef: 'جرد 1'),
+      throwsA(isA<AppException>()),
+    );
+    await sv.integrity.reviewException(e, 'قيد المتابعة');
+    expect((await sv.integrity.openExceptions()).single['status'], 'reviewed');
+    await db.upd('UPDATE stock_balances SET qty=0 WHERE product_id=?', [sand]);
+    await expectLater(
+      () => sv.integrity.resolveException(e, 'تم'),
+      throwsA(isA<AppException>()),
+    );
+    await sv.integrity.resolveException(e, 'تم', docRef: 'جرد 1');
+    expect(await sv.integrity.openExceptions(), isEmpty);
+  });
+
+  test('D10: a legacy invoice that replaced trips cannot be cancelled', () async {
+    final inv = await sv.trading.saveAndPost(
+      purchase(sand, m3, '10', '8', paid: '80'),
+    );
+    final tr = await id("SELECT id FROM equipment WHERE name='التريلا'");
+    final t = await sv.equipment.addTrip(
+      equipmentId: tr,
+      date: '2026-02-03',
+      kind: 'inbound',
+      productId: sand,
+      qtyActual: d('10'),
+    );
+    await db.upd(
+      "UPDATE equipment_trips SET stock_state='replaced', purchase_invoice_id=? WHERE id=?",
+      [inv, t],
+    );
+    await expectLater(
+      () => sv.trading.cancel(inv, 'x'),
+      throwsA(isA<AppException>()),
+    );
+    final st = await db.q1('SELECT status FROM invoices WHERE id=?', [inv]);
+    expect(st!['status'], 'posted');
+  });
 }

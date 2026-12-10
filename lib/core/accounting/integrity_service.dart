@@ -210,7 +210,7 @@ class IntegrityService {
             ) >
             0
         ? await db.q(
-            "SELECT ref,detail FROM migration_exceptions WHERE status='open' ORDER BY id LIMIT 12",
+            "SELECT ref,detail FROM migration_exceptions WHERE status<>'resolved' ORDER BY id LIMIT 12",
           )
         : <DRow>[];
     add('استثناءات الترحيل التاريخي', [
@@ -219,34 +219,108 @@ class IntegrityService {
     return out;
   }
 
-  /// Open legacy/migration exceptions (for the system-integrity screen).
+  /// Unresolved legacy/migration exceptions (open or reviewed).
   Future<List<DRow>> openExceptions() => db.q(
-    "SELECT id,kind,ref,detail,created_at FROM migration_exceptions WHERE status='open' ORDER BY id",
+    "SELECT id,kind,ref,detail,status,resolution,created_at FROM migration_exceptions WHERE status<>'resolved' ORDER BY id",
   );
 
-  /// A manager acknowledges / resolves an exception. Never posts anything:
-  /// corrections are made through normal documents, this only records that the
-  /// case was reviewed, by whom and why (audited).
-  Future<void> resolveException(int id, String note) async {
+  /// Records that a manager looked at the case. It stays unresolved.
+  Future<void> reviewException(int id, String note) =>
+      _setException(id, 'reviewed', note, null);
+
+  /// Resolved only with the correcting document and after the related check
+  /// passes. Never posts anything: corrections are normal documents.
+  Future<void> resolveException(int id, String note, {String docRef = ''}) =>
+      _setException(id, 'resolved', note, docRef.trim());
+
+  Future<void> _setException(
+    int id,
+    String status,
+    String note,
+    String? docRef,
+  ) async {
     acc.session().need('period.close');
     if (note.trim().isEmpty) throw AppException('اكتب سبب/وصف المعالجة');
     await db.transaction(() async {
       final e = await db.q1('SELECT * FROM migration_exceptions WHERE id=?', [
         id,
       ]);
-      if (e == null || e['status'] != 'open') {
+      if (e == null || e['status'] == 'resolved') {
         throw AppException('الاستثناء غير موجود أو معالَج مسبقاً');
       }
+      if (status == 'resolved') {
+        final kind = e['kind'] as String;
+        // database-level checks need no document; data cases do
+        if (kind != 'foreign_key' &&
+            kind != 'integrity_check' &&
+            docRef!.isEmpty) {
+          throw AppException('أدخل رقم مستند التصحيح');
+        }
+        final problem = await _exceptionProblem(kind, '${e['ref']}');
+        if (problem != null) {
+          throw AppException('لا يمكن اعتبار الحالة معالَجة: $problem');
+        }
+      }
+      final text = docRef == null || docRef.isEmpty
+          ? note.trim()
+          : '${note.trim()} — المستند: $docRef';
       await db.upd(
-        "UPDATE migration_exceptions SET status='resolved', resolution=?, resolved_by=?, resolved_at=? WHERE id=?",
-        [note.trim(), acc.userId, DateTime.now().toIso8601String(), id],
+        'UPDATE migration_exceptions SET status=?, resolution=?, resolved_by=?, resolved_at=? WHERE id=?',
+        [status, text, acc.userId, DateTime.now().toIso8601String(), id],
       );
       await acc.audit(
-        'resolve',
+        status == 'resolved' ? 'resolve' : 'review',
         'migration_exception',
         id,
-        newData: {'note': note.trim(), 'kind': e['kind'], 'ref': e['ref']},
+        newData: {'note': text, 'kind': e['kind'], 'ref': e['ref']},
       );
     });
+  }
+
+  /// Why the case behind an exception is still open (null = check passes).
+  Future<String?> _exceptionProblem(String kind, String ref) async {
+    final n = int.tryParse(ref.split(':').last);
+    Future<bool> none(String sql, [List<Object?> a = const []]) async =>
+        (await db.q(sql, a)).isEmpty;
+    switch (kind) {
+      case 'foreign_key':
+        return await none('PRAGMA foreign_key_check')
+            ? null
+            : 'ما زالت هناك مفاتيح خارجية مكسورة';
+      case 'integrity_check':
+        final r = await db.q('PRAGMA integrity_check');
+        return r.length == 1 && r.first.values.first == 'ok'
+            ? null
+            : 'فحص قاعدة البيانات ما زال يفشل';
+      case 'negative_without_layer':
+        return await none(
+              "SELECT 1 FROM stock_balances b WHERE b.product_id=? AND MAX(0,-b.qty)<>(SELECT COALESCE(SUM(remaining_negative_qty),0) FROM negative_stock_layers l WHERE l.product_id=b.product_id AND l.status IN ('open','partial'))",
+              [n],
+            )
+            ? null
+            : 'الرصيد السالب لا يطابق الطبقات المفتوحة';
+      case 'zero_qty_with_value':
+      case 'balance_ledger_mismatch':
+        return await none(
+              'SELECT 1 FROM products p LEFT JOIN stock_balances b ON b.product_id=p.id LEFT JOIN (SELECT product_id, SUM(qty_base) q, SUM(value_base) v FROM inventory_movements GROUP BY product_id) m ON m.product_id=p.id WHERE p.id=? AND (COALESCE(b.qty,0)<>COALESCE(m.q,0) OR COALESCE(b.value_base,0)<>COALESCE(m.v,0) OR (COALESCE(b.qty,0)=0 AND COALESCE(b.value_base,0)<>0))',
+              [n],
+            )
+            ? null
+            : 'رصيد المادة ما زال غير مطابق';
+      case 'legacy_trip_zero_cost':
+        return await none(
+              "SELECT 1 FROM equipment_trips t WHERE t.id=? AND t.stock_state='received' AND NOT EXISTS(SELECT 1 FROM goods_receipts g WHERE g.trip_id=t.id)",
+              [n],
+            )
+            ? null
+            : 'النقلة ما زالت بلا استلام مقوَّم';
+      default:
+        // unmapped_sale_item, item_cost, partial_billing_before_v7: the whole
+        // integrity report must be clean apart from the exceptions themselves.
+        final bad = (await run()).where(
+          (c) => !c.ok && c.title != 'استثناءات الترحيل التاريخي',
+        );
+        return bad.isEmpty ? null : bad.first.title;
+    }
   }
 }
