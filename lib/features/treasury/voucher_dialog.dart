@@ -205,6 +205,16 @@ class _S extends ConsumerState<VoucherDialog> {
       ).replaceAll(',', '');
       direction = (o['direction'] as int?) ?? 1;
       desc.text = (o['description'] as String?) ?? '';
+      // a prepayment leaves the party in credit: keep the switch on, otherwise
+      // saving the edit would demand an existing debt
+      if (isDebt && contactId != null) {
+        final b = await sv.accounting.partyBalance(
+          type == 'receipt' ? '1200' : '2100',
+          contactId!,
+          debtCur,
+        );
+        prepay = type == 'receipt' ? b < 0 : b > 0;
+      }
       await _hint();
     }
     if (mounted) setState(() => loading = false);

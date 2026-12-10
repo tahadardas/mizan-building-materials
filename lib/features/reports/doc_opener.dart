@@ -11,6 +11,7 @@ import '../../core/widgets/doc_preview.dart';
 import '../../core/widgets/fields.dart';
 import '../sales/invoice_dialog.dart';
 import '../sales/invoice_doc.dart';
+import '../treasury/voucher_dialog.dart';
 
 const _labels = {
   'date': 'التاريخ',
@@ -134,6 +135,15 @@ Future<bool> openDocument(
     }
     final id = int.parse(parts[1]);
     if (!context.mounted) return changed;
+    // a posted voucher opens as the real (editable) voucher form
+    final type = parts[0] == 'voucher'
+        ? await _editableVoucher(wref, id)
+        : null;
+    if (!context.mounted) return changed;
+    if (type != null) {
+      return await showVoucherDialog(context, type, editId: id) == true ||
+          changed;
+    }
     final res = await _show(context, wref, parts[0], id);
     if (res is _Go) {
       cur = res.ref;
@@ -142,6 +152,22 @@ Future<bool> openDocument(
       return res == true || changed;
     }
   }
+}
+
+/// Voucher type when the current user may edit voucher [id], else null (the
+/// read-only viewer is shown: cancelled, closing adjustment or no permission).
+Future<String?> _editableVoucher(WidgetRef w, int id) async {
+  final sv = w.read(servicesProvider);
+  final v = await sv.db.q1(
+    "SELECT voucher_type FROM vouchers WHERE id=? AND status='posted' AND id NOT IN (SELECT adjustment_voucher_id FROM cash_closings WHERE status='active' AND adjustment_voucher_id IS NOT NULL)",
+    [id],
+  );
+  final type = v?['voucher_type'] as String?;
+  final s = sv.session;
+  if (type == null || s == null) return null;
+  return s.allows('treasury:cancel') && s.allows('treasury.$type')
+      ? type
+      : null;
 }
 
 String _live(String kind) => switch (kind) {
