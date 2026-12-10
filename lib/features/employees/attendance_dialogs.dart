@@ -241,11 +241,12 @@ class _S extends ConsumerState<AttendanceSheet> {
         gap(6),
         Row(
           children: [
-            const Text(
-              'الأيام الغائبة لا تُحتسب لها ساعات إضافية أو تأخير (منعاً لتكرار الخصم).',
-              style: TextStyle(color: C.muted, fontSize: 12),
+            const Expanded(
+              child: Text(
+                'الأيام الغائبة لا تُحتسب لها ساعات إضافية أو تأخير (منعاً لتكرار الخصم).',
+                style: TextStyle(color: C.muted, fontSize: 12),
+              ),
             ),
-            const Spacer(),
             OutlinedButton(
               onPressed: () => Navigator.maybePop(context),
               child: const Text('إغلاق'),

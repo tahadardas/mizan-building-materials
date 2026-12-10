@@ -142,34 +142,42 @@ class NegativeStockService {
       }
     }
     // Each settlement above already recorded its OWN cost_diff and cost
-    // adjustment, so opposite per-layer differences are never lost. Only the
-    // net ledger effect is zero here, hence no journal entry / value move.
-    if (diffSum == 0) return;
-    // value-only movement (reprices the negative quantity to the actual cost)
-    await inv.adjustValue(
-      productId: productId,
-      date: date,
-      delta: -diffSum,
-      sourceType: 'neg_settle',
-      sourceId: rows.first.$1,
-      docNo: docNo,
-      notes: 'تسوية تكلفة مخزون سالب',
-    );
+    // adjustment. Opposite differences may net to zero: no stock value moves
+    // then, but the entry is still posted (both sides shown) so every
+    // settlement stays traceable to the ledger.
+    if (rows.every((r) => r.$2 == 0)) return;
+    if (diffSum != 0) {
+      // value-only movement (reprices the negative quantity to actual cost)
+      await inv.adjustValue(
+        productId: productId,
+        date: date,
+        delta: -diffSum,
+        sourceType: 'neg_settle',
+        sourceId: rows.first.$1,
+        docNo: docNo,
+        notes: 'تسوية تكلفة مخزون سالب',
+      );
+    }
     final base = await acc.baseCurrency();
-    final amt = diffSum.abs();
+    List<JLine> pair(int diff) => diff > 0
+        ? [
+            JLine.dr('5100', diff, currency: base),
+            JLine.cr('1100', diff, currency: base),
+          ]
+        : [
+            JLine.dr('1100', -diff, currency: base),
+            JLine.cr('5100', -diff, currency: base),
+          ];
     final jid = await acc.post(
       date: date,
       sourceType: 'neg_settle',
       sourceId: rows.first.$1,
       description: 'تسوية تكلفة مخزون سالب ${docNo ?? ''}',
-      lines: diffSum > 0
-          ? [
-              JLine.dr('5100', amt, currency: base),
-              JLine.cr('1100', amt, currency: base),
-            ]
+      lines: diffSum != 0
+          ? pair(diffSum)
           : [
-              JLine.dr('1100', amt, currency: base),
-              JLine.cr('5100', amt, currency: base),
+              for (final r in rows)
+                if (r.$2 != 0) ...pair(r.$2),
             ],
     );
     for (final r in rows) {

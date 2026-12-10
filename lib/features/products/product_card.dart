@@ -1,3 +1,4 @@
+import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -455,11 +456,11 @@ class _S extends ConsumerState<ProductCard>
     },
   );
 
-  Widget _moves() => AsyncBox<List<DRow>>(
-    future: ref.read(servicesProvider).db.q(
-      "SELECT date,type,qty_base,unit_cost_base,value_base,doc_no,notes FROM inventory_movements WHERE product_id=? ORDER BY id DESC LIMIT 500",
-      [widget.id],
-    ),
+  Widget _moves() => PagedBox(
+    query: ref.read(servicesProvider).db.q,
+    sql:
+        "SELECT date,type,qty_base,unit_cost_base,value_base,doc_no,notes FROM inventory_movements WHERE product_id=? ORDER BY id DESC",
+    args: [widget.id],
     builder: (_, rows) {
       final s = ref.read(sessionProvider)!;
       return Padding(
@@ -494,11 +495,11 @@ class _S extends ConsumerState<ProductCard>
       }[t] ??
       t;
 
-  Widget _docs() => AsyncBox<List<DRow>>(
-    future: ref.read(servicesProvider).db.q(
-      "SELECT v.date,v.doc_type,v.fiscal_year,v.number,v.currency_code cur,v.status,i.qty,i.unit_price,i.line_total,u.name unit,c.name party FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN units u ON u.id=i.unit_id LEFT JOIN contacts c ON c.id=v.contact_id WHERE i.product_id=? AND (? OR v.doc_type NOT IN ('purchase','purchase_return')) ORDER BY v.date DESC, v.id DESC LIMIT 500",
-      [widget.id, ref.read(sessionProvider).allows('cost.view') ? 1 : 0],
-    ),
+  Widget _docs() => PagedBox(
+    query: ref.read(servicesProvider).db.q,
+    sql:
+        "SELECT v.date,v.doc_type,v.fiscal_year,v.number,v.currency_code cur,v.status,i.qty,i.unit_price,i.line_total,u.name unit,c.name party FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN units u ON u.id=i.unit_id LEFT JOIN contacts c ON c.id=v.contact_id WHERE i.product_id=? AND (? OR v.doc_type NOT IN ('purchase','purchase_return')) ORDER BY v.date DESC, v.id DESC",
+    args: [widget.id, ref.read(sessionProvider).allows('cost.view') ? 1 : 0],
     builder: (_, rows) => Padding(
       padding: const EdgeInsets.all(10),
       child: DataGrid(

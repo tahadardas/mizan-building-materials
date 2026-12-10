@@ -48,7 +48,7 @@ class DashboardScreen extends ConsumerWidget {
       'SELECT COUNT(*) FROM employees WHERE active=1',
     );
     final low = await db.q(
-      "SELECT p.name,u.name unit,COALESCE(b.qty,0) qty,p.min_stock FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 AND p.min_stock>0 AND COALESCE(b.qty,0)<=p.min_stock ORDER BY qty LIMIT 50",
+      "SELECT p.name,u.name unit,COALESCE(b.qty,0) qty,p.min_stock FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 AND p.min_stock>0 AND COALESCE(b.qty,0)<=p.min_stock ORDER BY qty",
     );
     final stock = await db.q(
       "SELECT p.name,u.name unit,COALESCE(b.qty,0) qty FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 ORDER BY p.code",

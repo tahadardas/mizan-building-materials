@@ -1,3 +1,4 @@
+import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
@@ -210,18 +211,12 @@ class _Currencies extends ConsumerStatefulWidget {
 }
 
 class _CuS extends ConsumerState<_Currencies> {
-  late Future<List<DRow>> f;
+  int stamp = 0;
 
   @override
   void initState() {
     super.initState();
-    f = _load();
   }
-
-  Future<List<DRow>> _load() => ref
-      .read(servicesProvider)
-      .db
-      .q('SELECT * FROM exchange_rates ORDER BY date DESC,id DESC LIMIT 200');
 
   Future<void> _add() async {
     final sv = ref.read(servicesProvider);
@@ -263,7 +258,7 @@ class _CuS extends ConsumerState<_Currencies> {
         );
       },
     );
-    if (ok) setState(() => f = _load());
+    if (ok) setState(() => stamp++);
   }
 
   @override
@@ -310,8 +305,10 @@ class _CuS extends ConsumerState<_Currencies> {
               ],
             ),
             Expanded(
-              child: AsyncBox<List<DRow>>(
-                future: f,
+              child: PagedBox(
+                query: ref.read(servicesProvider).db.q,
+                sql: 'SELECT * FROM exchange_rates ORDER BY date DESC,id DESC',
+                stamp: stamp,
                 builder: (_, rows) => DataGrid(
                   cols: [
                     const Col('التاريخ', 'date'),
@@ -566,13 +563,10 @@ class _SS extends ConsumerState<_System> {
 class _Audit extends ConsumerWidget {
   const _Audit();
   @override
-  Widget build(BuildContext context, WidgetRef ref) => AsyncBox<List<DRow>>(
-    future: ref
-        .read(servicesProvider)
-        .db
-        .q(
-          'SELECT a.*, u.username FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 500',
-        ),
+  Widget build(BuildContext context, WidgetRef ref) => PagedBox(
+    query: ref.read(servicesProvider).db.q,
+    sql:
+        'SELECT a.*, u.username FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC',
     builder: (ctx, raw) {
       final rows = auditRows(raw);
       return DataGrid(

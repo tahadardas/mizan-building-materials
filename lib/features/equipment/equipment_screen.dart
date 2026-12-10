@@ -1,3 +1,4 @@
+import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
@@ -23,7 +24,7 @@ class EquipmentScreen extends ConsumerWidget {
           title: 'نقلة جديدة',
           add: showTripDialog,
           sql:
-              "SELECT t.*, e.name ename, p.name pname, COALESCE(i.fiscal_year||'-'||i.number, s.fiscal_year||'-'||s.number,'') inv FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products p ON p.id=t.product_id LEFT JOIN invoices i ON i.id=t.purchase_invoice_id LEFT JOIN invoices s ON s.id=t.sale_invoice_id ORDER BY t.date DESC,t.id DESC LIMIT 500",
+              "SELECT t.*, e.name ename, p.name pname, COALESCE(i.fiscal_year||'-'||i.number, s.fiscal_year||'-'||s.number,'') inv FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products p ON p.id=t.product_id LEFT JOIN invoices i ON i.id=t.purchase_invoice_id LEFT JOIN invoices s ON s.id=t.sale_invoice_id ORDER BY t.date DESC,t.id DESC",
           cols: [
             const Col('التاريخ', 'date'),
             const Col('الآلية', 'ename'),
@@ -55,7 +56,7 @@ class EquipmentScreen extends ConsumerWidget {
           title: 'تسجيل ساعات',
           add: showHoursDialog,
           sql:
-              'SELECT h.*, e.name ename FROM equipment_hours h JOIN equipment e ON e.id=h.equipment_id ORDER BY h.date DESC,h.id DESC LIMIT 500',
+              'SELECT h.*, e.name ename FROM equipment_hours h JOIN equipment e ON e.id=h.equipment_id ORDER BY h.date DESC,h.id DESC',
           cols: const [
             Col('التاريخ', 'date'),
             Col('الآلية', 'ename'),
@@ -72,7 +73,7 @@ class EquipmentScreen extends ConsumerWidget {
           add: showEquipExpenseDialog,
           cancelType: 'exp',
           sql:
-              "SELECT x.*, e.name ename, c.name party FROM equipment_expenses x JOIN equipment e ON e.id=x.equipment_id LEFT JOIN contacts c ON c.id=x.contact_id ORDER BY x.date DESC,x.id DESC LIMIT 500",
+              "SELECT x.*, e.name ename, c.name party FROM equipment_expenses x JOIN equipment e ON e.id=x.equipment_id LEFT JOIN contacts c ON c.id=x.contact_id ORDER BY x.date DESC,x.id DESC",
           cols: [
             Col('الرقم', 'number', fmt: docNo),
             const Col('التاريخ', 'date'),
@@ -116,7 +117,7 @@ class EquipmentScreen extends ConsumerWidget {
           add: showRentalDialog,
           cancelType: 'rental',
           sql:
-              "SELECT r.*, e.name ename, c.name party FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id ORDER BY r.date DESC,r.id DESC LIMIT 500",
+              "SELECT r.*, e.name ename, c.name party FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id ORDER BY r.date DESC,r.id DESC",
           cols: [
             Col('الرقم', 'number', fmt: docNo),
             const Col('التاريخ', 'date'),
@@ -214,16 +215,9 @@ class _List extends ConsumerStatefulWidget {
 }
 
 class _LS extends ConsumerState<_List> {
-  late Future<List<DRow>> f;
+  int stamp = 0;
 
-  @override
-  void initState() {
-    super.initState();
-    f = ref.read(servicesProvider).db.q(widget.sql);
-  }
-
-  void reload() =>
-      setState(() => f = ref.read(servicesProvider).db.q(widget.sql));
+  void reload() => setState(() => stamp++);
 
   @override
   Widget build(BuildContext context) {
@@ -248,8 +242,10 @@ class _LS extends ConsumerState<_List> {
         ),
         gap(),
         Expanded(
-          child: AsyncBox<List<DRow>>(
-            future: f,
+          child: PagedBox(
+            query: ref.read(servicesProvider).db.q,
+            sql: widget.sql,
+            stamp: stamp,
             builder: (_, rows) => DataGrid(
               onOpen: (r) async {
                 final k = switch ((widget.key as ValueKey?)?.value) {

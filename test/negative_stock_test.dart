@@ -617,4 +617,37 @@ void main() {
       await integrity();
     },
   );
+
+  test(
+    'A12: opposite settlements netting zero are still all recorded',
+    () async {
+      Future<int> sellEst(String est, String date) => sv.trading.saveAndPost(
+        InvoiceInput(
+          docType: 'sale',
+          date: date,
+          currency: 'USD',
+          cashboxId: usdBox,
+          paid: d('40'),
+          items: [
+            ItemInput(
+              productId: sand,
+              unitId: m3,
+              qty: d('2'),
+              unitPrice: d('20'),
+              estUnitCost: d(est),
+            ),
+          ],
+        ),
+      );
+      await allowNeg();
+      await sellEst('6', '2026-02-01');
+      await sellEst('10', '2026-02-02');
+      await buy(sand, m3, '4', '8', date: '2026-02-03');
+      final adj = await db.q('SELECT amount FROM cost_adjustments ORDER BY id');
+      expect(adj.map((r) => r['amount']).toList(), [d('4'), -d('4')]);
+      expect(await bal('5100'), d('32'));
+      expect(await stock(sand), 0);
+      await integrity();
+    },
+  );
 }

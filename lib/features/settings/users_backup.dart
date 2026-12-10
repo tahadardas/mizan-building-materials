@@ -438,66 +438,68 @@ class _BS extends ConsumerState<BackupTab> {
       children: [
         SizedBox(
           width: 400,
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'إعدادات النسخ الاحتياطي',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 16,
-                      color: C.primary,
+          child: SingleChildScrollView(
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'إعدادات النسخ الاحتياطي',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                        color: C.primary,
+                      ),
                     ),
-                  ),
-                  gap(),
-                  TF(
-                    dir,
-                    'مجلد النسخ (فارغ = الافتراضي)',
-                    suffix: IconButton(
-                      icon: const Icon(Icons.folder_open),
-                      onPressed: () async {
-                        final d = await FilePicker.getDirectoryPath();
-                        if (d != null) setState(() => dir.text = d);
-                      },
+                    gap(),
+                    TF(
+                      dir,
+                      'مجلد النسخ (فارغ = الافتراضي)',
+                      suffix: IconButton(
+                        icon: const Icon(Icons.folder_open),
+                        onPressed: () async {
+                          final d = await FilePicker.getDirectoryPath();
+                          if (d != null) setState(() => dir.text = d);
+                        },
+                      ),
                     ),
-                  ),
-                  gap(),
-                  TF(keep, 'عدد النسخ المحفوظة', num: true),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('نسخة تلقائية يومية'),
-                    value: daily,
-                    onChanged: (v) => setState(() => daily = v),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('نسخة عند الإغلاق (عند وجود تغييرات)'),
-                    value: onExit,
-                    onChanged: (v) => setState(() => onExit = v),
-                  ),
-                  FilledButton(
-                    onPressed: _saveSettings,
-                    child: const Text('حفظ الإعدادات'),
-                  ),
-                  gap(),
-                  OutlinedButton.icon(
-                    onPressed: busy ? null : _now,
-                    icon: const Icon(Icons.backup),
-                    label: const Text('نسخة احتياطية الآن'),
-                  ),
-                  gap(),
-                  Text(
-                    'آخر نسخة: ${last.isEmpty ? 'لا يوجد' : last.replaceFirst('T', ' ').substring(0, 16)}',
-                    style: const TextStyle(color: C.muted),
-                  ),
-                  const Text(
-                    'تُنشأ النسخ بآلية SQLite الآمنة (متوافقة مع WAL) وتُفحص سلامتها تلقائياً. اختر قرصاً خارجياً/USB كمجلد للنسخ لحماية أفضل.',
-                    style: TextStyle(color: C.muted, fontSize: 12),
-                  ),
-                ],
+                    gap(),
+                    TF(keep, 'عدد النسخ المحفوظة', num: true),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('نسخة تلقائية يومية'),
+                      value: daily,
+                      onChanged: (v) => setState(() => daily = v),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('نسخة عند الإغلاق (عند وجود تغييرات)'),
+                      value: onExit,
+                      onChanged: (v) => setState(() => onExit = v),
+                    ),
+                    FilledButton(
+                      onPressed: _saveSettings,
+                      child: const Text('حفظ الإعدادات'),
+                    ),
+                    gap(),
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : _now,
+                      icon: const Icon(Icons.backup),
+                      label: const Text('نسخة احتياطية الآن'),
+                    ),
+                    gap(),
+                    Text(
+                      'آخر نسخة: ${last.isEmpty ? 'لا يوجد' : last.replaceFirst('T', ' ').substring(0, 16)}',
+                      style: const TextStyle(color: C.muted),
+                    ),
+                    const Text(
+                      'تُنشأ النسخ بآلية SQLite الآمنة (متوافقة مع WAL) وتُفحص سلامتها تلقائياً. اختر قرصاً خارجياً/USB كمجلد للنسخ لحماية أفضل.',
+                      style: TextStyle(color: C.muted, fontSize: 12),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

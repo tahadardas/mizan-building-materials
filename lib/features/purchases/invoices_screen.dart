@@ -133,7 +133,10 @@ class _S extends ConsumerState<InvoicesScreen> {
               ),
           ],
         ),
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             SizedBox(
               width: 240,
@@ -148,11 +151,8 @@ class _S extends ConsumerState<InvoicesScreen> {
                 ),
               ),
             ),
-            gap(),
             SizedBox(width: 180, child: DateF(from, 'من', onChanged: reload)),
-            gap(),
             SizedBox(width: 180, child: DateF(to, 'إلى', onChanged: reload)),
-            gap(),
             SegmentedButton<String>(
               segments: const [
                 ButtonSegment(value: 'main', label: Text('الفواتير')),

@@ -108,11 +108,11 @@ Future<bool> showTripDialog(BuildContext context, {int? editId}) async {
   );
   final buys = await _opts(
     sv,
-    "SELECT id v, 'فاتورة شراء ' || fiscal_year || '-' || number || ' (' || date || ')' l FROM invoices WHERE doc_type='purchase' AND status<>'cancelled' ORDER BY id DESC LIMIT 200",
+    "SELECT id v, 'فاتورة شراء ' || fiscal_year || '-' || number || ' (' || date || ')' l FROM invoices WHERE doc_type='purchase' AND status<>'cancelled' ORDER BY id DESC",
   );
   final sells = await _opts(
     sv,
-    "SELECT id v, 'فاتورة بيع ' || fiscal_year || '-' || number || ' (' || date || ')' l FROM invoices WHERE doc_type='sale' AND status<>'cancelled' ORDER BY id DESC LIMIT 200",
+    "SELECT id v, 'فاتورة بيع ' || fiscal_year || '-' || number || ' (' || date || ')' l FROM invoices WHERE doc_type='sale' AND status<>'cancelled' ORDER BY id DESC",
   );
   final date = TextEditingController(text: today()),
       quarry = TextEditingController(),

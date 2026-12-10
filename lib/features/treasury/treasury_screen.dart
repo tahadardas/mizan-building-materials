@@ -114,7 +114,11 @@ class _MS extends ConsumerState<_Movements> {
       builder: (_, d) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          // wraps to a second line on narrow screens
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               for (final b in d.$1)
                 Padding(
@@ -157,7 +161,6 @@ class _MS extends ConsumerState<_Movements> {
                     ),
                   ),
                 ),
-              const Spacer(),
               if (s.allows('treasury.receipt') ||
                   s.allows('treasury.payment') ||
                   s.allows('treasury.expense')) ...[
@@ -170,7 +173,6 @@ class _MS extends ConsumerState<_Movements> {
                     icon: const Icon(Icons.south_west),
                     label: const Text('سند قبض'),
                   ),
-                gap(),
                 if (s.can('treasury.payment'))
                   FilledButton.icon(
                     onPressed: () async {
@@ -180,7 +182,6 @@ class _MS extends ConsumerState<_Movements> {
                     icon: const Icon(Icons.north_east),
                     label: const Text('سند صرف'),
                   ),
-                gap(),
                 OutlinedButton.icon(
                   onPressed: () async {
                     await showBatchVoucherDialog(context);
@@ -189,7 +190,6 @@ class _MS extends ConsumerState<_Movements> {
                   icon: const Icon(Icons.table_rows_outlined),
                   label: const Text('سند مجمّع'),
                 ),
-                gap(),
                 OutlinedButton(
                   onPressed: () async {
                     await showVoucherDialog(context, 'expense');
@@ -516,9 +516,11 @@ class _CS extends ConsumerState<_Closing> {
         children: [
           SizedBox(width: 170, child: DateF(date, 'تاريخ الإغلاق')),
           gap(),
-          const Text(
-            'قارن الرصيد الدفتري بالنقد الفعلي في الدرج ثم أغلق اليومية.',
-            style: TextStyle(color: C.muted),
+          const Expanded(
+            child: Text(
+              'قارن الرصيد الدفتري بالنقد الفعلي في الدرج ثم أغلق اليومية.',
+              style: TextStyle(color: C.muted),
+            ),
           ),
         ],
       ),

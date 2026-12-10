@@ -1,3 +1,4 @@
+import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
@@ -106,7 +107,7 @@ class _PS extends ConsumerState<_Payroll> {
       adv = TextEditingController();
   PayrollCalc? calc;
   DRow? e;
-  late Future<List<DRow>> list;
+  int listStamp = 0;
   bool busy = false;
 
   @override
@@ -124,15 +125,7 @@ class _PS extends ConsumerState<_Payroll> {
               () => emps = r.map((x) => Opt(x['id']!, '${x['name']}')).toList(),
             );
         });
-    list = _list();
   }
-
-  Future<List<DRow>> _list() => ref
-      .read(servicesProvider)
-      .db
-      .q(
-        "SELECT p.*, e.name FROM payroll_entries p JOIN employees e ON e.id=p.employee_id ORDER BY p.id DESC LIMIT 300",
-      );
 
   Future<void> _calc() async {
     if (emp == null) return;
@@ -177,7 +170,7 @@ class _PS extends ConsumerState<_Payroll> {
       busy = false;
       if (ok) {
         calc = null;
-        list = _list();
+        listStamp++;
       }
     });
     if (ok) ref.read(tickProvider.notifier).bump();
@@ -355,8 +348,11 @@ class _PS extends ConsumerState<_Payroll> {
         ),
         gap(12),
         Expanded(
-          child: AsyncBox<List<DRow>>(
-            future: list,
+          child: PagedBox(
+            query: ref.read(servicesProvider).db.q,
+            sql:
+                "SELECT p.*, e.name FROM payroll_entries p JOIN employees e ON e.id=p.employee_id ORDER BY p.id DESC",
+            stamp: listStamp,
             builder: (_, rows) => DataGrid(
               cols: [
                 Col('الرقم', 'number', fmt: docNo),
@@ -409,7 +405,7 @@ class _PS extends ConsumerState<_Payroll> {
                         ok: 'تم الإلغاء',
                       )) {
                         ref.read(tickProvider.notifier).bump();
-                        setState(() => list = _list());
+                        setState(() => listStamp++);
                       }
                     },
                     icon: Icons.block,
