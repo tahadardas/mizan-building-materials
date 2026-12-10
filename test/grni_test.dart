@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mizan/core/accounting/accounting_service.dart' show AppException;
 import 'package:mizan/core/accounting/equipment_service.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/core/fixed.dart';
@@ -348,5 +349,60 @@ void main() {
     expect(await bal('5600'), d('16'));
     expect((await sv_(sand)) + (await bal('5600')), d('80'));
     await integrity();
+  });
+
+  // ---- V1.3.1 C05: safe / refused cancellation ----
+  test('B07 C05: safe cancel uses the given reversal date everywhere', () async {
+    final t = await trip('10', date: '2026-02-01');
+    final i = await billTrips([t], '10', '8', date: '2026-02-10');
+    await sv.trading.cancel(i, 'test', reverseDate: '2026-02-20');
+    final bad = await sv.db.scalarInt(
+      "SELECT COUNT(*) FROM inventory_movements WHERE source_type='invoice' AND source_id=? AND type IN ('reversal','cost_adjustment') AND date<>'2026-02-10' AND date<>'2026-02-20'",
+      [i],
+    );
+    expect(bad, 0);
+    final adjDates = await sv.db.q(
+      "SELECT DISTINCT date FROM cost_adjustments WHERE source_type='invoice' AND source_id=?",
+      [i],
+    );
+    expect(adjDates.every((r) => r['date'] == '2026-02-10' || r['date'] == '2026-02-20'), isTrue);
+    expect(await bal('2150'), -d('50'));
+    expect(await sv_(sand), d('50'));
+    await integrity();
+  });
+
+  test('B08 C05: cancel refused when later sales were priced on the re-costed stock', () async {
+    final t = await trip('10', date: '2026-02-01');
+    final i = await billTrips([t], '10', '8', date: '2026-02-10');
+    await sell(sand, m3, '2', '20', date: '2026-02-12');
+    await expectLater(
+      () => sv.trading.cancel(i, 'x', reverseDate: '2026-02-20'),
+      throwsA(isA<AppException>()),
+    );
+    expect(await bal('2150'), 0, reason: 'nothing changed');
+  });
+
+  test('B08 C05: sale cancel refused after a later cost adjustment', () async {
+    final t = await trip('10', date: '2026-02-01');
+    final s1 = await sell(sand, m3, '5', '20', date: '2026-02-05');
+    await billTrips([t], '10', '8', date: '2026-02-10');
+    await expectLater(
+      () => sv.trading.cancel(s1, 'x', reverseDate: '2026-02-20'),
+      throwsA(isA<AppException>()),
+    );
+  });
+
+  test('B09 C05: a value-only movement is never reversed twice', () async {
+    final t = await trip('10', date: '2026-02-01');
+    final i = await billTrips([t], '10', '8', date: '2026-02-10');
+    await sv.db.transaction(() async {
+      await sv.inventory.reverseSource('invoice', i, '2026-02-11');
+    });
+    await expectLater(
+      () => sv.db.transaction(
+        () => sv.inventory.reverseSource('invoice', i, '2026-02-12'),
+      ),
+      throwsA(isA<AppException>()),
+    );
   });
 }

@@ -1082,6 +1082,40 @@ class TradingService {
   }
 
   /// Cancel a posted (or draft) document. Posted: reverses journal and stock.
+  /// Refuses a cancellation whose cost effects other documents depend on:
+  /// later cost adjustments on a sale's items, or sales priced after a
+  /// purchase invoice re-costed stock. The user is pointed to a return /
+  /// correcting document instead of a silent partial reversal.
+  Future<void> _guardCostDependencies(int id, String docType) async {
+    if (docType == 'sale') {
+      final net = await db.scalarInt(
+        "SELECT COALESCE(SUM(ca.amount),0) FROM cost_adjustments ca JOIN invoice_items ii ON ii.id=ca.invoice_item_id WHERE ii.invoice_id=? AND NOT (ca.source_type='invoice' AND ca.source_id=?)",
+        [id, id],
+      );
+      if (net != 0) {
+        throw AppException(
+          'لا يمكن إلغاء الفاتورة: عُدّلت تكلفة بنودها لاحقاً بتسوية تكلفة (نقلة أو مخزون سالب). أنشئ مرتجعاً أو مستند تصحيح.',
+        );
+      }
+    }
+    if (docType == 'purchase') {
+      for (final m in await db.q(
+        "SELECT product_id, MIN(id) first FROM inventory_movements WHERE source_type='invoice' AND source_id=? AND type='cost_adjustment' AND reverses_id IS NULL GROUP BY product_id",
+        [id],
+      )) {
+        final later = await db.scalarInt(
+          "SELECT COUNT(*) FROM inventory_movements WHERE product_id=? AND id>? AND qty_base<0 AND type<>'reversal' AND NOT (source_type='invoice' AND source_id=?)",
+          [m['product_id'], m['first'], id],
+        );
+        if (later > 0) {
+          throw AppException(
+            'لا يمكن إلغاء الفاتورة: توجد حركات صرف لاحقة سُعّرت على التكلفة بعد تسوية هذه الفاتورة. أنشئ مرتجع شراء أو مستند تصحيح.',
+          );
+        }
+      }
+    }
+  }
+
   Future<void> cancel(int id, String reason, {String? reverseDate}) async {
     final h = await db.q1('SELECT * FROM invoices WHERE id=?', [id]);
     if (h == null) throw AppException('الفاتورة غير موجودة');
@@ -1100,6 +1134,7 @@ class TradingService {
           );
         final today =
             reverseDate ?? DateTime.now().toIso8601String().substring(0, 10);
+        await _guardCostDependencies(id, h['doc_type'] as String);
         if (h['doc_type'] == 'purchase')
           await neg.guardReceiptCancel('invoice', id);
         if (h['doc_type'] == 'sale') await neg.onSaleCancel(id);
@@ -1115,9 +1150,10 @@ class TradingService {
       // Trips whose goods were replaced by this invoice are physically at the
       // center: receive them back into stock (provisional again).
       if (st == 'posted') {
+        // same accounting date as the journal/stock reversal above
         await goods.reverseBillings(
           id,
-          DateTime.now().toIso8601String().substring(0, 10),
+          reverseDate ?? DateTime.now().toIso8601String().substring(0, 10),
         );
         for (final t in await db.q(
           "SELECT * FROM equipment_trips WHERE purchase_invoice_id=? AND stock_state='replaced'",
@@ -1126,7 +1162,9 @@ class TradingService {
           final tid = t['id'] as int;
           await inv.move(
             productId: t['product_id'] as int,
-            date: DateTime.now().toIso8601String().substring(0, 10),
+            date:
+                reverseDate ??
+                DateTime.now().toIso8601String().substring(0, 10),
             type: 'purchase',
             qtyBase: t['qty_actual'] as int,
             valueBase: 0,
