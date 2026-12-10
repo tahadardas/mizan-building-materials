@@ -193,7 +193,11 @@ class InventoryService {
         sourceItemId,
         basis ??
             (qtyBase > 0
-                ? (type == 'reversal' ? 'reversal' : 'actual_purchase')
+                ? (type == 'reversal'
+                      ? 'reversal'
+                      : type == 'count_gain'
+                      ? 'moving_average'
+                      : 'actual_purchase')
                 : (type == 'reversal' ? 'reversal' : 'moving_average')),
         reversesId,
       ],
@@ -271,6 +275,8 @@ class InventoryService {
           })
         >[];
     final saleChange = <int, (int, int)>{};
+    // movements whose value changes, so that their reversal follows them
+    final changed = <int, ({String type, int value})>{};
     final rows = await db.q(
       'SELECT * FROM inventory_movements WHERE product_id=? AND id>=? ORDER BY id',
       [productId, fromMovementId],
@@ -286,6 +292,28 @@ class InventoryService {
       }
       final t = m['type'] as String;
       final basis = m['cost_basis'] as String?;
+      // A reversal mirrors its original: it must carry the original's NEW
+      // value, otherwise a cancelled movement would still receive a cost
+      // difference. Its difference is booked against the original (same item,
+      // same account), so the pair nets to zero.
+      final revOf = m['reverses_id'] as int?;
+      final orig = t == 'reversal' && revOf != null ? changed[revOf] : null;
+      if (orig != null) {
+        final nv = orig.value;
+        final old = v.abs();
+        out.add((
+          movementId: revOf!,
+          type: orig.type,
+          sourceType: m['source_type'] as String,
+          sourceId: m['source_id'] as int,
+          diff: q > 0 ? -(nv - old) : nv - old,
+        ));
+        qa += q;
+        va += v;
+        qb += q;
+        vb += q > 0 ? nv : -nv;
+        continue;
+      }
       if (q > 0) {
         var nv = v;
         // a sale return re-enters at the (re-costed) cost of the sale it undoes
@@ -300,13 +328,22 @@ class InventoryService {
             nv = Fx.mulDiv(v, ch.$2, ch.$1);
           }
         }
+        // a count surplus was valued at the running average
+        if (t == 'count_gain' &&
+            qa > 0 &&
+            qb > 0 &&
+            (basis == 'moving_average' ||
+                (basis == null && (Fx.mulDiv(va, q, qa) - v).abs() <= 1))) {
+          nv = Fx.mulDiv(vb, q, qb);
+        }
         if (nv != v) {
+          changed[m['id'] as int] = (type: t, value: nv);
           out.add((
             movementId: m['id'] as int,
             type: t,
             sourceType: m['source_type'] as String,
             sourceId: m['source_id'] as int,
-            diff: -(nv - v), // COGS effect of a larger return value is lower
+            diff: -(nv - v), // COGS effect of a larger inbound value is lower
           ));
         }
         qa += q;
@@ -343,6 +380,7 @@ class InventoryService {
         saleChange[m['source_item_id'] as int] = (r, nb);
       }
       if (nb != r) {
+        changed[m['id'] as int] = (type: t, value: nb);
         out.add((
           movementId: m['id'] as int,
           type: t,

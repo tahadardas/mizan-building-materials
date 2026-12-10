@@ -472,4 +472,30 @@ void main() {
       await integrity();
     },
   );
+
+  test('C04: a sale cancelled before billing receives no cost difference', () async {
+    final t = await trip('10', date: '2026-02-01');
+    final i = await sell(sand, m3, '4', '20', date: '2026-02-02');
+    await sv.trading.cancel(i, 'x', reverseDate: '2026-02-03');
+    await billTrips([t], '10', '8', date: '2026-02-10');
+    expect(await bal('5100'), 0);
+    expect(await sv_(sand), d('80'));
+    final net = await db.scalarInt(
+      'SELECT COALESCE(SUM(amount),0) FROM cost_adjustments',
+    );
+    expect(net, 0);
+    await integrity();
+  });
+
+  test('C04: a count surplus follows the re-costed average', () async {
+    final t = await trip('10', date: '2026-02-01');
+    await sv.inventory.postCount('2026-02-03', {
+      sand: (actual: d('12'), reason: 'جرد'),
+    });
+    await billTrips([t], '10', '8', date: '2026-02-10');
+    expect(await stock(sand), d('12'));
+    expect(await sv_(sand), d('96'));
+    expect(await bal('5600'), -d('16'));
+    await integrity();
+  });
 }

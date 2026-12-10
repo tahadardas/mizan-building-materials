@@ -54,7 +54,7 @@ class GoodsReceiptService {
       valueBase: valueBase,
       sourceType: sourceType,
       sourceId: sourceId,
-      sourceItemId: itemId == 0 ? null : itemId,
+      sourceItemId: sourceType == 'invoice' && itemId != 0 ? itemId : null,
       docNo: docNo,
       notes: notes,
     );
@@ -247,7 +247,7 @@ class GoodsReceiptService {
         var sp = 0;
         for (final x in diffs) {
           sp += x.diff;
-          if (x.type == 'count_loss' || x.type == 'waste') {
+          if (const {'count_loss', 'waste', 'count_gain'}.contains(x.type)) {
             lossSum += x.diff;
           } else {
             cogsSum += x.diff;
