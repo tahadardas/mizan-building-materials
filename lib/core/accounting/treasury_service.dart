@@ -81,9 +81,20 @@ class TreasuryService {
 
   /// Edit a posted voucher: void the old one and post the corrected one in a
   /// single transaction (nothing changes if the new data is rejected).
+  /// Edit = reverse + new voucher. The cash rule is checked on the end state
+  /// (correcting a receipt that was already spent stays possible).
   Future<int> replace(int oldId, VoucherInput v) => db.transaction(() async {
-    await cancel(oldId, 'تعديل');
-    return create(v);
+    final old = await db.q1(
+      'SELECT cashbox_id,to_cashbox_id FROM vouchers WHERE id=?',
+      [oldId],
+    );
+    await cancel(oldId, 'تعديل', checkCash: false);
+    final id = await create(v);
+    await acc.assertCash([
+      ?(old?['cashbox_id'] as int?),
+      ?(old?['to_cashbox_id'] as int?),
+    ]);
+    return id;
   });
 
   Future<int> create(VoucherInput v) async {
@@ -423,6 +434,7 @@ class TreasuryService {
     String reason, {
     String? reverseDate,
     bool viaClosing = false,
+    bool checkCash = true,
   }) async {
     session().need('treasury:cancel');
     await db.transaction(() async {
@@ -444,6 +456,7 @@ class TreasuryService {
         id,
         reverseDate ?? DateTime.now().toIso8601String().substring(0, 10),
         'إلغاء ${_label(v['voucher_type'] as String)} ${v['fiscal_year']}-${v['number']}',
+        checkCash: checkCash,
       );
       await db.upd(
         "UPDATE vouchers SET status='cancelled', cancelled_at=? WHERE id=?",

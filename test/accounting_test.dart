@@ -524,4 +524,69 @@ void main() {
     final all = await def.build(sv, RParams(from: '2026-02-01', to: today));
     expect(all.rows, isEmpty);
   });
+
+  Future<int> usd(String type, String amt, String date) => sv.treasury.create(
+    VoucherInput(type: type, date: date, cashboxId: usdBox, amount: d(amt)),
+  );
+  Future<void> drain() async {
+    await sv.treasury.create(
+      VoucherInput(
+        type: 'drawing',
+        date: '2026-02-01',
+        cashboxId: usdBox,
+        amount: await cash(usdBox),
+      ),
+    );
+  }
+
+  test('D04: a receipt whose cash was spent cannot be cancelled', () async {
+    await drain();
+    final r = await usd('capital', '100', '2026-02-02');
+    await usd('drawing', '100', '2026-02-03');
+    await expectLater(
+      () => sv.treasury.cancel(r, 'x'),
+      throwsA(isA<AppException>()),
+    );
+    expect(await cash(usdBox), 0);
+    final v = await db.q1('SELECT status FROM vouchers WHERE id=?', [r]);
+    expect(v!['status'], 'posted');
+    expect(
+      await db.scalarInt(
+        "SELECT COUNT(*) FROM journal_entries WHERE kind='reversal'",
+      ),
+      0,
+    );
+  });
+
+  test(
+    'D04b: editing that receipt keeps working when the end state holds',
+    () async {
+      await drain();
+      final r = await usd('capital', '100', '2026-02-02');
+      await usd('drawing', '100', '2026-02-03');
+      VoucherInput v(String amt) => VoucherInput(
+        type: 'capital',
+        date: '2026-02-02',
+        cashboxId: usdBox,
+        amount: d(amt),
+      );
+      await expectLater(
+        () => sv.treasury.replace(r, v('60')),
+        throwsA(isA<AppException>()),
+      );
+      expect(await cash(usdBox), 0);
+    },
+  );
+
+  test('D05: a back-dated payment may not overdraw a day in between', () async {
+    await drain();
+    await usd('capital', '100', '2026-03-01');
+    await usd('drawing', '100', '2026-03-02');
+    await usd('capital', '100', '2026-03-03');
+    await expectLater(
+      () => usd('drawing', '50', '2026-03-01'),
+      throwsA(isA<AppException>()),
+    );
+    expect(await cash(usdBox), d('100'));
+  });
 }

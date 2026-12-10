@@ -386,6 +386,7 @@ class AccountingService {
       throw AppException(
         'تم ترحيل هذا المستند محاسبياً مسبقاً ($sourceType/$sourceId)',
       );
+    await _guardForeignBackdate(lines, date);
     await _guardCashOut(lines, date);
     var dr = 0, cr = 0;
     final rows = <(JLine, int)>[];
@@ -501,16 +502,105 @@ class AccountingService {
       if (b['currency_code'] != cur[e.key]) {
         throw AppException('عملة الصندوق ${b['name']} لا تطابق عملة العملية');
       }
-      final acct = await accountId('1010');
-      final r = await db.q1(
-        'SELECT COALESCE(SUM(CASE WHEN e.date<=? THEN l.debit_orig-l.credit_orig ELSE 0 END),0) asof, COALESCE(SUM(l.debit_orig-l.credit_orig),0) total FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id=? AND l.cashbox_id=? AND l.currency_code=?',
-        [date, acct, e.key, cur[e.key]],
-      );
-      final asOf = r!['asof'] as int, total = r['total'] as int;
-      if (e.value > asOf || e.value > total) {
-        final h = asOf < total ? asOf : total;
+      final h = await cashAvailable(e.key, cur[e.key]!, date);
+      if (e.value > h) {
         throw AppException(
           'رصيد الصندوق ${b['name']} لا يكفي: المتوفر ${Fx.money(h < 0 ? 0 : h)} ${cur[e.key]} والمطلوب ${Fx.money(e.value)}',
+        );
+      }
+    }
+  }
+
+  /// What can leave the box on [date]: the lowest end-of-day balance from that
+  /// date on (a back-dated payment must not overdraw any later day).
+  Future<int> cashAvailable(int cashboxId, String cur, String date) async {
+    final rows = await db.q(
+      'SELECT e.date d, SUM(l.debit_orig-l.credit_orig) v FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id=? AND l.cashbox_id=? AND l.currency_code=? GROUP BY e.date ORDER BY e.date',
+      [await accountId('1010'), cashboxId, cur],
+    );
+    var run = 0, asOf = 0;
+    int? later;
+    for (final r in rows) {
+      run += r['v'] as int;
+      if ((r['d'] as String).compareTo(date) <= 0) {
+        asOf = run;
+      } else if (later == null || run < later) {
+        later = run;
+      }
+    }
+    return later == null || asOf < later ? asOf : later;
+  }
+
+  /// No cash box may be negative at the end of any day.
+  Future<void> assertCash(Iterable<int> cashboxIds) async {
+    for (final id in cashboxIds.toSet()) {
+      final b = await db.q1(
+        'SELECT name,currency_code FROM cashboxes WHERE id=?',
+        [id],
+      );
+      final low = await cashAvailable(
+        id,
+        b!['currency_code'] as String,
+        '0000-00-00',
+      );
+      if (low < 0) {
+        throw AppException(
+          'العملية تجعل رصيد الصندوق ${b['name']} سالباً (${Fx.money(low)})؛ استخدم مستند تصحيح في فترة مفتوحة',
+        );
+      }
+    }
+  }
+
+  /// A movement of foreign cash dated before later payments would change the
+  /// cost those payments were already booked at.
+  Future<void> _guardForeignBackdate(List<JLine> lines, String date) async {
+    final base = await baseCurrency();
+    final boxes = {
+      for (final l in lines)
+        if (l.code == '1010' && l.cashboxId != null && l.currency != base)
+          l.cashboxId!,
+    };
+    for (final cb in boxes) {
+      final later = await db.scalarInt(
+        "SELECT COUNT(*) FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id=? AND l.cashbox_id=? AND l.credit_orig>0 AND e.date>? AND NOT EXISTS(SELECT 1 FROM journal_entries x WHERE x.source_type=e.source_type AND x.source_id=e.source_id AND x.kind='reversal')",
+        [await accountId('1010'), cb, date],
+      );
+      if (later > 0) {
+        throw AppException(
+          'لا يمكن تسجيل حركة عملة أجنبية بتاريخ سابق لحركات صرف لاحقة من الصندوق؛ سجّلها بتاريخ حالي',
+        );
+      }
+    }
+  }
+
+  /// Checks BEFORE mirroring [entryId]: the cash it brought in must still be
+  /// there, and (foreign cash) no later payment may depend on its cost.
+  Future<void> _guardReversal(int entryId, String date, bool checkCash) async {
+    final base = await baseCurrency();
+    final cash = await db.q(
+      'SELECT cashbox_id cb, currency_code cur, SUM(debit_orig-credit_orig) v FROM journal_lines WHERE entry_id=? AND account_id=? AND cashbox_id IS NOT NULL GROUP BY cashbox_id, currency_code',
+      [entryId, await accountId('1010')],
+    );
+    for (final c in cash) {
+      final cb = c['cb'] as int, v = c['v'] as int;
+      if (v <= 0) continue;
+      final name = (await db.q1('SELECT name FROM cashboxes WHERE id=?', [
+        cb,
+      ]))!['name'];
+      if (c['cur'] != base) {
+        final used = await db.scalarInt(
+          "SELECT COUNT(*) FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id=? AND l.cashbox_id=? AND l.credit_orig>0 AND e.id>? AND e.kind='orig' AND NOT EXISTS(SELECT 1 FROM journal_entries x WHERE x.source_type=e.source_type AND x.source_id=e.source_id AND x.kind='reversal')",
+          [await accountId('1010'), cb, entryId],
+        );
+        if (used > 0) {
+          throw AppException(
+            'لا يمكن الإلغاء: صُرف من الصندوق $name بعد هذه العملية واعتمد على تكلفتها. استخدم مستند تصحيح.',
+          );
+        }
+      }
+      if (checkCash && v > await cashAvailable(cb, c['cur'] as String, date)) {
+        throw AppException(
+          'لا يمكن الإلغاء: المبلغ لم يعد متوفراً في الصندوق $name. استخدم مستند تصحيح مالي.',
         );
       }
     }
@@ -521,8 +611,9 @@ class AccountingService {
     String sourceType,
     int sourceId,
     String date,
-    String why,
-  ) async {
+    String why, {
+    bool checkCash = true,
+  }) async {
     await checkPeriodOpen(date);
     final e = await db.q1(
       "SELECT * FROM journal_entries WHERE source_type=? AND source_id=? AND kind='orig'",
@@ -534,6 +625,7 @@ class AccountingService {
       [sourceType, sourceId],
     );
     if (done != null) throw AppException('المستند معكوس مسبقاً');
+    await _guardReversal(e['id'] as int, date, checkCash);
     final no = await nextNumber('entry', fiscalYear(date));
     final eid = await db.ins(
       "INSERT INTO journal_entries(entry_no,date,source_type,source_id,kind,description,created_by,ts) VALUES(?,?,?,?,'reversal',?,?,?)",
