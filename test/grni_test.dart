@@ -666,4 +666,29 @@ void main() {
     expect(await bal('5100'), d('61'));
     await integrity();
   });
+
+  test(
+    'E02: an earlier billing cannot be cancelled under a later one',
+    () async {
+      final t = await trip('10');
+      final a = await billTrips([t], '4', '8', date: '2026-02-03');
+      final b = await billTrips([t], '6', '5', date: '2026-02-04'); // zero diff
+      await expectLater(
+        () => sv.trading.cancel(a, 'x', reverseDate: '2026-02-05'),
+        throwsA(
+          isA<AppException>().having(
+            (e) => '$e',
+            'message',
+            contains('2026-2'),
+          ),
+        ),
+      );
+      expect(await bal('2150'), 0);
+      await sv.trading.cancel(b, 'x', reverseDate: '2026-02-05');
+      await sv.trading.cancel(a, 'x', reverseDate: '2026-02-05');
+      expect(await bal('2150'), -d('50'));
+      expect(await sv_(sand), d('50'));
+      await integrity();
+    },
+  );
 }

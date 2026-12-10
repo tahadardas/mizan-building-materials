@@ -1257,8 +1257,10 @@ class TradingService {
     if (docType == 'sale') {
       // per line and per source: two opposite adjustments are still two
       // dependencies, so a zero total proves nothing
+      // any adjustment from a document that is still in force, whatever it sums
+      // to (a cancelled source has already undone its own rows)
       final net = await db.scalarInt(
-        "SELECT COUNT(*) FROM (SELECT 1 FROM cost_adjustments ca JOIN invoice_items ii ON ii.id=ca.invoice_item_id WHERE ii.invoice_id=? AND NOT (ca.source_type='invoice' AND ca.source_id=?) GROUP BY ca.invoice_item_id,ca.source_type,ca.source_id HAVING SUM(ca.amount)<>0)",
+        "SELECT COUNT(*) FROM cost_adjustments ca JOIN invoice_items ii ON ii.id=ca.invoice_item_id WHERE ii.invoice_id=? AND NOT (ca.source_type='invoice' AND (ca.source_id=? OR ca.source_id IN (SELECT id FROM invoices WHERE status='cancelled')))",
         [id, id],
       );
       if (net != 0) {
@@ -1268,6 +1270,7 @@ class TradingService {
       }
     }
     if (docType == 'purchase') {
+      await _guardLaterBillings(id);
       for (final m in await db.q(
         "SELECT product_id, MIN(id) first FROM inventory_movements WHERE source_type='invoice' AND source_id=? AND type='cost_adjustment' AND reverses_id IS NULL GROUP BY product_id",
         [id],
@@ -1282,6 +1285,23 @@ class TradingService {
           );
         }
       }
+    }
+  }
+
+  /// A receipt's cost was allocated invoice by invoice (and re-costed on top
+  /// of the earlier ones): only the latest allocation can be undone. Judged by
+  /// the records themselves, so a zero cost difference is still a dependency.
+  Future<void> _guardLaterBillings(int id) async {
+    final later = await db.q(
+      "SELECT DISTINCT v.fiscal_year, v.number FROM invoices v WHERE v.status='posted' AND v.id<>? AND (v.id IN ("
+      "SELECT b.invoice_id FROM receipt_billings b JOIN receipt_billings m ON m.receipt_id=b.receipt_id AND b.id>m.id WHERE m.invoice_id=? AND m.status='active' AND b.status='active') "
+      "OR v.id IN (SELECT r2.source_id FROM cost_reprices r1 JOIN cost_reprices r2 ON r2.movement_id=r1.movement_id AND r2.id>r1.id WHERE r1.source_type='invoice' AND r1.source_id=? AND r2.source_type='invoice'))",
+      [id, id, id],
+    );
+    if (later.isNotEmpty) {
+      throw AppException(
+        'لا يمكن إلغاء هذه الفاتورة قبل إلغاء الفواتير اللاحقة التي اعتمدت على تكلفتها: ${later.map((r) => '${r['fiscal_year']}-${r['number']}').join('، ')}',
+      );
     }
   }
 
