@@ -290,51 +290,85 @@ Future<RData> _partyBalances(
   );
 }
 
+/// Line detail from the same accounting-signed documents as the grouped
+/// reports: discounts, returns (negative) and later cancellations (on the date
+/// of the reversal entry).
 Future<RData> _salesItems(
   Services sv,
   RParams p, [
   String type = 'sale',
 ]) async {
-  final rows = await sv.db.q(
-    "SELECT v.date, v.fiscal_year||'-'||v.number no, COALESCE(c.name,'${type == 'sale' ? 'نقدي' : 'بدون مورد'}') cust, pr.name pname, u.name uname, i.qty, i.unit_price, i.line_total, v.currency_code cur FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN products pr ON pr.id=i.product_id JOIN units u ON u.id=i.unit_id LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.doc_type='$type' AND v.status='posted' AND v.date BETWEEN ? AND ?${p.productId > 0 ? ' AND i.product_id=${p.productId}' : ''}${_cur(p, 'v.currency_code')} ORDER BY v.date DESC, v.id DESC, i.id",
-    [p.from, p.to],
-  );
-  final qtyBy = <String, int>{}, amtBy = <String, int>{};
-  for (final r in rows) {
-    final k = '${r['pname']} (${r['uname']})';
-    qtyBy[k] = (qtyBy[k] ?? 0) + (r['qty'] as int);
-    final a = '${r['cur']}';
-    amtBy[a] = (amtBy[a] ?? 0) + (r['line_total'] as int);
+  final none = type == 'sale' ? 'نقدي' : 'بدون مورد';
+  final docs = await _docs(sv, p, type);
+  final lines = <({String date, int id, String kind, DRow v, DRow i})>[];
+  for (final v in docs) {
+    final ret = (v['doc_type'] as String).endsWith('_return');
+    // a sign opposite to the document's nature is its reversal
+    final reversed = (v['sign'] as int) != (ret ? -1 : 1);
+    final its = await sv.db.q(
+      'SELECT i.*, pr.name pname, u.name uname FROM invoice_items i JOIN products pr ON pr.id=i.product_id JOIN units u ON u.id=i.unit_id WHERE i.invoice_id=?${p.productId > 0 ? ' AND i.product_id=${p.productId}' : ''} ORDER BY i.id',
+      [v['id']],
+    );
+    for (final i in its) {
+      lines.add((
+        date: (reversed ? v['rev_date'] : v['date']) as String,
+        id: v['id'] as int,
+        kind: '${reversed ? 'إلغاء ' : ''}${ret ? 'مرتجع' : 'فاتورة'}',
+        v: v,
+        i: i,
+      ));
+    }
   }
-  final single = qtyBy.length == 1;
-  final oneCur = amtBy.length == 1;
+  lines.sort((a, b) {
+    final c = b.date.compareTo(a.date);
+    return c != 0 ? c : b.id.compareTo(a.id);
+  });
+  var gross = 0, disc = 0, qty = 0;
+  final curs = <String>{}, units = <String>{};
+  final rows = <List<String>>[];
+  for (final l in lines) {
+    final sg = l.v['sign'] as int;
+    final cur = l.v['currency_code'] as String;
+    final g = l.i['line_total'] as int, dc = l.i['alloc_discount'] as int;
+    final q = l.i['qty'] as int;
+    curs.add(cur);
+    units.add('${l.i['pname']}|${l.i['uname']}');
+    gross += sg * g;
+    disc += sg * dc;
+    qty += sg * q;
+    rows.add([
+      l.date,
+      l.kind,
+      '${l.v['fiscal_year']}-${l.v['number']}',
+      (l.v['cname'] as String?) ?? none,
+      '${l.i['pname']}',
+      '${l.i['uname']}',
+      _q(sg * q),
+      _m(l.i['unit_price'], cur),
+      _m(sg * g, cur),
+      _m(sg * dc, cur),
+      _m(sg * (g - dc), cur),
+      cur,
+    ]);
+  }
+  final one = curs.length == 1;
   return RData(
     [
       'التاريخ',
+      'النوع',
       'رقم الفاتورة',
-      'الزبون',
+      type == 'sale' ? 'الزبون' : 'المورد',
       'المادة',
       'الوحدة',
       'الكمية',
       'السعر',
-      'المبلغ',
+      'قبل الخصم',
+      'الخصم',
+      'الصافي',
       'العملة',
     ],
-    [
-      for (final r in rows)
-        [
-          '${r['date']}',
-          '${r['no']}',
-          '${r['cust']}',
-          '${r['pname']}',
-          '${r['uname']}',
-          _q(r['qty']),
-          _m(r['unit_price'], r['cur']),
-          _m(r['line_total'], r['cur']),
-          '${r['cur']}',
-        ],
-    ],
-    numeric: {5, 6, 7},
+    rows,
+    numeric: {6, 7, 8, 9, 10},
     totals: rows.isEmpty
         ? null
         : [
@@ -343,14 +377,14 @@ Future<RData> _salesItems(
             '',
             '',
             '',
-            single ? _q(qtyBy.values.first) : '',
             '',
-            oneCur ? _m(amtBy.values.first, amtBy.keys.first) : '',
-            oneCur ? amtBy.keys.first : '',
+            units.length == 1 ? _q(qty) : '',
+            '',
+            one ? _m(gross, curs.first) : '',
+            one ? _m(disc, curs.first) : '',
+            one ? _m(gross - disc, curs.first) : '',
+            one ? curs.first : '',
           ],
-    note: rows.isEmpty
-        ? ''
-        : 'مجاميع الكميات: ${qtyBy.entries.map((e) => '${e.key}: ${_q(e.value)}').join(' ، ')}   |   مجاميع المبالغ: ${amtBy.entries.map((e) => _m(e.value, e.key) + ' ' + e.key).join(' ، ')}',
   );
 }
 

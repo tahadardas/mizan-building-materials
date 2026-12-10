@@ -299,7 +299,7 @@ class GoodsReceiptService {
             );
           }
           await db.ins(
-            'INSERT INTO cost_adjustments(product_id,invoice_item_id,date,amount,source_type,source_id,reason,created_at) VALUES(?,?,?,?,?,?,?,?)',
+            'INSERT INTO cost_adjustments(product_id,invoice_item_id,date,amount,source_type,source_id,reason,created_at,account) VALUES(?,?,?,?,?,?,?,?,?)',
             [
               productId,
               itemId,
@@ -309,6 +309,9 @@ class GoodsReceiptService {
               invoiceId,
               'تسوية تكلفة نقلة مستلمة قبل الفوترة',
               DateTime.now().toIso8601String(),
+              const {'count_loss', 'waste', 'count_gain'}.contains(x.type)
+                  ? '5600'
+                  : '5100',
             ],
           );
         }
@@ -423,7 +426,7 @@ class GoodsReceiptService {
       [invoiceId],
     )) {
       await db.ins(
-        'INSERT INTO cost_adjustments(product_id,invoice_item_id,date,amount,source_type,source_id,reason,created_at) VALUES(?,?,?,?,?,?,?,?)',
+        'INSERT INTO cost_adjustments(product_id,invoice_item_id,date,amount,source_type,source_id,reason,created_at,account) VALUES(?,?,?,?,?,?,?,?,?)',
         [
           a['product_id'],
           a['invoice_item_id'],
@@ -433,6 +436,7 @@ class GoodsReceiptService {
           invoiceId,
           'عكس: ${a['reason']}',
           DateTime.now().toIso8601String(),
+          a['account'],
         ],
       );
     }

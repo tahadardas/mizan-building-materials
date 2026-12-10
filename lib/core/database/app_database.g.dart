@@ -26893,6 +26893,18 @@ class CostAdjustments extends Table
     requiredDuringInsert: true,
     $customConstraints: 'NOT NULL',
   );
+  static const VerificationMeta _accountMeta = const VerificationMeta(
+    'account',
+  );
+  late final GeneratedColumn<String> account = GeneratedColumn<String>(
+    'account',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT \'5100\'',
+    defaultValue: const CustomExpression('\'5100\''),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -26905,6 +26917,7 @@ class CostAdjustments extends Table
     journalEntryId,
     reason,
     createdAt,
+    account,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -26993,6 +27006,12 @@ class CostAdjustments extends Table
     } else if (isInserting) {
       context.missing(_createdAtMeta);
     }
+    if (data.containsKey('account')) {
+      context.handle(
+        _accountMeta,
+        account.isAcceptableOrUnknown(data['account']!, _accountMeta),
+      );
+    }
     return context;
   }
 
@@ -27042,6 +27061,10 @@ class CostAdjustments extends Table
         DriftSqlType.string,
         data['${effectivePrefix}created_at'],
       )!,
+      account: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account'],
+      )!,
     );
   }
 
@@ -27065,6 +27088,7 @@ class CostAdjustment extends DataClass implements Insertable<CostAdjustment> {
   final int? journalEntryId;
   final String? reason;
   final String createdAt;
+  final String account;
   const CostAdjustment({
     required this.id,
     required this.productId,
@@ -27076,6 +27100,7 @@ class CostAdjustment extends DataClass implements Insertable<CostAdjustment> {
     this.journalEntryId,
     this.reason,
     required this.createdAt,
+    required this.account,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -27096,6 +27121,7 @@ class CostAdjustment extends DataClass implements Insertable<CostAdjustment> {
       map['reason'] = Variable<String>(reason);
     }
     map['created_at'] = Variable<String>(createdAt);
+    map['account'] = Variable<String>(account);
     return map;
   }
 
@@ -27117,6 +27143,7 @@ class CostAdjustment extends DataClass implements Insertable<CostAdjustment> {
           ? const Value.absent()
           : Value(reason),
       createdAt: Value(createdAt),
+      account: Value(account),
     );
   }
 
@@ -27136,6 +27163,7 @@ class CostAdjustment extends DataClass implements Insertable<CostAdjustment> {
       journalEntryId: serializer.fromJson<int?>(json['journal_entry_id']),
       reason: serializer.fromJson<String?>(json['reason']),
       createdAt: serializer.fromJson<String>(json['created_at']),
+      account: serializer.fromJson<String>(json['account']),
     );
   }
   @override
@@ -27152,6 +27180,7 @@ class CostAdjustment extends DataClass implements Insertable<CostAdjustment> {
       'journal_entry_id': serializer.toJson<int?>(journalEntryId),
       'reason': serializer.toJson<String?>(reason),
       'created_at': serializer.toJson<String>(createdAt),
+      'account': serializer.toJson<String>(account),
     };
   }
 
@@ -27166,6 +27195,7 @@ class CostAdjustment extends DataClass implements Insertable<CostAdjustment> {
     Value<int?> journalEntryId = const Value.absent(),
     Value<String?> reason = const Value.absent(),
     String? createdAt,
+    String? account,
   }) => CostAdjustment(
     id: id ?? this.id,
     productId: productId ?? this.productId,
@@ -27181,6 +27211,7 @@ class CostAdjustment extends DataClass implements Insertable<CostAdjustment> {
         : this.journalEntryId,
     reason: reason.present ? reason.value : this.reason,
     createdAt: createdAt ?? this.createdAt,
+    account: account ?? this.account,
   );
   CostAdjustment copyWithCompanion(CostAdjustmentsCompanion data) {
     return CostAdjustment(
@@ -27200,6 +27231,7 @@ class CostAdjustment extends DataClass implements Insertable<CostAdjustment> {
           : this.journalEntryId,
       reason: data.reason.present ? data.reason.value : this.reason,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      account: data.account.present ? data.account.value : this.account,
     );
   }
 
@@ -27215,7 +27247,8 @@ class CostAdjustment extends DataClass implements Insertable<CostAdjustment> {
           ..write('sourceId: $sourceId, ')
           ..write('journalEntryId: $journalEntryId, ')
           ..write('reason: $reason, ')
-          ..write('createdAt: $createdAt')
+          ..write('createdAt: $createdAt, ')
+          ..write('account: $account')
           ..write(')'))
         .toString();
   }
@@ -27232,6 +27265,7 @@ class CostAdjustment extends DataClass implements Insertable<CostAdjustment> {
     journalEntryId,
     reason,
     createdAt,
+    account,
   );
   @override
   bool operator ==(Object other) =>
@@ -27246,7 +27280,8 @@ class CostAdjustment extends DataClass implements Insertable<CostAdjustment> {
           other.sourceId == this.sourceId &&
           other.journalEntryId == this.journalEntryId &&
           other.reason == this.reason &&
-          other.createdAt == this.createdAt);
+          other.createdAt == this.createdAt &&
+          other.account == this.account);
 }
 
 class CostAdjustmentsCompanion extends UpdateCompanion<CostAdjustment> {
@@ -27260,6 +27295,7 @@ class CostAdjustmentsCompanion extends UpdateCompanion<CostAdjustment> {
   final Value<int?> journalEntryId;
   final Value<String?> reason;
   final Value<String> createdAt;
+  final Value<String> account;
   const CostAdjustmentsCompanion({
     this.id = const Value.absent(),
     this.productId = const Value.absent(),
@@ -27271,6 +27307,7 @@ class CostAdjustmentsCompanion extends UpdateCompanion<CostAdjustment> {
     this.journalEntryId = const Value.absent(),
     this.reason = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.account = const Value.absent(),
   });
   CostAdjustmentsCompanion.insert({
     this.id = const Value.absent(),
@@ -27283,6 +27320,7 @@ class CostAdjustmentsCompanion extends UpdateCompanion<CostAdjustment> {
     this.journalEntryId = const Value.absent(),
     this.reason = const Value.absent(),
     required String createdAt,
+    this.account = const Value.absent(),
   }) : productId = Value(productId),
        date = Value(date),
        amount = Value(amount),
@@ -27300,6 +27338,7 @@ class CostAdjustmentsCompanion extends UpdateCompanion<CostAdjustment> {
     Expression<int>? journalEntryId,
     Expression<String>? reason,
     Expression<String>? createdAt,
+    Expression<String>? account,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -27312,6 +27351,7 @@ class CostAdjustmentsCompanion extends UpdateCompanion<CostAdjustment> {
       if (journalEntryId != null) 'journal_entry_id': journalEntryId,
       if (reason != null) 'reason': reason,
       if (createdAt != null) 'created_at': createdAt,
+      if (account != null) 'account': account,
     });
   }
 
@@ -27326,6 +27366,7 @@ class CostAdjustmentsCompanion extends UpdateCompanion<CostAdjustment> {
     Value<int?>? journalEntryId,
     Value<String?>? reason,
     Value<String>? createdAt,
+    Value<String>? account,
   }) {
     return CostAdjustmentsCompanion(
       id: id ?? this.id,
@@ -27338,6 +27379,7 @@ class CostAdjustmentsCompanion extends UpdateCompanion<CostAdjustment> {
       journalEntryId: journalEntryId ?? this.journalEntryId,
       reason: reason ?? this.reason,
       createdAt: createdAt ?? this.createdAt,
+      account: account ?? this.account,
     );
   }
 
@@ -27374,6 +27416,9 @@ class CostAdjustmentsCompanion extends UpdateCompanion<CostAdjustment> {
     if (createdAt.present) {
       map['created_at'] = Variable<String>(createdAt.value);
     }
+    if (account.present) {
+      map['account'] = Variable<String>(account.value);
+    }
     return map;
   }
 
@@ -27389,7 +27434,8 @@ class CostAdjustmentsCompanion extends UpdateCompanion<CostAdjustment> {
           ..write('sourceId: $sourceId, ')
           ..write('journalEntryId: $journalEntryId, ')
           ..write('reason: $reason, ')
-          ..write('createdAt: $createdAt')
+          ..write('createdAt: $createdAt, ')
+          ..write('account: $account')
           ..write(')'))
         .toString();
   }
@@ -54710,6 +54756,7 @@ typedef $CostAdjustmentsCreateCompanionBuilder =
       Value<int?> journalEntryId,
       Value<String?> reason,
       required String createdAt,
+      Value<String> account,
     });
 typedef $CostAdjustmentsUpdateCompanionBuilder =
     CostAdjustmentsCompanion Function({
@@ -54723,6 +54770,7 @@ typedef $CostAdjustmentsUpdateCompanionBuilder =
       Value<int?> journalEntryId,
       Value<String?> reason,
       Value<String> createdAt,
+      Value<String> account,
     });
 
 final class $CostAdjustmentsReferences
@@ -54810,6 +54858,11 @@ class $CostAdjustmentsFilterComposer
 
   ColumnFilters<String> get createdAt => $composableBuilder(
     column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get account => $composableBuilder(
+    column: $table.account,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -54909,6 +54962,11 @@ class $CostAdjustmentsOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get account => $composableBuilder(
+    column: $table.account,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $ProductsOrderingComposer get productId {
     final $ProductsOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -54992,6 +55050,9 @@ class $CostAdjustmentsAnnotationComposer
 
   GeneratedColumn<String> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<String> get account =>
+      $composableBuilder(column: $table.account, builder: (column) => column);
 
   $ProductsAnnotationComposer get productId {
     final $ProductsAnnotationComposer composer = $composerBuilder(
@@ -55078,6 +55139,7 @@ class $CostAdjustmentsTableManager
                 Value<int?> journalEntryId = const Value.absent(),
                 Value<String?> reason = const Value.absent(),
                 Value<String> createdAt = const Value.absent(),
+                Value<String> account = const Value.absent(),
               }) => CostAdjustmentsCompanion(
                 id: id,
                 productId: productId,
@@ -55089,6 +55151,7 @@ class $CostAdjustmentsTableManager
                 journalEntryId: journalEntryId,
                 reason: reason,
                 createdAt: createdAt,
+                account: account,
               ),
           createCompanionCallback:
               ({
@@ -55102,6 +55165,7 @@ class $CostAdjustmentsTableManager
                 Value<int?> journalEntryId = const Value.absent(),
                 Value<String?> reason = const Value.absent(),
                 required String createdAt,
+                Value<String> account = const Value.absent(),
               }) => CostAdjustmentsCompanion.insert(
                 id: id,
                 productId: productId,
@@ -55113,6 +55177,7 @@ class $CostAdjustmentsTableManager
                 journalEntryId: journalEntryId,
                 reason: reason,
                 createdAt: createdAt,
+                account: account,
               ),
           withReferenceMapper: (p0) => p0
               .map(

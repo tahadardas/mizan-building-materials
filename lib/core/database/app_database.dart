@@ -187,6 +187,7 @@ class AppDatabase extends _$AppDatabase {
         ('resolved_by', 'INTEGER'),
         ('resolved_at', 'TEXT'),
       ],
+      'cost_adjustments': [('account', "TEXT NOT NULL DEFAULT '5100'")],
       'inventory_movements': [
         ('source_item_id', 'INTEGER'),
         ('cost_basis', 'TEXT'),

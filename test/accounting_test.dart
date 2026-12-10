@@ -589,4 +589,108 @@ void main() {
     );
     expect(await cash(usdBox), d('100'));
   });
+
+  test('D06: waste adjustments stay out of product profit (5100)', () async {
+    await sv.trading.saveAndPost(purchase(sand, m3, '1', '5', paid: '5'));
+    await sv.trading.saveAndPost(
+      sale([
+        ItemInput(productId: sand, unitId: m3, qty: d('1'), unitPrice: d('9')),
+      ], paid: '9'),
+    );
+    final tr = await id("SELECT id FROM equipment WHERE name='التريلا'");
+    final t = await sv.equipment.addTrip(
+      equipmentId: tr,
+      date: '2026-02-03',
+      kind: 'inbound',
+      productId: sand,
+      qtyActual: d('10'),
+    );
+    await sv.trading.saveAndPost(
+      InvoiceInput(
+        docType: 'sale',
+        date: '2026-02-04',
+        currency: 'USD',
+        cashboxId: usdBox,
+        paid: d('80'),
+        items: [
+          ItemInput(
+            productId: sand,
+            unitId: m3,
+            qty: d('4'),
+            unitPrice: d('20'),
+          ),
+        ],
+      ),
+    );
+    await sv.inventory.postCount('2026-02-05', {
+      sand: (actual: d('4'), reason: 'تلف أو هدر'),
+    });
+    await sv.trading.saveAndPost(
+      InvoiceInput(
+        docType: 'purchase',
+        date: '2026-02-10',
+        currency: 'USD',
+        contactId: supp,
+        items: [
+          ItemInput(
+            productId: sand,
+            unitId: m3,
+            qty: d('10'),
+            unitPrice: d('8'),
+          ),
+        ],
+        tripIds: [t],
+      ),
+    );
+    final rows = await sv.profit.byProduct(
+      from: '2026-02-04',
+      to: '2026-02-28',
+    );
+    expect(rows.single['cost'], d('32'));
+    expect(await bal('5100'), d('37')); // 5 (first sale) + 32
+    expect(await bal('5600'), d('16'));
+  });
+
+  test(
+    'D07: detail report nets discounts and returns like the grouped one',
+    () async {
+      await sv.trading.saveAndPost(purchase(sand, m3, '100', '8', paid: '800'));
+      final s1 = await sv.trading.saveAndPost(
+        InvoiceInput(
+          docType: 'sale',
+          date: '2026-02-05',
+          currency: 'USD',
+          cashboxId: usdBox,
+          paid: d('108'),
+          discount: d('12'),
+          items: [
+            ItemInput(
+              productId: sand,
+              unitId: m3,
+              qty: d('10'),
+              unitPrice: d('12'),
+            ),
+          ],
+        ),
+      );
+      RDef def(String i) => reportDefs.firstWhere((r) => r.id == i);
+      final feb = RParams(from: '2026-02-01', to: '2026-02-28');
+      var res = await def('sales_daily').build(sv, feb);
+      expect(
+        res.totals![res.headers.indexOf('الصافي')],
+        fmtMoney(d('108'), 'USD'),
+      );
+      await sv.trading.cancel(s1, 'x', reverseDate: '2026-03-10');
+      res = await def('sales_daily').build(sv, feb);
+      expect(res.rows.length, 1);
+      res = await def(
+        'sales_daily',
+      ).build(sv, RParams(from: '2026-03-01', to: '2026-03-31'));
+      expect(res.rows.single.first, '2026-03-10');
+      expect(
+        res.totals![res.headers.indexOf('الصافي')],
+        fmtMoney(-d('108'), 'USD'),
+      );
+    },
+  );
 }

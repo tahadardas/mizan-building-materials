@@ -68,11 +68,11 @@ class ProfitService {
     // cost adjustments (kept apart from the original item cost)
     final adj = adjusted
         ? await db.q(
-            "SELECT ca.product_id pid, pr.name name, COALESCE(SUM(ca.amount),0) a FROM cost_adjustments ca JOIN invoice_items i ON i.id=ca.invoice_item_id JOIN invoices v ON v.id=i.invoice_id JOIN products pr ON pr.id=ca.product_id WHERE v.doc_type='sale' AND v.status='posted' AND v.date BETWEEN ? AND ? AND ca.date<=? AND (? IS NULL OR ca.product_id=?) AND pr.name LIKE ? GROUP BY ca.product_id",
+            "SELECT ca.product_id pid, pr.name name, COALESCE(SUM(ca.amount),0) a FROM cost_adjustments ca JOIN invoice_items i ON i.id=ca.invoice_item_id JOIN invoices v ON v.id=i.invoice_id JOIN products pr ON pr.id=ca.product_id WHERE ca.account='5100' AND v.doc_type='sale' AND v.status='posted' AND v.date BETWEEN ? AND ? AND ca.date<=? AND (? IS NULL OR ca.product_id=?) AND pr.name LIKE ? GROUP BY ca.product_id",
             [from, to, to, productId, productId, like],
           )
         : await db.q(
-            'SELECT ca.product_id pid, pr.name name, COALESCE(SUM(ca.amount),0) a FROM cost_adjustments ca JOIN products pr ON pr.id=ca.product_id WHERE ca.date BETWEEN ? AND ? AND (? IS NULL OR ca.product_id=?) AND pr.name LIKE ? GROUP BY ca.product_id',
+            'SELECT ca.product_id pid, pr.name name, COALESCE(SUM(ca.amount),0) a FROM cost_adjustments ca JOIN products pr ON pr.id=ca.product_id WHERE ca.account=\'5100\' AND ca.date BETWEEN ? AND ? AND (? IS NULL OR ca.product_id=?) AND pr.name LIKE ? GROUP BY ca.product_id',
             [from, to, productId, productId, like],
           );
     for (final r in adj) {
