@@ -97,9 +97,18 @@ class Fx {
   }
 
   /// Parse user text (accepts Arabic-Indic digits, commas) into scaled int.
+  /// Arabic-Indic and Persian digits and the Arabic decimal sign as Latin.
+  static String latinDigits(String t) => t.split('').map((c) {
+    final a = '٠١٢٣٤٥٦٧٨٩'.indexOf(c);
+    if (a >= 0) return '$a';
+    final p = '۰۱۲۳۴۵۶۷۸۹'.indexOf(c);
+    if (p >= 0) return '$p';
+    return c == '٫' ? '.' : c;
+  }).join();
+
   static int parse(String? s, int scale) {
     if (s == null) return 0;
-    var t = s.trim();
+    var t = latinDigits(s).trim();
     if (t.isEmpty) return 0;
     const ar = '٠١٢٣٤٥٦٧٨٩';
     // A comma is only accepted as a thousands separator (groups of exactly 3

@@ -12,7 +12,9 @@ class Opt {
   final Object? extra;
 }
 
-final _numFmt = FilteringTextInputFormatter.allow(RegExp(r'[0-9٠-٩.,٫\-]'));
+final _numFmt = FilteringTextInputFormatter.allow(
+  RegExp(r'[0-9٠-٩۰-۹.,،٫٬\-]'),
+);
 
 /// Groups the integer part with thousands separators while typing
 /// (1234567.5 -> 1,234,567.5). The caret keeps its position relative to the end.
@@ -20,11 +22,30 @@ class ThousandsFormatter extends TextInputFormatter {
   const ThousandsFormatter();
   @override
   TextEditingValue formatEditUpdate(TextEditingValue old, TextEditingValue v) {
-    const ar = '٠١٢٣٤٥٦٧٨٩';
-    final raw = v.text.split('').map((c) {
-      final i = ar.indexOf(c);
-      return i >= 0 ? '$i' : (c == '٫' ? '.' : c);
-    }).join();
+    // what this edit inserted (typed or pasted)
+    var head = 0;
+    while (head < old.text.length &&
+        head < v.text.length &&
+        old.text[head] == v.text[head]) {
+      head++;
+    }
+    var tail = 0;
+    while (tail < old.text.length - head &&
+        tail < v.text.length - head &&
+        old.text[old.text.length - 1 - tail] ==
+            v.text[v.text.length - 1 - tail]) {
+      tail++;
+    }
+    final added = Fx.latinDigits(v.text.substring(head, v.text.length - tail));
+    var text = v.text;
+    if (added == ',' || added == '،') {
+      // a typed comma is the decimal point, visibly: never dropped
+      text = '${text.substring(0, head)}.${text.substring(head + 1)}';
+    } else if (added.contains(RegExp('[,،٬]')) &&
+        !RegExp(r'^-?\d{1,3}([,٬]\d{3})+(\.\d*)?$').hasMatch(added)) {
+      return old; // ambiguous paste such as "1,5": keep what was there
+    }
+    final raw = Fx.latinDigits(text);
     final neg = raw.startsWith('-');
     var t = raw.replaceAll(RegExp(r'[^0-9.]'), '');
     final dot = t.indexOf('.');
