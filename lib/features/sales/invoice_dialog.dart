@@ -1163,23 +1163,16 @@ class _S extends ConsumerState<InvoiceDialog> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (!isReturn) ...[
-                        DocNavBar(
-                          label: widget.editId == null ? 'جديد' : docLabel,
-                          onPrev: () => _goNeighbor(-1),
-                          onNext: () => _goNeighbor(1),
-                          onJump: _goNumber,
-                        ),
-                        gap(6),
-                      ],
                       Row(
                         children: [
                           Text(
-                            widget.editId != null
-                                ? (widget.correct
-                                      ? 'تصحيح $titleType مرحّل'
-                                      : 'تعديل مسودة $titleType')
-                                : '$titleType جديد${original != null ? ' - على الفاتورة ${docNo(original!)}' : ''}',
+                            bidi(
+                              widget.editId != null
+                                  ? (widget.correct
+                                        ? 'تصحيح $titleType مرحّل'
+                                        : 'تعديل مسودة $titleType')
+                                  : '$titleType جديد${original != null ? ' - على الفاتورة ${docNo(original!)}' : ''}',
+                            ),
                             style: const TextStyle(
                               fontSize: 19,
                               fontWeight: FontWeight.w800,
@@ -1187,6 +1180,17 @@ class _S extends ConsumerState<InvoiceDialog> {
                             ),
                           ),
                           const Spacer(),
+                          // number and previous/next share the title row, so
+                          // the lines keep the height on small screens
+                          if (!isReturn) ...[
+                            DocNavBar(
+                              label: widget.editId == null ? 'جديد' : docLabel,
+                              onPrev: () => _goNeighbor(-1),
+                              onNext: () => _goNeighbor(1),
+                              onJump: _goNumber,
+                            ),
+                            const Spacer(),
+                          ],
                           if (isSale && !isReturn)
                             FilterChip(
                               label: const Text('سعر الجملة'),

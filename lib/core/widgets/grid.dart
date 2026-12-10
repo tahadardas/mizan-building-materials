@@ -156,7 +156,7 @@ class _DataGridState extends State<DataGrid> {
                 : C.text),
     );
     Widget w = Text(
-      t,
+      head || c.numeric ? t : bidi(t),
       style: style,
       overflow: TextOverflow.ellipsis,
       maxLines: 1,

@@ -93,10 +93,8 @@ class DashboardScreen extends ConsumerWidget {
             child: Row(
               children: [
                 CircleAvatar(
-                  backgroundColor: (color ?? C.secondary).withValues(
-                    alpha: .12,
-                  ),
-                  child: Icon(icon, color: color ?? C.secondary),
+                  backgroundColor: (color ?? C.accent).withValues(alpha: .12),
+                  child: Icon(icon, color: color ?? C.accent),
                 ),
                 gap(12),
                 Expanded(

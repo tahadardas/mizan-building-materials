@@ -382,7 +382,7 @@ class _S extends ConsumerState<ProductCard>
                   r.perBase
                       ? 'كل $baseName = ${r.val.text} $unitName'
                       : '1 $unitName = ${r.val.text} $baseName',
-                  style: const TextStyle(color: C.secondary, fontSize: 12),
+                  style: const TextStyle(color: C.accent, fontSize: 12),
                 ),
               ),
             gap(),

@@ -295,7 +295,7 @@ class _S extends ConsumerState<WizardScreen> {
                 gap(6),
                 LinearProgressIndicator(
                   value: (step + 1) / titles.length,
-                  color: C.secondary,
+                  color: C.accent,
                 ),
                 gap(18),
                 _body(),

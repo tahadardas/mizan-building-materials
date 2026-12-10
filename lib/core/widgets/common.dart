@@ -205,3 +205,12 @@ class PageBar extends StatelessWidget {
     ),
   );
 }
+
+/// Keeps hyphenated and signed numbers (2026-125, 2026-02-01, -1,250) in their
+/// own order inside Arabic text. For display only; never stored or copied.
+String bidi(String t) => t.replaceAllMapped(
+  RegExp(
+    r'(?<![A-Za-z0-9-])-?\d+(?:[,.]\d+)*(?:-\d+)+|(?<![A-Za-z0-9])-\d+(?:[,.]\d+)*',
+  ),
+  (m) => '\u2066${m[0]}\u2069',
+);

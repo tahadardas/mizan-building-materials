@@ -628,7 +628,7 @@ class _S extends ConsumerState<VoucherDialog> {
                                     child: Text(
                                       hint,
                                       style: const TextStyle(
-                                        color: C.secondary,
+                                        color: C.accent,
                                         fontWeight: FontWeight.w700,
                                       ),
                                     ),

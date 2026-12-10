@@ -341,6 +341,7 @@ class DocNavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = TextEditingController(text: label);
     return Row(
+      mainAxisSize: MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         IconButton.outlined(

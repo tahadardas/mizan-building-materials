@@ -66,7 +66,7 @@ class DocPreview extends StatelessWidget {
               children: [
                 if (navBar != null) ...[navBar!, gap(6)],
                 Text(
-                  doc.title,
+                  bidi(doc.title),
                   style: const TextStyle(
                     fontSize: 19,
                     fontWeight: FontWeight.w800,
@@ -74,7 +74,7 @@ class DocPreview extends StatelessWidget {
                   ),
                 ),
                 for (final l in doc.info)
-                  Text(l, style: const TextStyle(color: C.muted)),
+                  Text(bidi(l), style: const TextStyle(color: C.muted)),
                 gap(8),
                 Expanded(
                   child: DataGrid(
@@ -87,7 +87,10 @@ class DocPreview extends StatelessWidget {
                 ),
                 gap(8),
                 for (final l in doc.footer)
-                  Text(l, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Text(
+                    bidi(l),
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
                 gap(10),
                 Wrap(
                   spacing: 8,

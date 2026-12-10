@@ -1,3 +1,4 @@
+import 'common.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -427,7 +428,7 @@ Widget pageTitle(String t, {List<Widget> actions = const []}) => Padding(
     children: [
       Flexible(
         child: Text(
-          t,
+          bidi(t),
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(
             fontSize: 20,
