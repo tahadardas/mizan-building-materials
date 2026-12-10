@@ -65,7 +65,9 @@ class _CT extends ConsumerState<CustodyTab> {
     return [b, moves];
   }
 
-  void reload() => setState(() => f = _load());
+  void reload() => setState(() {
+    f = _load();
+  });
 
   Future<List<Opt>> _emps() async =>
       (await ref

@@ -260,6 +260,17 @@ class _S extends ConsumerState<VoucherDialog> {
         debtCur,
       );
       hint = 'الرصيد المستحق ($debtCur): ${fmtMoney(b.abs(), debtCur)}';
+      // a party may be customer and supplier: show how this meets the statement
+      final other = await sv.accounting.partyBalance(
+        type == 'receipt' ? '2100' : '1200',
+        contactId!,
+        debtCur,
+      );
+      if (other != 0) {
+        final net = b + other;
+        hint =
+            '$hint\nوله حساب ${type == 'receipt' ? 'كمورد' : 'كزبون'} ${fmtMoney(other.abs(), debtCur)} — صافي الكشف ${fmtMoney(net.abs(), debtCur)} ${net >= 0 ? '(عليه لنا)' : '(له علينا)'}';
+      }
     }
     if ((type == 'wage' || type == 'advance') && employeeId != null) {
       final bs = await sv.payroll.balances(employeeId!);

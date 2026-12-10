@@ -182,7 +182,9 @@ class _SB extends ConsumerState<StockBalances> {
         "SELECT p.id,p.name,p.code,p.min_stock,u.name unit,COALESCE(b.qty,0) qty,COALESCE(b.value_base,0) value,CASE WHEN COALESCE(b.qty,0)>0 THEN b.value_base*10000/b.qty ELSE 0 END avg FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 ${lowOnly ? 'AND COALESCE(b.qty,0)<=p.min_stock' : ''} ORDER BY p.code",
       );
 
-  void reload() => setState(() => f = _load());
+  void reload() => setState(() {
+    f = _load();
+  });
 
   Future<void> _opening() async {
     final sv = ref.read(servicesProvider);

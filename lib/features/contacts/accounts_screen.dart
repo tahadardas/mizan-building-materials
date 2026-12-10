@@ -199,6 +199,8 @@ class _SV extends ConsumerState<StatementView> {
   final from = TextEditingController(text: '${DateTime.now().year}-01-01'),
       to = TextEditingController(text: today());
   List<DRow> rows = [];
+  // period totals, and the two sides of a party that is customer AND supplier
+  int totD = 0, totC = 0, closing = 0, owesUs = 0, weOwe = 0;
   String name = '';
   Aging? aging;
   bool loaded = false;
@@ -240,10 +242,12 @@ class _SV extends ConsumerState<StatementView> {
       String desc,
       int d,
       int cr,
-      String ref,
-    ) {
+      String ref, [
+      List<DRow> items = const [],
+    ]) {
       if (d == 0 && cr == 0) return;
       all.add({
+        'items': items,
         'date': date,
         'sort': sort,
         'kind': kind,
@@ -266,9 +270,29 @@ class _SV extends ConsumerState<StatementView> {
       final no = '${i['fiscal_year']}-${i['number']}';
       final ref = 'invoice:${i['id']}';
       final dt = i['date'] as String, id = i['id'] as int;
+      // material, quantity and unit price under the document, for whoever may
+      // see that kind of document (purchase prices are costs)
+      final s = sv.session!;
+      final show = t.startsWith('sale')
+          ? s.can('sales:view')
+          : s.can('purchases:view') && s.can('cost.view');
+      final items = show
+          ? [
+              for (final x in await db.q(
+                "SELECT p.name,COALESCE(NULLIF(u.symbol,''),u.name) unit,i.qty,i.unit_price,i.line_total FROM invoice_items i JOIN products p ON p.id=i.product_id JOIN units u ON u.id=i.unit_id WHERE i.invoice_id=? ORDER BY i.id",
+                [id],
+              ))
+                <String, Object?>{
+                  'item': x['name'],
+                  'qty': '${Fx.qty(x['qty'] as int)} ${x['unit']}',
+                  'price': x['unit_price'],
+                  'line': x['line_total'],
+                },
+            ]
+          : <DRow>[];
       switch (t) {
         case 'sale':
-          add(dt, id * 2, 'sale', no, 'فاتورة مبيعات', gross, 0, ref);
+          add(dt, id * 2, 'sale', no, 'فاتورة مبيعات', gross, 0, ref, items);
           add(
             dt,
             id * 2 + 1,
@@ -280,7 +304,17 @@ class _SV extends ConsumerState<StatementView> {
             ref,
           );
         case 'sale_return':
-          add(dt, id * 2, 'sale_return', no, 'مرتجع مبيعات', 0, gross, ref);
+          add(
+            dt,
+            id * 2,
+            'sale_return',
+            no,
+            'مرتجع مبيعات',
+            0,
+            gross,
+            ref,
+            items,
+          );
           add(
             dt,
             id * 2 + 1,
@@ -292,7 +326,17 @@ class _SV extends ConsumerState<StatementView> {
             ref,
           );
         case 'purchase':
-          add(dt, id * 2, 'purchase', no, 'فاتورة مشتريات', 0, gross, ref);
+          add(
+            dt,
+            id * 2,
+            'purchase',
+            no,
+            'فاتورة مشتريات',
+            0,
+            gross,
+            ref,
+            items,
+          );
           add(
             dt,
             id * 2 + 1,
@@ -313,6 +357,7 @@ class _SV extends ConsumerState<StatementView> {
             gross,
             0,
             ref,
+            items,
           );
           add(
             dt,
@@ -359,6 +404,14 @@ class _SV extends ConsumerState<StatementView> {
         r['total'] as int,
         0,
         'rental:${r['id']}',
+        [
+          {
+            'item': 'ساعات تأجير',
+            'qty': Fx.qty(r['hours'] as int),
+            'price': r['hour_rate'],
+            'line': r['total'],
+          },
+        ],
       );
       add(
         r['date'] as String,
@@ -398,6 +451,7 @@ class _SV extends ConsumerState<StatementView> {
     });
     var run = 0;
     var open = 0;
+    var sumD = 0, sumC = 0;
     final out = <DRow>[];
     for (final r in all) {
       run += (r['d'] as int) - (r['c'] as int);
@@ -405,9 +459,30 @@ class _SV extends ConsumerState<StatementView> {
         open = run;
         continue;
       }
+      sumD += r['d'] as int;
+      sumC += r['c'] as int;
       if (side == 'd' && (r['d'] as int) == 0) continue;
       if (side == 'c' && (r['c'] as int) == 0) continue;
-      out.add({...r, 'run': run});
+      final items = r['items'] as List<DRow>;
+      if (items.length == 1) {
+        out.add({...r, ...items.first, 'run': run});
+      } else {
+        out.add({...r, 'run': run});
+        // detail lines: no money columns of their own, same document behind
+        for (final it in items) {
+          out.add({
+            ...it,
+            'date': '',
+            'kind': r['kind'],
+            'docno': '',
+            'description': '↳',
+            'd': null,
+            'c': null,
+            'run': null,
+            'ref': r['ref'],
+          });
+        }
+      }
     }
     out.insert(0, {
       'date': from.text,
@@ -429,8 +504,18 @@ class _SV extends ConsumerState<StatementView> {
       to.text,
       receivable: account == '1200',
     );
+    Future<int> side_(String code) async => await sv.db.scalarInt(
+      'SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id=? AND l.contact_id=? AND l.currency_code=? AND e.date<=?',
+      [await sv.accounting.accountId(code), contact, cur, to.text],
+    );
+    final receivable = await side_('1200'), payable = -await side_('2100');
     if (mounted) {
       setState(() {
+        totD = sumD;
+        totC = sumC;
+        closing = run;
+        owesUs = receivable;
+        weOwe = payable;
         rows = out;
         aging = ag;
       });
@@ -462,6 +547,7 @@ class _SV extends ConsumerState<StatementView> {
   TableDoc? _doc() {
     if (rows.isEmpty) return null;
     String m(int v) => fmtMoney(v, cur);
+    String mm(Object? v) => v == null ? '' : m(v as int);
     return TableDoc(
       needs: const {'contacts:view'},
       title: 'كشف حساب: $name',
@@ -472,12 +558,19 @@ class _SV extends ConsumerState<StatementView> {
         'نوع المستند',
         'الرقم',
         'البيان',
+        'المادة',
+        'الكمية',
+        'سعر الوحدة',
+        'قيمة المادة',
         'مدين',
         'دائن',
         'الرصيد',
       ],
-      numeric: const {4, 5, 6},
+      numeric: const {5, 6, 7, 8, 9, 10},
       footer: [
+        'مجموع المدين: ${m(totD)} | مجموع الدائن: ${m(totC)} | الرصيد: ${_balanceText(closing)}',
+        if (owesUs != 0 && weOwe != 0)
+          'منه: ذمته كزبون ${m(owesUs)} — ذمتنا له كمورد ${m(weOwe)}',
         if (aging != null)
           'أعمار الدين حتى ${to.text}: ${[for (var i = 0; i < 5; i++) '${Aging.labels[i]}: ${m(aging!.values[i])}'].join(' | ')} | الإجمالي المستحق: ${m(aging!.total)}',
       ],
@@ -488,15 +581,64 @@ class _SV extends ConsumerState<StatementView> {
             _t(r),
             '${r['docno']}',
             '${r['description'] ?? ''}',
-            m(r['d'] as int),
-            m(r['c'] as int),
-            m(r['run'] as int),
+            '${r['item'] ?? ''}',
+            '${r['qty'] ?? ''}',
+            mm(r['price']),
+            mm(r['line']),
+            mm(r['d']),
+            mm(r['c']),
+            mm(r['run']),
           ],
       ],
     );
   }
 
   String _t(DRow r) => _kinds['${r['kind']}'] ?? '';
+
+  String _balanceText(int v) =>
+      '${fmtMoney(v.abs(), cur)} $cur${v == 0
+          ? ''
+          : v > 0
+          ? ' (عليه لنا)'
+          : ' (له علينا)'}';
+
+  Widget _totals() {
+    Widget item(String label, String value, [Color? color]) => Text.rich(
+      TextSpan(
+        text: '$label: ',
+        children: [
+          TextSpan(
+            text: value,
+            style: TextStyle(fontWeight: FontWeight.w800, color: color),
+          ),
+        ],
+      ),
+    );
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Wrap(
+          spacing: 28,
+          runSpacing: 4,
+          children: [
+            item('مجموع المدين', fmtMoney(totD, cur)),
+            item('مجموع الدائن', fmtMoney(totC, cur)),
+            item(
+              'الرصيد',
+              _balanceText(closing),
+              closing < 0 ? C.danger : C.success,
+            ),
+            // both sides, so the voucher's "due" figure can be found here
+            if (owesUs != 0 && weOwe != 0)
+              item(
+                'منه',
+                'ذمته كزبون ${fmtMoney(owesUs, cur)} — ذمتنا له كمورد ${fmtMoney(weOwe, cur)}',
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -631,36 +773,35 @@ class _SV extends ConsumerState<StatementView> {
             onOpen: (r) async {
               final rf = '${r['ref'] ?? ''}';
               if (rf.isEmpty || rf.endsWith(':0')) return;
-              if (await openDocument(context, ref, rf)) _run();
+              if (await openDocument(context, ref, rf, edit: true)) _run();
             },
             cols: [
               const Col('التاريخ', 'date'),
               Col('نوع المستند', 'kind', flex: 2, fmt: _t),
               const Col('الرقم', 'docno'),
               const Col('البيان', 'description', flex: 3),
-              Col(
-                'مدين',
-                'd',
-                type: CT.money,
-                fmt: (r) => fmtMoney(r['d'] as int, cur),
-              ),
-              Col(
-                'دائن',
-                'c',
-                type: CT.money,
-                fmt: (r) => fmtMoney(r['c'] as int, cur),
-              ),
-              Col(
-                'الرصيد',
-                'run',
-                type: CT.money,
-                fmt: (r) => fmtMoney(r['run'] as int, cur),
-              ),
+              const Col('المادة', 'item', flex: 2),
+              const Col('الكمية', 'qty'),
+              for (final (title, key) in const [
+                ('سعر الوحدة', 'price'),
+                ('قيمة المادة', 'line'),
+                ('مدين', 'd'),
+                ('دائن', 'c'),
+                ('الرصيد', 'run'),
+              ])
+                Col(
+                  title,
+                  key,
+                  type: CT.money,
+                  fmt: (r) =>
+                      r[key] == null ? '' : fmtMoney(r[key] as int, cur),
+                ),
             ],
             rows: rows,
             empty: 'اختر حساباً لعرض الكشف',
           ),
         ),
+        if (contact != null && rows.isNotEmpty) _totals(),
       ],
     );
   }

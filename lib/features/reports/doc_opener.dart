@@ -9,6 +9,7 @@ import '../../core/permissions/permissions.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/doc_preview.dart';
 import '../../core/widgets/fields.dart';
+import '../equipment/equipment_dialogs.dart';
 import '../sales/invoice_dialog.dart';
 import '../sales/invoice_doc.dart';
 import '../treasury/voucher_dialog.dart';
@@ -120,8 +121,10 @@ const _tables = {
 Future<bool> openDocument(
   BuildContext context,
   WidgetRef wref,
-  String ref,
-) async {
+  String ref, {
+  // ledger drill-down: open the original form ready to correct, when allowed
+  bool edit = false,
+}) async {
   var changed = false;
   var cur = ref;
   while (true) {
@@ -140,6 +143,15 @@ Future<bool> openDocument(
         ? await _editableVoucher(wref, id)
         : null;
     if (!context.mounted) return changed;
+    if (edit) {
+      final form = await _editForm(wref, parts[0], id);
+      if (!context.mounted) return changed;
+      if (form != null) {
+        final saved = await form(context);
+        if (saved == true) wref.read(tickProvider.notifier).bump();
+        return saved == true || changed;
+      }
+    }
     if (type != null) {
       return await showVoucherDialog(context, type, editId: id) == true ||
           changed;
@@ -152,6 +164,46 @@ Future<bool> openDocument(
       return res == true || changed;
     }
   }
+}
+
+/// The edit form of an invoice, rental or equipment expense the user may
+/// change; null = show the viewer (returns, cancelled, no permission).
+Future<Future<bool?> Function(BuildContext)?> _editForm(
+  WidgetRef w,
+  String kind,
+  int id,
+) async {
+  final sv = w.read(servicesProvider);
+  final s = sv.session;
+  if (s == null) return null;
+  if (kind == 'invoice') {
+    final h = await sv.db.q1(
+      'SELECT doc_type,status FROM invoices WHERE id=?',
+      [id],
+    );
+    final type = h?['doc_type'] as String?;
+    if (type == null || type.endsWith('_return')) return null;
+    final status = h!['status'];
+    if (status == 'cancelled' ||
+        !s.can('${type == 'sale' ? 'sales' : 'purchases'}:edit')) {
+      return null;
+    }
+    return (c) =>
+        showInvoiceDialog(c, type, editId: id, correct: status == 'posted');
+  }
+  final rental = kind == 'rental';
+  if (!rental && kind != 'equip_exp') return null;
+  final r = await sv.db.q1(
+    "SELECT 1 FROM ${rental ? 'equipment_rentals' : 'equipment_expenses'} WHERE id=? AND status='posted'",
+    [id],
+  );
+  if (r == null ||
+      !s.allows(rental ? 'equipment.rentals' : 'equipment.expenses')) {
+    return null;
+  }
+  return (c) => rental
+      ? showRentalDialog(c, editId: id)
+      : showEquipExpenseDialog(c, editId: id);
 }
 
 /// Voucher type when the current user may edit voucher [id], else null (the

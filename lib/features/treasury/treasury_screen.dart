@@ -81,7 +81,7 @@ class _MS extends ConsumerState<_Movements> {
       [box, from.text],
     );
     final rows = await db.q(
-      "SELECT e.date,e.source_type,e.kind,e.description,l.debit_orig din,l.credit_orig dout,l.currency_code cur FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.cashbox_id=? AND e.date BETWEEN ? AND ? ORDER BY e.date,e.id,l.id",
+      "SELECT e.date,e.source_type,e.source_id,e.kind,e.description,l.debit_orig din,l.credit_orig dout,l.currency_code cur FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.cashbox_id=? AND e.date BETWEEN ? AND ? ORDER BY e.date,e.id,l.id",
       [box, from.text, to.text],
     );
     var run = opening;
@@ -104,7 +104,9 @@ class _MS extends ConsumerState<_Movements> {
     return (boxes, out);
   }
 
-  void reload() => setState(() => f = _load());
+  void reload() => setState(() {
+    f = _load();
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -227,6 +229,19 @@ class _MS extends ConsumerState<_Movements> {
                 const Col('الرصيد', 'run', type: CT.money, curKey: 'cur'),
               ],
               rows: d.$2,
+              // the movement's own document; a voucher opens ready to edit
+              onOpen: (r) async {
+                if (r['source_type'] == null) return; // opening balance
+                if (await openDocument(
+                  context,
+                  ref,
+                  '${r['source_type']}:${r['source_id']}',
+                  edit: true,
+                )) {
+                  ref.read(tickProvider.notifier).bump();
+                  reload();
+                }
+              },
             ),
           ),
         ],
