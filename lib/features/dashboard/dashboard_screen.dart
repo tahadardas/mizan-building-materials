@@ -248,6 +248,7 @@ class DashboardScreen extends ConsumerWidget {
                           gap(6),
                           Expanded(
                             child: DataGrid(
+                              copyModule: 'inventory',
                               dense: true,
                               cols: const [
                                 Col('المادة', 'name', flex: 2),
@@ -275,6 +276,7 @@ class DashboardScreen extends ConsumerWidget {
                           gap(6),
                           Expanded(
                             child: DataGrid(
+                              copyModule: 'inventory',
                               dense: true,
                               empty:
                                   'لا توجد نواقص (تظهر المواد التي حُدّد لها حد أدنى)',

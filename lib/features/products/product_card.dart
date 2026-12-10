@@ -458,14 +458,16 @@ class _S extends ConsumerState<ProductCard>
 
   Widget _moves() => PagedBox(
     query: ref.read(servicesProvider).db.q,
+    // cost columns are not even read without the right to see them
     sql:
-        "SELECT date,type,qty_base,unit_cost_base,value_base,doc_no,notes FROM inventory_movements WHERE product_id=? ORDER BY id DESC",
+        "SELECT date,type,qty_base,${ref.read(sessionProvider)!.canSeeCost ? 'unit_cost_base,value_base,' : ''}doc_no,notes FROM inventory_movements WHERE product_id=? ORDER BY id DESC",
     args: [widget.id],
     builder: (_, rows) {
       final s = ref.read(sessionProvider)!;
       return Padding(
         padding: const EdgeInsets.all(10),
         child: DataGrid(
+          copyModule: 'inventory',
           cols: [
             const Col('التاريخ', 'date', flex: 2),
             Col('النوع', 'type', flex: 2, fmt: (r) => _mt(r['type'] as String)),
@@ -498,11 +500,19 @@ class _S extends ConsumerState<ProductCard>
   Widget _docs() => PagedBox(
     query: ref.read(servicesProvider).db.q,
     sql:
-        "SELECT v.date,v.doc_type,v.fiscal_year,v.number,v.currency_code cur,v.status,i.qty,i.unit_price,i.line_total,u.name unit,c.name party FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN units u ON u.id=i.unit_id LEFT JOIN contacts c ON c.id=v.contact_id WHERE i.product_id=? AND (? OR v.doc_type NOT IN ('purchase','purchase_return')) ORDER BY v.date DESC, v.id DESC",
-    args: [widget.id, ref.read(sessionProvider).allows('cost.view') ? 1 : 0],
+        "SELECT v.date,v.doc_type,v.fiscal_year,v.number,v.currency_code cur,v.status,i.qty,i.unit_price,i.line_total,u.name unit,c.name party FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN units u ON u.id=i.unit_id LEFT JOIN contacts c ON c.id=v.contact_id WHERE i.product_id=? AND ((? AND v.doc_type IN ('sale','sale_return')) OR (? AND v.doc_type IN ('purchase','purchase_return'))) ORDER BY v.date DESC, v.id DESC",
+    args: [
+      widget.id,
+      ref.read(sessionProvider).allows('sales:view') ? 1 : 0,
+      ref.read(sessionProvider).allows('purchases:view') &&
+              ref.read(sessionProvider).allows('cost.view')
+          ? 1
+          : 0,
+    ],
     builder: (_, rows) => Padding(
       padding: const EdgeInsets.all(10),
       child: DataGrid(
+        copyModule: 'products',
         cols: [
           const Col('التاريخ', 'date', flex: 2),
           Col(

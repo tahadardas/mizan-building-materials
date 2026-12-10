@@ -211,6 +211,7 @@ class _MS extends ConsumerState<_Movements> {
           gap(),
           Expanded(
             child: DataGrid(
+              copyModule: 'treasury',
               cols: [
                 const Col('التاريخ', 'date'),
                 Col(
@@ -334,6 +335,7 @@ class _VS extends ConsumerState<_Vouchers> {
           child: AsyncBox<List<DRow>>(
             future: f,
             builder: (_, rows) => DataGrid(
+              copyModule: 'treasury',
               cols: [
                 Col('الرقم', 'number', fmt: docNo),
                 Col(

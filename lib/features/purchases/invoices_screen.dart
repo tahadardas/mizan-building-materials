@@ -171,6 +171,7 @@ class _S extends ConsumerState<InvoicesScreen> {
           child: AsyncBox<List<DRow>>(
             future: f,
             builder: (_, rows) => DataGrid(
+              copyModule: module,
               cols: [
                 Col('الرقم', 'number', fmt: docNo),
                 const Col('التاريخ', 'date'),

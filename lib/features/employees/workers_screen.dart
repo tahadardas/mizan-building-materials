@@ -354,6 +354,7 @@ class _PS extends ConsumerState<_Payroll> {
                 "SELECT p.*, e.name FROM payroll_entries p JOIN employees e ON e.id=p.employee_id ORDER BY p.id DESC",
             stamp: listStamp,
             builder: (_, rows) => DataGrid(
+              copyModule: 'employees',
               cols: [
                 Col('الرقم', 'number', fmt: docNo),
                 const Col('العامل', 'name', flex: 2),
@@ -530,6 +531,7 @@ class _ES extends ConsumerState<_EmpStatement> {
       gap(),
       Expanded(
         child: DataGrid(
+          copyModule: 'employees',
           cols: [
             const Col('التاريخ', 'date'),
             Col(

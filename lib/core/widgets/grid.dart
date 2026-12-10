@@ -187,12 +187,13 @@ class _DataGridState extends State<DataGrid> {
   }
 
   Future<void> _copy(String txt, String done) async {
+    // fail closed: a grid that does not say what it shows cannot be copied
+    if (widget.copyModule == null && widget.copyNeeds.isEmpty) {
+      toast(context, 'النسخ غير متاح لهذه القائمة', error: true);
+      return;
+    }
     try {
-      final a = DataGrid.copyAuthorizer;
-      if (a != null &&
-          (widget.copyModule != null || widget.copyNeeds.isNotEmpty)) {
-        await a(widget.copyModule, widget.copyNeeds);
-      }
+      await DataGrid.copyAuthorizer?.call(widget.copyModule, widget.copyNeeds);
     } catch (e) {
       if (mounted) toast(context, '$e', error: true);
       return;

@@ -247,6 +247,7 @@ class _LS extends ConsumerState<_List> {
             sql: widget.sql,
             stamp: stamp,
             builder: (_, rows) => DataGrid(
+              copyModule: 'equipment',
               onOpen: (r) async {
                 final k = switch ((widget.key as ValueKey?)?.value) {
                   'trips' => 'trip',

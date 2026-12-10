@@ -310,6 +310,7 @@ class _CuS extends ConsumerState<_Currencies> {
                 sql: 'SELECT * FROM exchange_rates ORDER BY date DESC,id DESC',
                 stamp: stamp,
                 builder: (_, rows) => DataGrid(
+                  copyModule: 'settings',
                   cols: [
                     const Col('التاريخ', 'date'),
                     const Col('العملة', 'currency_code'),
@@ -570,6 +571,7 @@ class _Audit extends ConsumerWidget {
     builder: (ctx, raw) {
       final rows = auditRows(raw);
       return DataGrid(
+        copyModule: 'settings',
         onOpen: (r) => showAuditDetail(ctx, r),
         cols: const [
           Col('الوقت', 'ts_h', flex: 2),

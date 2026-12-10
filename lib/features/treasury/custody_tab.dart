@@ -546,6 +546,7 @@ class _CT extends ConsumerState<CustodyTab> {
             SizedBox(
               height: 220,
               child: DataGrid(
+                copyModule: 'employees',
                 cols: const [
                   Col('الموظف', 'name', flex: 2),
                   Col('العملة', 'cur'),
@@ -608,6 +609,7 @@ class _CT extends ConsumerState<CustodyTab> {
             gap(6),
             Expanded(
               child: DataGrid(
+                copyModule: 'employees',
                 cols: [
                   const Col('التاريخ', 'date'),
                   Col(

@@ -626,6 +626,7 @@ class _SV extends ConsumerState<StatementView> {
         gap(),
         Expanded(
           child: DataGrid(
+            copyModule: 'contacts',
             rowColor: _color,
             onOpen: (r) async {
               final rf = '${r['ref'] ?? ''}';
@@ -676,6 +677,7 @@ class _Receivables extends ConsumerWidget {
           "SELECT c.id,c.name,l.currency_code cur,COALESCE(SUM(CASE WHEN a.code='1200' THEN l.debit_orig-l.credit_orig END),0) recv,COALESCE(SUM(CASE WHEN a.code='2100' THEN l.credit_orig-l.debit_orig END),0) pay FROM journal_lines l JOIN accounts a ON a.id=l.account_id JOIN contacts c ON c.id=l.contact_id WHERE a.code IN ('1200','2100') GROUP BY c.id,l.currency_code HAVING recv<>0 OR pay<>0 ORDER BY c.name",
         ),
     builder: (_, rows) => DataGrid(
+      copyModule: 'contacts',
       cols: const [
         Col('الحساب', 'name', flex: 3),
         Col('العملة', 'cur'),

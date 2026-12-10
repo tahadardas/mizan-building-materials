@@ -119,6 +119,7 @@ class _PL extends ConsumerState<_ProductsList> {
             ],
             stamp: stamp,
             builder: (_, rows) => DataGrid(
+              copyModule: 'products',
               cols: const [
                 Col('الرمز', 'code'),
                 Col('المادة', 'name', flex: 3),
@@ -276,6 +277,7 @@ class _SB extends ConsumerState<StockBalances> {
                 (a, r) => a + (r['value'] as int),
               );
               return DataGrid(
+                copyModule: 'inventory',
                 cols: [
                   const Col('الرمز', 'code'),
                   const Col('المادة', 'name', flex: 3),

@@ -163,6 +163,7 @@ class _US extends ConsumerState<UsersTab> {
               child: AsyncBox<List<DRow>>(
                 future: users,
                 builder: (_, rows) => DataGrid(
+                  copyModule: 'users',
                   cols: const [
                     Col('المستخدم', 'username'),
                     Col('الاسم', 'full_name', flex: 2),
@@ -210,6 +211,7 @@ class _US extends ConsumerState<UsersTab> {
               child: AsyncBox<List<DRow>>(
                 future: roles,
                 builder: (_, rows) => DataGrid(
+                  copyModule: 'users',
                   cols: const [
                     Col('المجموعة', 'name', flex: 2),
                     Col('نظامية', 'is_system', type: CT.bool_),
@@ -507,6 +509,7 @@ class _BS extends ConsumerState<BackupTab> {
         gap(12),
         Expanded(
           child: DataGrid(
+            copyModule: 'backup',
             cols: [
               Col(
                 'ملف النسخة',

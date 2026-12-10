@@ -146,6 +146,7 @@ class _S extends ConsumerState<MasterScreen> {
             args: _query().$2,
             stamp: stamp,
             builder: (_, rows) => DataGrid(
+              copyModule: c.module,
               cols: c.cols,
               rows: rows,
               onOpen: s.can('${c.module}:edit') ? _edit : null,
