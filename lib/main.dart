@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'app/providers.dart';
+import 'app/recovery.dart';
 import 'app/root.dart';
 import 'app/theme.dart';
 import 'core/database/app_database.dart';
@@ -38,7 +39,22 @@ Future<void> main() async {
     return;
   }
   await _migrateOldData(dir);
-  final db = await AppDatabase.open(File(p.join(dir.path, 'mizan.db')));
+  final dbFile = File(p.join(dir.path, 'mizan.db'));
+  AppDatabase? opened;
+  List<String> problems;
+  try {
+    opened = await AppDatabase.open(dbFile);
+    // opening runs any upgrade (after its safety copy); then check the file
+    problems = await opened.structuralProblems();
+  } catch (e) {
+    problems = ['$e'];
+  }
+  if (problems.isNotEmpty) {
+    await opened?.close();
+    runApp(RecoveryApp(dbFile: dbFile, problems: problems));
+    return;
+  }
+  final db = opened!;
   final sv = Services(db, dir);
   var first = (await sv.accounting.setting('first_run_done', '0')) != '1';
   if (first && await sv.auth.hasUsers()) {
@@ -56,10 +72,11 @@ Future<void> main() async {
       '${DateTime.now().toIso8601String().substring(0, 16)} $e',
     );
   }
+  final center = await sv.accounting.setting('center_name', '');
   runApp(
     ProviderScope(
       overrides: [servicesProvider.overrideWithValue(sv)],
-      child: MizanApp(firstRun: first),
+      child: MizanApp(firstRun: first, centerName: center),
     ),
   );
 }
@@ -82,8 +99,9 @@ Future<void> _migrateOldData(Directory dir) async {
 }
 
 class MizanApp extends ConsumerStatefulWidget {
-  const MizanApp({super.key, required this.firstRun});
+  const MizanApp({super.key, required this.firstRun, this.centerName = ''});
   final bool firstRun;
+  final String centerName;
   @override
   ConsumerState<MizanApp> createState() => _MizanAppState();
 }
@@ -117,7 +135,9 @@ class _MizanAppState extends ConsumerState<MizanApp> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'ميزان - مركز المليحة لمواد البناء',
+    // the business's own name from its settings, never a hard-coded one
+    title:
+        'ميزان — ${widget.centerName.isEmpty ? 'مركز الرحمن لمواد البناء' : widget.centerName}',
     debugShowCheckedModeBanner: false,
     theme: buildTheme(),
     locale: const Locale('ar'),

@@ -760,6 +760,19 @@ void main() {
     await db.customStatement(
       'CREATE TABLE IF NOT EXISTS migration_exceptions (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ref TEXT, detail TEXT, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT \'open\', resolution TEXT, resolved_by INTEGER, resolved_at TEXT)',
     );
+    await sv.treasury.create(
+      VoucherInput(
+        type: 'capital',
+        date: '2026-02-01',
+        cashboxId: usdBox,
+        amount: d('1'),
+      ),
+    );
+    final no =
+        (await db.q1(
+              "SELECT fiscal_year||'-'||number n FROM vouchers ORDER BY id DESC",
+            ))!['n']
+            as String;
     final e = await db.ins(
       "INSERT INTO migration_exceptions(kind,ref,detail,created_at) VALUES('negative_without_layer','product:$sand','x','2026-01-01')",
     );
@@ -768,7 +781,7 @@ void main() {
       [sand, -d('3')],
     );
     await expectLater(
-      () => sv.integrity.resolveException(e, 'تم', docRef: 'جرد 1'),
+      () => sv.integrity.resolveException(e, 'تم', docRef: no),
       throwsA(isA<AppException>()),
     );
     await sv.integrity.reviewException(e, 'قيد المتابعة');
@@ -778,7 +791,11 @@ void main() {
       () => sv.integrity.resolveException(e, 'تم'),
       throwsA(isA<AppException>()),
     );
-    await sv.integrity.resolveException(e, 'تم', docRef: 'جرد 1');
+    await expectLater(
+      () => sv.integrity.resolveException(e, 'تم', docRef: '2026-999'),
+      throwsA(isA<AppException>()),
+    );
+    await sv.integrity.resolveException(e, 'تم', docRef: no);
     expect(await sv.integrity.openExceptions(), isEmpty);
   });
 

@@ -31,6 +31,23 @@ class AppDatabase extends _$AppDatabase {
 
   factory AppDatabase.memory() => AppDatabase(NativeDatabase.memory());
 
+  /// Structural damage that makes the file unsafe for business use (empty
+  /// list = sound). Checked on every start, before anything may be written.
+  Future<List<String>> structuralProblems() async {
+    final out = <String>[];
+    final ic = await customSelect('PRAGMA integrity_check').get();
+    if (ic.isEmpty || ic.first.data.values.first != 'ok') {
+      out.add('integrity_check: ${ic.firstOrNull?.data.values.first}');
+    }
+    final fk = await customSelect('PRAGMA foreign_key_check').get();
+    for (final r in fk.take(10)) {
+      out.add(
+        'foreign_key: ${r.data['table']} صف ${r.data['rowid']} ← ${r.data['parent']}',
+      );
+    }
+    return out;
+  }
+
   @override
   int get schemaVersion => currentVersion;
 
@@ -324,6 +341,8 @@ class AppDatabase extends _$AppDatabase {
   /// V7: effective-value corrections used by incremental re-costing. Partial
   /// billings made before V7 have no correction rows: reported, not guessed.
   Future<void> _migrateV7() async {
+    // migration_exceptions and healed columns must exist before use
+    await _ensureColumns();
     await customStatement(
       'CREATE TABLE IF NOT EXISTS cost_reprices (id INTEGER PRIMARY KEY AUTOINCREMENT, movement_id INTEGER NOT NULL REFERENCES inventory_movements(id), delta INTEGER NOT NULL, source_type TEXT NOT NULL, source_id INTEGER NOT NULL, created_at TEXT NOT NULL)',
     );

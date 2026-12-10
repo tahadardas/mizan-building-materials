@@ -269,6 +269,11 @@ class IntegrityService {
             docRef!.isEmpty) {
           throw AppException('أدخل رقم مستند التصحيح');
         }
+        if (docRef != null && docRef.isNotEmpty && !await _postedDoc(docRef)) {
+          throw AppException(
+            'لا يوجد مستند مرحّل بالرقم $docRef (فاتورة أو سند أو جرد)',
+          );
+        }
         final problem = await _exceptionProblem(kind, '${e['ref']}');
         if (problem != null) {
           throw AppException('لا يمكن اعتبار الحالة معالَجة: $problem');
@@ -288,6 +293,20 @@ class IntegrityService {
         newData: {'note': text, 'kind': e['kind'], 'ref': e['ref']},
       );
     });
+  }
+
+  /// "year-number" of a posted invoice, voucher or stock count.
+  Future<bool> _postedDoc(String ref) async {
+    for (final t in ['invoices', 'vouchers', 'stock_counts']) {
+      if (await db.q1(
+            "SELECT 1 FROM $t WHERE fiscal_year||'-'||number=? AND status='posted'",
+            [ref],
+          ) !=
+          null) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// Why the case behind an exception is still open (null = check passes).
