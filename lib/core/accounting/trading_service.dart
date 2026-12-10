@@ -1104,6 +1104,7 @@ class TradingService {
           sourceId: id,
           sourceItemId: it['id'] as int,
           docNo: 'مب-$no',
+          costBasis: 'layer_cancel',
         );
       }
       if (rc.r2 > 0) {

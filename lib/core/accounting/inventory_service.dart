@@ -321,8 +321,8 @@ class InventoryService {
       return Fx.mulDiv(Fx.mulDiv(v, Fx.qScale, q), o, Fx.qScale);
     }
 
-    // sale item -> (old, new) total effective cost, for later returns
-    final saleChange = <int, (int, int)>{};
+    // sale item -> (old, new, qty) total effective cost, for later returns
+    final saleChange = <int, (int, int, int)>{};
     final saleMoves = <int, DRow>{};
     // movements whose value changed, so that their reversal follows them
     final changed = <int, ({String type, int value})>{};
@@ -364,16 +364,25 @@ class InventoryService {
           diff: q > 0 ? -(nv - r) : nv - r,
         ));
       } else if (q > 0) {
-        // a sale return re-enters at the (re-costed) cost of the sale it undoes
+        // returned GOODS follow the re-costed sale they undo. The part that
+        // only cancelled the sale's own negative layer keeps its provisional
+        // cost: those units never existed, so no purchase price applies.
         final itemId = m['source_item_id'] as int?;
         if (t == 'sale_return' && itemId != null) {
           final oi = await db.q1(
             'SELECT original_item_id FROM invoice_items WHERE id=?',
             [itemId],
           );
-          final ch = oi == null ? null : saleChange[oi['original_item_id']];
-          if (ch != null && ch.$1 > 0) {
-            nv = Fx.mulDiv(r, ch.$2, ch.$1) + seed;
+          final item = oi?['original_item_id'] as int?;
+          final ch = item == null ? null : saleChange[item];
+          if (ch != null && !await _cancelledLayer(m, item!)) {
+            final cancelled = await db.scalarInt(
+              "SELECT COALESCE(SUM(y.qty),0) FROM layer_returns y JOIN negative_stock_layers l ON l.id=y.layer_id WHERE y.status='active' AND l.source_invoice_item_id=?",
+              [item],
+            );
+            // the change belongs to the units that really left stock
+            final real = ch.$3 - cancelled;
+            if (real > 0) nv = r + Fx.mulDiv(ch.$2 - ch.$1, q, real) + seed;
           }
         }
         // a count surplus was valued at the running average
@@ -424,7 +433,11 @@ class InventoryService {
               await _addReprice(sm['id'] as int, part, sourceType, sourceId);
               final ch = saleChange[item];
               final old = ch?.$1 ?? eff(sm) + await settled(item);
-              saleChange[item] = (old, (ch?.$2 ?? old) + part);
+              saleChange[item] = (
+                old,
+                (ch?.$2 ?? old) + part,
+                (sm['qty_base'] as int).abs(),
+              );
               vb -= part;
             }
           }
@@ -461,7 +474,7 @@ class InventoryService {
         if (t == 'sale' && itemId != null) {
           final adj = await settled(itemId);
           saleMoves[itemId] = m;
-          saleChange[itemId] = (r + adj, nv + adj);
+          saleChange[itemId] = (r + adj, nv + adj, -q);
         }
         if (nv - r - seed != 0) {
           out.add((
@@ -712,5 +725,17 @@ class InventoryService {
       );
       return id;
     });
+  }
+
+  /// Did this sale-return movement only cancel the sale's negative layer?
+  /// Marked on posting; older rows are recognised by their layer_returns row.
+  Future<bool> _cancelledLayer(DRow m, int saleItemId) async {
+    if (m['cost_basis'] == 'layer_cancel') return true;
+    if (m['cost_basis'] != null) return false;
+    return await db.q1(
+          "SELECT 1 FROM layer_returns y JOIN negative_stock_layers l ON l.id=y.layer_id WHERE y.return_invoice_id=? AND l.source_invoice_item_id=? AND y.qty=? AND y.cost=?",
+          [m['source_id'], saleItemId, m['qty_base'], m['value_base']],
+        ) !=
+        null;
   }
 }

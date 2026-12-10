@@ -622,4 +622,48 @@ void main() {
     expect(await stock(sand), d('60'));
     await integrity();
   });
+
+  // sell 15 against a trip of 10 (estimate 5): 10 real units + 5 negative
+  Future<(int, int)> mixed() async {
+    await allowNeg();
+    await buy(gravel, m3, '1', '5', date: '2026-02-01');
+    await buy(sand, m3, '1', '5', date: '2026-01-31');
+    await sell(sand, m3, '1', '20', date: '2026-01-31'); // last cost 5
+    final t = await trip('10');
+    final i = await sell(sand, m3, '15', '20', date: '2026-02-02');
+    return (t, i);
+  }
+
+  test(
+    'E01: returning the negative part is never re-priced by the bill',
+    () async {
+      final (t, i) = await mixed();
+      await ret(i, '5', '20', date: '2026-02-03');
+      await billTrips([t], '10', '8');
+      expect(await stock(sand), 0);
+      expect(await sv_(sand), 0);
+      expect(await bal('5100'), d('85')); // 5 first sale + 80
+      expect(await bal('2150'), 0);
+      expect(await sv.negative.openQty(sand), 0);
+      await integrity();
+    },
+  );
+
+  test('E01: mixed return, then repeated returns after re-pricing', () async {
+    final (t, i) = await mixed();
+    await ret(i, '8', '20', date: '2026-02-03'); // 5 negative + 3 real
+    await billTrips([t], '10', '8');
+    expect(await stock(sand), d('3'));
+    expect(await sv_(sand), d('24'));
+    expect(await bal('5100'), d('61')); // 5 + 7 @8
+    await ret(i, '4', '20', date: '2026-02-11');
+    final r = await id('SELECT MAX(id) FROM invoices');
+    expect(await stock(sand), d('7'));
+    expect(await sv_(sand), d('56'));
+    expect(await bal('5100'), d('29')); // 5 + 3 @8
+    await sv.trading.cancel(r, 'x', reverseDate: '2026-02-12');
+    expect(await sv_(sand), d('24'));
+    expect(await bal('5100'), d('61'));
+    await integrity();
+  });
 }
