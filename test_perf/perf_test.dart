@@ -89,7 +89,40 @@ void main() {
           ),
         ], paid: '10'),
       ),
-    ).catchError((Object e) => print('PERF save failed: $e'));
+    );
+    // repeated to report percentiles; a failed save fails the benchmark
+    final times = <int>[];
+    for (var i = 0; i < 30; i++) {
+      final w = Stopwatch()..start();
+      await sv.trading.saveAndPost(
+        sale([
+          ItemInput(
+            productId: sand,
+            unitId: m3,
+            qty: d('1'),
+            unitPrice: d('10'),
+          ),
+        ], paid: '10'),
+      );
+      times.add(w.elapsedMilliseconds);
+    }
+    times.sort();
+    print(
+      'PERF save x30: P50 ${times[14]} ms, P95 ${times[28]} ms, max ${times.last} ms',
+    );
+    await time(
+      'party statement',
+      () => db.q(
+        'SELECT e.date,l.debit_orig,l.credit_orig FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.contact_id=? AND l.currency_code=? ORDER BY e.date,e.id',
+        [cust, 'USD'],
+      ),
+    );
+    await time('startup open + structural check', () async {
+      final other = await AppDatabase.open(File('${dir.path}/p.db'));
+      final problems = await other.structuralProblems();
+      await other.close();
+      expect(problems, isEmpty);
+    });
     await time(
       'profit by product (year)',
       () => sv.profit.byProduct(from: '2025-01-01', to: '2025-12-31'),
