@@ -1,6 +1,6 @@
 ﻿; Inno Setup script - Mizan (Building Materials Management)
 #define AppName "ميزان - مركز المليحة لمواد البناء"
-#define AppVersion "1.3.1"
+#define AppVersion "1.3.2"
 #define SrcDir "..\build\windows\x64\runner\Release"
 
 [Setup]

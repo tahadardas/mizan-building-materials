@@ -24,7 +24,9 @@ void main() {
     sv = Services(db, dir)..session = uid;
     String seq(int n) =>
         'WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM s WHERE i<$n)';
-    final unit = await id('SELECT base_unit_id FROM products WHERE id=?', [sand]);
+    final unit = await id('SELECT base_unit_id FROM products WHERE id=?', [
+      sand,
+    ]);
     await db.transaction(() async {
       await db.customStatement(
         "${seq(1000)} INSERT INTO products(code,name,base_unit_id,active) SELECT 'P'||i,'مادة '||i,$unit,1 FROM s",
@@ -88,7 +90,10 @@ void main() {
         ], paid: '10'),
       ),
     ).catchError((Object e) => print('PERF save failed: $e'));
-    await time('profit by product (year)', () => sv.profit.byProduct(from: '2025-01-01', to: '2025-12-31'));
+    await time(
+      'profit by product (year)',
+      () => sv.profit.byProduct(from: '2025-01-01', to: '2025-12-31'),
+    );
     await time('open balances', () => sv.accounting.openBalances('2025-12-31'));
     await db.close();
     await dir.delete(recursive: true).catchError((_) => dir);
