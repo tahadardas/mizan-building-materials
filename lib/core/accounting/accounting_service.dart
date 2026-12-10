@@ -551,11 +551,12 @@ class AccountingService {
     }
   }
 
-  /// What can leave the box on [date]: the lowest end-of-day balance from that
-  /// date on (a back-dated payment must not overdraw any later day).
+  /// What can leave the box on [date]: the lowest running balance, entry by
+  /// entry (date, then posting order), from the point a new entry of that date
+  /// would take. A back-dated payment must not overdraw anything after it.
   Future<int> cashAvailable(int cashboxId, String cur, String date) async {
     final rows = await db.q(
-      'SELECT e.date d, SUM(l.debit_orig-l.credit_orig) v FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id=? AND l.cashbox_id=? AND l.currency_code=? GROUP BY e.date ORDER BY e.date',
+      'SELECT e.date d, SUM(l.debit_orig-l.credit_orig) v FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id=? AND l.cashbox_id=? AND l.currency_code=? GROUP BY e.id ORDER BY e.date, e.id',
       [await accountId('1010'), cashboxId, cur],
     );
     var run = 0, asOf = 0;
@@ -571,7 +572,7 @@ class AccountingService {
     return later == null || asOf < later ? asOf : later;
   }
 
-  /// No cash box may be negative at the end of any day.
+  /// No cash box may be negative after any entry.
   Future<void> assertCash(Iterable<int> cashboxIds) async {
     for (final id in cashboxIds.toSet()) {
       final b = await db.q1(

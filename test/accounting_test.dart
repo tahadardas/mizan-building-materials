@@ -834,4 +834,20 @@ void main() {
     expect(await db.scalarInt('SELECT COUNT(*) FROM equipment_trips'), 1);
     expect(await db.scalarInt('SELECT COUNT(*) FROM equipment_expenses'), 1);
   });
+
+  test(
+    'E03: the box may not dip below zero between two entries of a day',
+    () async {
+      await drain();
+      await usd('capital', '100', '2026-03-01');
+      await usd('drawing', '100', '2026-03-02');
+      await usd('capital', '100', '2026-03-02');
+      // end of every day is >= 50, but the box would be -50 after the drawing
+      await expectLater(
+        () => usd('drawing', '50', '2026-03-01'),
+        throwsA(isA<AppException>()),
+      );
+      expect(await cash(usdBox), d('100'));
+    },
+  );
 }
