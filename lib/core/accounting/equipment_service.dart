@@ -127,25 +127,82 @@ class EquipmentService {
     });
   }
 
-  /// Total cost (trips x cost) of unallocated inbound trips of an equipment in [currency].
+  /// Freight of a trip not yet charged. Policy: a trip's freight follows the
+  /// billed quantity (pro rata); the last billing takes the exact remainder, so
+  /// the freight is never charged twice nor lost to rounding.
+  static int freightFor(
+    int tripTotal,
+    int qtyReceived,
+    int qtyInvoiced,
+    int billQty,
+  ) {
+    if (qtyReceived <= 0) return billQty > 0 ? tripTotal : 0;
+    final done = Fx.mulDiv(tripTotal, qtyInvoiced, qtyReceived);
+    if (qtyInvoiced + billQty >= qtyReceived) return tripTotal - done;
+    return Fx.mulDiv(tripTotal, qtyInvoiced + billQty, qtyReceived) - done;
+  }
+
+  /// Total freight still uncharged of the inbound trips of an equipment.
   Future<int> unallocatedTripCost(
     int equipmentId,
     String currency,
     String uptoDate,
-  ) async => db.scalarInt(
-    "SELECT COALESCE(SUM(trips_count*trip_cost),0) FROM equipment_trips WHERE stock_state<>'cancelled' AND equipment_id=? AND kind='inbound' AND purchase_invoice_id IS NULL AND currency_code=? AND date<=?",
-    [equipmentId, currency, uptoDate],
-  );
+  ) async {
+    var sum = 0;
+    for (final t in await selectableTrips(equipmentId, currency, uptoDate)) {
+      sum += t['freight_rem'] as int;
+    }
+    return sum;
+  }
 
-  /// Inbound trips that can still be attached to a purchase invoice.
+  /// Inbound trips that can still be attached to a purchase invoice: status
+  /// unbilled or partially invoiced (never fully invoiced / cancelled / held
+  /// by another live draft). [forInvoiceId] keeps a draft's own trips visible.
   Future<List<DRow>> selectableTrips(
     int equipmentId,
     String currency,
-    String uptoDate,
-  ) => db.q(
-    "SELECT t.id,t.date,t.trips_count,t.trip_cost,t.qty_actual,t.quarry,p.name pname,t.product_id FROM equipment_trips t LEFT JOIN products p ON p.id=t.product_id WHERE t.stock_state<>'cancelled' AND t.equipment_id=? AND t.kind='inbound' AND t.purchase_invoice_id IS NULL AND (t.currency_code=? OR t.currency_code IS NULL) AND t.date<=? ORDER BY t.date,t.id",
-    [equipmentId, currency, uptoDate],
-  );
+    String uptoDate, {
+    int? forInvoiceId,
+  }) async {
+    final rows = await db.q(
+      """SELECT t.id,t.date,t.trips_count,t.trip_cost,t.qty_actual,t.quarry,p.name pname,t.product_id,t.purchase_invoice_id,
+         g.qty_received,g.qty_invoiced,g.remaining_unbilled_cost,g.status gstatus,
+         hi.status held_status, hi.id held_id
+         FROM equipment_trips t LEFT JOIN products p ON p.id=t.product_id
+         LEFT JOIN goods_receipts g ON g.trip_id=t.id
+         LEFT JOIN invoices hi ON hi.id=t.purchase_invoice_id
+         WHERE t.stock_state<>'cancelled' AND t.equipment_id=? AND t.kind='inbound'
+           AND (t.currency_code=? OR t.currency_code IS NULL) AND t.date<=?
+           AND COALESCE(g.status,'unbilled') IN ('unbilled','partial')
+         ORDER BY t.date,t.id""",
+      [equipmentId, currency, uptoDate],
+    );
+    final out = <DRow>[];
+    for (final t in rows) {
+      final held = t['held_id'] as int?;
+      final st = t['held_status'] as String?;
+      // held by another live draft/posted-unfinished invoice?
+      if (held != null && held != forInvoiceId && st == 'draft') continue;
+      if (held != null &&
+          held != forInvoiceId &&
+          t['gstatus'] == null &&
+          st != 'cancelled') {
+        continue; // legacy link to a posted invoice
+      }
+      final total = (t['trips_count'] as int) * (t['trip_cost'] as int);
+      final rec = (t['qty_received'] as int?) ?? (t['qty_actual'] as int);
+      final inv = (t['qty_invoiced'] as int?) ?? 0;
+      out.add({
+        ...t,
+        'qty_received': rec,
+        'qty_invoiced': inv,
+        'qty_remaining': rec - inv,
+        'trip_total': total,
+        'freight_rem': freightFor(total, rec, inv, rec - inv),
+      });
+    }
+    return out;
+  }
 
   Future<int> addExpense({
     required int equipmentId,

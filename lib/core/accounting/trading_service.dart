@@ -540,6 +540,15 @@ class TradingService {
       if (gr?['status'] == 'invoiced') {
         throw AppException('النقلة مفوترة بالكامل مسبقاً');
       }
+      final heldBy = t['purchase_invoice_id'] as int?;
+      if (heldBy != null && heldBy != invoiceId) {
+        final hs = await db.q1('SELECT status FROM invoices WHERE id=?', [
+          heldBy,
+        ]);
+        if (hs?['status'] == 'draft') {
+          throw AppException('النقلة محجوزة لمسودة فاتورة أخرى؛ حرّرها أولاً');
+        }
+      }
       if (i.freightMode == 'own' && t['equipment_id'] != i.freightEquipmentId) {
         throw AppException('النقلة تخص آلية مختلفة عن المختارة');
       }

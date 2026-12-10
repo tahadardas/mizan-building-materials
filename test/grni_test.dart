@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mizan/core/accounting/equipment_service.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/core/fixed.dart';
 import 'core_test.dart' hide main;
@@ -241,4 +242,41 @@ void main() {
       await integrity();
     });
   }
+
+  // ---- V1.3.1 C03: partial billing in the selection workflow ----
+  test('C03 A08/A09: 30m trip billed 20 then 10; freight once; list updates', () async {
+    final eq = await trailer();
+    final t = await sv.equipment.addTrip(
+      equipmentId: eq,
+      date: '2026-02-01',
+      kind: 'inbound',
+      productId: sand,
+      qtyActual: d('30'),
+      tripCost: d('90'),
+      currency: 'USD',
+      estUnitCost: d('5'),
+    );
+    var l = await sv.equipment.selectableTrips(eq, 'USD', '2026-02-10');
+    expect(l.length, 1);
+    expect(l[0]['qty_remaining'], d('30'));
+    expect(l[0]['freight_rem'], d('90'));
+    await billTrips([t], '20', '5', date: '2026-02-10');
+    l = await sv.equipment.selectableTrips(eq, 'USD', '2026-02-11');
+    expect(l.length, 1, reason: 'partially invoiced trip stays selectable');
+    expect(l[0]['qty_remaining'], d('10'));
+    expect(l[0]['freight_rem'], d('30'));
+    expect(l[0]['gstatus'], 'partial');
+    await billTrips([t], '10', '5', date: '2026-02-11');
+    expect(await stock(sand), d('30'));
+    expect(await bal('2150'), 0);
+    l = await sv.equipment.selectableTrips(eq, 'USD', '2026-02-12');
+    expect(l, isEmpty);
+    expect(
+      EquipmentService.freightFor(d('100'), d('3'), 0, d('1')) +
+          EquipmentService.freightFor(d('100'), d('3'), d('1'), d('1')) +
+          EquipmentService.freightFor(d('100'), d('3'), d('2'), d('1')),
+      d('100'),
+    );
+    await integrity();
+  });
 }

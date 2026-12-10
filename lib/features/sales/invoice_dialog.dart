@@ -10,6 +10,7 @@ import '../../app/theme.dart';
 import '../../core/accounting/trading_service.dart';
 import '../../core/accounting/accounting_service.dart';
 import '../../core/fixed.dart';
+import '../../core/accounting/equipment_service.dart';
 import '../../core/printing/export_service.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
@@ -586,36 +587,72 @@ class _S extends ConsumerState<InvoiceDialog> {
     final trips = await ref
         .read(servicesProvider)
         .equipment
-        .selectableTrips(equipId!, cur, date.text);
+        .selectableTrips(equipId!, cur, date.text, forInvoiceId: id);
     if (!mounted) return;
     if (trips.isEmpty) {
       toast(context, 'لا توجد نقلات واردة غير مرتبطة بهذه الآلية', error: true);
       return;
     }
     final sel = {...tripIds};
+    // billing quantity per trip (defaults to what is still unbilled)
+    final qtyCtl = {
+      for (final t in trips)
+        t['id'] as int: TextEditingController(
+          text: Fx.fmt(
+            t['qty_remaining'] as int,
+            Fx.qScale,
+            trim: true,
+          ).replaceAll(',', ''),
+        ),
+    };
     final ok = await showDialog<bool>(
       context: context,
       builder: (dc) => StatefulBuilder(
         builder: (dc, setD) => AlertDialog(
-          title: const Text('اختر النقلات المرتبطة بهذه الفاتورة'),
+          title: const Text('اختر النقلات وكميات الفوترة'),
           content: SizedBox(
-            width: 460,
+            width: 640,
             child: ListView(
               shrinkWrap: true,
               children: [
                 for (final t in trips)
-                  CheckboxListTile(
-                    value: sel.contains(t['id'] as int),
-                    onChanged: (v) => setD(
-                      () => v == true
-                          ? sel.add(t['id'] as int)
-                          : sel.remove(t['id'] as int),
-                    ),
-                    title: Text(
-                      '${t['date']}  •  ${t['trips_count']} نقلة × ${Fx.fmt(t['trip_cost'] as int, Fx.mScale, trim: true)}',
-                    ),
-                    subtitle: Text(
-                      (t['pname'] as String?) ?? 'بدون مادة محددة',
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      children: [
+                        Checkbox(
+                          value: sel.contains(t['id'] as int),
+                          onChanged: (v) => setD(
+                            () => v == true
+                                ? sel.add(t['id'] as int)
+                                : sel.remove(t['id'] as int),
+                          ),
+                        ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'نقلة #${t['id']}  •  ${t['date']}  •  ${(t['pname'] as String?) ?? 'بدون مادة'}  •  ${t['gstatus'] == 'partial' ? 'مفوترة جزئياً' : 'غير مفوترة'}',
+                              ),
+                              Text(
+                                'مستلم ${Fx.fmt(t['qty_received'] as int, Fx.qScale, trim: true)} • مفوتر ${Fx.fmt(t['qty_invoiced'] as int, Fx.qScale, trim: true)} • متبقٍ ${Fx.fmt(t['qty_remaining'] as int, Fx.qScale, trim: true)} • تكلفة مؤقتة متبقية ${Fx.fmt((t['remaining_unbilled_cost'] as int?) ?? 0, Fx.mScale, trim: true)} • أجرة غير محمّلة ${Fx.fmt(t['freight_rem'] as int, Fx.mScale, trim: true)}',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ],
+                          ),
+                        ),
+                        SizedBox(
+                          width: 90,
+                          child: TextField(
+                            controller: qtyCtl[t['id'] as int],
+                            decoration: const InputDecoration(
+                              labelText: 'كمية الفوترة',
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
               ],
@@ -637,7 +674,15 @@ class _S extends ConsumerState<InvoiceDialog> {
     if (ok != true) return;
     var total = 0;
     for (final t in trips.where((t) => sel.contains(t['id'] as int))) {
-      total += (t['trips_count'] as int) * (t['trip_cost'] as int);
+      final rem = t['qty_remaining'] as int;
+      var q = Fx.parse(qtyCtl[t['id'] as int]!.text, Fx.qScale);
+      if (q <= 0 || q > rem) q = rem;
+      total += EquipmentService.freightFor(
+        t['trip_total'] as int,
+        t['qty_received'] as int,
+        t['qty_invoiced'] as int,
+        q,
+      );
     }
     tripIds = sel.toList();
     transport.text = Fx.fmt(total, Fx.mScale, trim: true).replaceAll(',', '');
