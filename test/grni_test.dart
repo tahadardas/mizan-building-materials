@@ -405,4 +405,33 @@ void main() {
       throwsA(isA<AppException>()),
     );
   });
+
+  test('E04 C09: legacy zero-cost trip is billed through the safe receipt path', () async {
+    final eq = await trailer();
+    final tid = await db.ins(
+      "INSERT INTO equipment_trips(equipment_id,date,kind,product_id,qty_actual,stock_state,currency_code) VALUES(?,'2026-02-01','inbound',?,?,'received','USD')",
+      [eq, sand, d('10')],
+    );
+    await db.ins(
+      "INSERT INTO inventory_movements(product_id,date,type,qty_base,unit_cost_base,value_base,source_type,source_id,ts) VALUES(?,'2026-02-01','purchase',?,0,0,'trip',?,'x')",
+      [sand, d('10'), tid],
+    );
+    await db.upd(
+      'INSERT INTO stock_balances(product_id,qty,value_base) VALUES(?,?,0) ON CONFLICT(product_id) DO UPDATE SET qty=excluded.qty,value_base=0',
+      [sand, d('10')],
+    );
+    await sv.accounting.setSetting('allow_negative_stock', '1');
+    await sell(sand, m3, '4', '20', date: '2026-02-05'); // legacy cost 0
+    expect(await bal('5100'), 0);
+    await billTrips([tid], '10', '8', date: '2026-02-10');
+    // 80 actual: 4 sold units carry 32, 6 in stock carry 48; qty never doubled
+    expect(await stock(sand), d('6'));
+    expect(await sv_(sand), d('48'));
+    expect(await bal('5100'), d('32'));
+    expect(
+      await db.scalarInt("SELECT COUNT(*) FROM inventory_movements WHERE type='reversal'"),
+      0,
+    );
+    await integrity();
+  });
 }

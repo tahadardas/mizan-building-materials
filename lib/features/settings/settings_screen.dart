@@ -346,6 +346,7 @@ class _System extends ConsumerStatefulWidget {
 class _SS extends ConsumerState<_System> {
   String closed = '';
   List<String> checks = [];
+  List<DRow> exceptions = [];
   final date = TextEditingController(text: today());
 
   @override
@@ -356,6 +357,63 @@ class _SS extends ConsumerState<_System> {
         .accounting
         .setting('closed_through')
         .then((v) => mounted ? setState(() => closed = v) : null);
+    _loadExceptions();
+  }
+
+  Future<void> _loadExceptions() async {
+    final rows = await ref.read(servicesProvider).integrity.openExceptions();
+    if (mounted) setState(() => exceptions = rows);
+  }
+
+  Future<void> _resolve(DRow e) async {
+    final c = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dc) => AlertDialog(
+        title: const Text('معالجة استثناء ترحيل'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('${e['kind']} — ${e['ref']}\n${e['detail']}'),
+              const SizedBox(height: 8),
+              TextField(
+                controller: c,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'ما الذي تمت مراجعته/معالجته؟ (إلزامي)',
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'هذا الإجراء يوثّق المراجعة فقط ولا ينشئ قيوداً؛ التصحيح يتم بمستند مرتجع أو جرد معتمد.',
+                style: TextStyle(fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dc, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dc, true),
+            child: const Text('تأكيد المعالجة'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await guard(context, () async {
+      await ref
+          .read(servicesProvider)
+          .integrity
+          .resolveException(e['id'] as int, c.text);
+      await _loadExceptions();
+    }, ok: 'تم توثيق المعالجة');
   }
 
   Future<void> _check() async {
@@ -470,6 +528,26 @@ class _SS extends ConsumerState<_System> {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
+                  if (exceptions.isNotEmpty) ...[
+                    gap(),
+                    const Text(
+                      'استثناءات مفتوحة (ترحيل/بيانات قديمة)',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: C.primary,
+                      ),
+                    ),
+                    for (final e in exceptions)
+                      ListTile(
+                        dense: true,
+                        title: Text('${e['kind']} — ${e['ref']}'),
+                        subtitle: Text('${e['detail']}'),
+                        trailing: TextButton(
+                          onPressed: () => _resolve(e),
+                          child: const Text('تمت المراجعة'),
+                        ),
+                      ),
+                  ],
                 ],
               ),
             ),

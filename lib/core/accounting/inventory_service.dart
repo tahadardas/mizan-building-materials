@@ -124,7 +124,9 @@ class InventoryService {
         }
         final unc = Fx.mulDiv(last, out - covered, Fx.qScale);
         value = (covered > 0 ? b.value : 0) + unc;
-        basis ??= src == 'estimated' ? 'manual_estimate' : 'provisional_negative';
+        basis ??= src == 'estimated'
+            ? 'manual_estimate'
+            : 'provisional_negative';
         onUncovered?.call(out - covered, unc, src);
       } else if (b.qty > 0 && out >= b.qty) {
         value = b.value; // clears residual rounding
@@ -326,7 +328,12 @@ class InventoryService {
       final byAverage = basis != null
           ? basis == 'moving_average'
           : (qa > 0 && qb > 0 && cost(qa, va, o) == r);
-      if (const {'sale', 'purchase_return', 'count_loss', 'waste'}.contains(t) &&
+      if (const {
+            'sale',
+            'purchase_return',
+            'count_loss',
+            'waste',
+          }.contains(t) &&
           byAverage &&
           qa > 0 &&
           qb > 0) {

@@ -1,4 +1,5 @@
 import '../database/app_database.dart';
+import '../permissions/permissions.dart';
 import 'accounting_service.dart';
 import 'inventory_service.dart';
 
@@ -181,12 +182,43 @@ class IntegrityService {
             ) >
             0
         ? await db.q(
-            'SELECT ref,detail FROM migration_exceptions ORDER BY id LIMIT 12',
+            "SELECT ref,detail FROM migration_exceptions WHERE status='open' ORDER BY id LIMIT 12",
           )
         : <DRow>[];
     add('استثناءات الترحيل التاريخي', [
       for (final r in mig) '${r['ref']}: ${r['detail']}',
     ]);
     return out;
+  }
+
+  /// Open legacy/migration exceptions (for the system-integrity screen).
+  Future<List<DRow>> openExceptions() => db.q(
+    "SELECT id,kind,ref,detail,created_at FROM migration_exceptions WHERE status='open' ORDER BY id",
+  );
+
+  /// A manager acknowledges / resolves an exception. Never posts anything:
+  /// corrections are made through normal documents, this only records that the
+  /// case was reviewed, by whom and why (audited).
+  Future<void> resolveException(int id, String note) async {
+    acc.session().need('period.close');
+    if (note.trim().isEmpty) throw AppException('اكتب سبب/وصف المعالجة');
+    await db.transaction(() async {
+      final e = await db.q1('SELECT * FROM migration_exceptions WHERE id=?', [
+        id,
+      ]);
+      if (e == null || e['status'] != 'open') {
+        throw AppException('الاستثناء غير موجود أو معالَج مسبقاً');
+      }
+      await db.upd(
+        "UPDATE migration_exceptions SET status='resolved', resolution=?, resolved_by=?, resolved_at=? WHERE id=?",
+        [note.trim(), acc.userId, DateTime.now().toIso8601String(), id],
+      );
+      await acc.audit(
+        'resolve',
+        'migration_exception',
+        id,
+        newData: {'note': note.trim(), 'kind': e['kind'], 'ref': e['ref']},
+      );
+    });
   }
 }

@@ -172,9 +172,18 @@ class AppDatabase extends _$AppDatabase {
   /// Self-healing for columns added after a user's database was created
   /// (idempotent; runs on every open, never touches data).
   Future<void> _ensureColumns() async {
+    await customStatement(
+      "CREATE TABLE IF NOT EXISTS migration_exceptions (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ref TEXT, detail TEXT, created_at TEXT NOT NULL)",
+    );
     const wanted = {
       'contacts': [('currency_code', 'TEXT REFERENCES currencies(code)')],
       'equipment_trips': [('stock_state', "TEXT NOT NULL DEFAULT 'none'")],
+      'migration_exceptions': [
+        ('status', "TEXT NOT NULL DEFAULT 'open'"),
+        ('resolution', 'TEXT'),
+        ('resolved_by', 'INTEGER'),
+        ('resolved_at', 'TEXT'),
+      ],
       'inventory_movements': [
         ('source_item_id', 'INTEGER'),
         ('cost_basis', 'TEXT'),
@@ -274,7 +283,42 @@ class AppDatabase extends _$AppDatabase {
     await customStatement(
       "UPDATE inventory_movements SET cost_basis='reversal' WHERE type='reversal' AND cost_basis IS NULL",
     );
+    // Legacy zero-cost trip receipts become settleable receipts: the quantity
+    // already in the stock ledger is kept (never reversed and re-entered).
+    await customStatement(legacyTripReceiptSql);
+    await customStatement(
+      "UPDATE migration_exceptions SET status='resolved', resolution='حُوّلت إلى استلام قابل للتسوية في V6', resolved_at=? WHERE kind='legacy_trip_zero_cost' AND status='open' AND CAST(SUBSTR(ref,6) AS INTEGER) IN (SELECT trip_id FROM goods_receipts)",
+      [DateTime.now().toIso8601String()],
+    );
+    // Post-upgrade verification (reported, never silently repaired).
+    final now = DateTime.now().toIso8601String();
+    final ic = await customSelect('PRAGMA integrity_check').get();
+    if (ic.isNotEmpty && ic.first.data.values.first != 'ok') {
+      await customStatement(
+        "INSERT INTO migration_exceptions(kind,ref,detail,created_at) VALUES('integrity_check','db',?,?)",
+        ['${ic.first.data.values.first}', now],
+      );
+    }
+    final fk = await customSelect('PRAGMA foreign_key_check').get();
+    for (final r in fk.take(50)) {
+      await customStatement(
+        "INSERT INTO migration_exceptions(kind,ref,detail,created_at) VALUES('foreign_key',?,?,?)",
+        [
+          '${r.data['table']}:${r.data['rowid']}',
+          'مرجع غير صالح إلى ${r.data['parent']}',
+          now,
+        ],
+      );
+    }
   }
+
+  /// Adopts legacy received trips (no goods receipt) as unbilled receipts,
+  /// optionally one trip only.
+  static const legacyTripReceiptSql =
+      "INSERT OR IGNORE INTO goods_receipts(trip_id,product_id,receipt_date,qty_received,qty_invoiced,provisional_cost,provisional_unit_cost,cost_source,actual_cost,remaining_unbilled_cost,movement_id,status,created_at) "
+      "SELECT t.id,t.product_id,t.date,m.qty_base,0,m.value_base,m.unit_cost_base,'legacy',0,m.value_base,m.id,'unbilled',strftime('%Y-%m-%dT%H:%M:%S','now') "
+      "FROM equipment_trips t JOIN inventory_movements m ON m.source_type='trip' AND m.source_id=t.id AND m.type='purchase' AND m.qty_base>0 "
+      "WHERE t.stock_state='received' AND t.product_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM goods_receipts g WHERE g.trip_id=t.id)";
 
   /// V4: negative-stock layers/settlements, cost_adjustment movement type,
   /// exact historical cost/discount allocation (replaces the faulty V3 SQL).

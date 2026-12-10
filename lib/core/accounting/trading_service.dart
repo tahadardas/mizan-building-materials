@@ -722,6 +722,7 @@ class TradingService {
     final shares = Fx.largestRemainder(creditBase, [
       for (var k = 0; k < items.length; k++) nets[k] + fAlloc[k],
     ]);
+    await goods.adoptLegacyTrips(id);
     var provTotal = 0, cogsTotal = 0, lossTotal = 0;
     for (var k = 0; k < items.length; k++) {
       final it = items[k];
@@ -755,22 +756,6 @@ class TradingService {
       await db.upd(
         'UPDATE invoice_items SET unit_cost_base=?, alloc_freight=?, cost_value=? WHERE id=?',
         [Fx.mulDiv(shares[k], Fx.qScale, qb), fAlloc[k], shares[k], it['id']],
-      );
-    }
-    // Legacy (pre-1.3) zero-cost receipts: replaced by this invoice's stock.
-    for (final t in await db.q(
-      "SELECT id FROM equipment_trips WHERE purchase_invoice_id=? AND stock_state='received' AND NOT EXISTS(SELECT 1 FROM goods_receipts g WHERE g.trip_id=equipment_trips.id)",
-      [id],
-    )) {
-      await inv.reverseSource(
-        'trip',
-        t['id'] as int,
-        date,
-        skipLaterCheck: true,
-      );
-      await db.upd(
-        "UPDATE equipment_trips SET stock_state='replaced' WHERE id=?",
-        [t['id']],
       );
     }
     if (provTotal != 0 || cogsTotal != 0 || lossTotal != 0) {

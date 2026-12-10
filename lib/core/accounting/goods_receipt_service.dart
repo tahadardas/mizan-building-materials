@@ -129,6 +129,22 @@ class GoodsReceiptService {
     );
   }
 
+  /// Pre-1.3 trips were received at zero cost without a receipt record. They
+  /// are adopted as settleable receipts (quantity from the existing movement
+  /// is kept; nothing is reversed and re-entered).
+  Future<void> adoptLegacyTrips(int invoiceId) async {
+    await db.upd(AppDatabase.legacyTripReceiptSql);
+    final left = await db.scalarInt(
+      "SELECT COUNT(*) FROM equipment_trips t WHERE t.purchase_invoice_id=? AND t.stock_state='received' AND NOT EXISTS(SELECT 1 FROM goods_receipts g WHERE g.trip_id=t.id)",
+      [invoiceId],
+    );
+    if (left > 0) {
+      throw AppException(
+        'نقلة مستلمة قديمة لا يمكن تحويلها تلقائياً (لا توجد حركة استلام مطابقة). راجع استثناءات الترحيل في شاشة سلامة النظام.',
+      );
+    }
+  }
+
   /// Receipts still waiting for billing on trips linked to [invoiceId].
   Future<List<DRow>> _open(int invoiceId, int productId) => db.q(
     "SELECT gr.* FROM goods_receipts gr JOIN equipment_trips t ON t.id=gr.trip_id WHERE t.purchase_invoice_id=? AND gr.product_id=? AND gr.status IN ('unbilled','partial') ORDER BY gr.id",
