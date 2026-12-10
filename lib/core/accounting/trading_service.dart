@@ -705,7 +705,7 @@ class TradingService {
     final shares = Fx.largestRemainder(creditBase, [
       for (var k = 0; k < items.length; k++) nets[k] + fAlloc[k],
     ]);
-    var provTotal = 0, cogsTotal = 0;
+    var provTotal = 0, cogsTotal = 0, lossTotal = 0;
     for (var k = 0; k < items.length; k++) {
       final it = items[k];
       final qb = it['qty_base'] as int;
@@ -721,6 +721,7 @@ class TradingService {
       );
       provTotal += billed.prov;
       cogsTotal += billed.cogs;
+      lossTotal += billed.loss;
       if (qb - billed.qty > 0) {
         await goods.receive(
           productId: pid,
@@ -755,11 +756,11 @@ class TradingService {
         [t['id']],
       );
     }
-    if (provTotal != 0 || cogsTotal != 0) {
+    if (provTotal != 0 || cogsTotal != 0 || lossTotal != 0) {
       final base = await acc.baseCurrency();
       // net stock effect = actual cost less what GRNI already holds and what
       // went to COGS; it may be negative (actual below provisional).
-      final stockDelta = creditBase - provTotal - cogsTotal;
+      final stockDelta = creditBase - provTotal - cogsTotal - lossTotal;
       lines.removeAt(0);
       if (stockDelta > 0) {
         lines.add(JLine.dr('1100', stockDelta, currency: base));
@@ -771,6 +772,11 @@ class TradingService {
         lines.add(JLine.dr('5100', cogsTotal, currency: base));
       } else if (cogsTotal < 0) {
         lines.add(JLine.cr('5100', -cogsTotal, currency: base));
+      }
+      if (lossTotal > 0) {
+        lines.add(JLine.dr('5600', lossTotal, currency: base));
+      } else if (lossTotal < 0) {
+        lines.add(JLine.cr('5600', -lossTotal, currency: base));
       }
     }
     await acc.post(
@@ -930,6 +936,7 @@ class TradingService {
           valueBase: rc.c1,
           sourceType: 'invoice',
           sourceId: id,
+          sourceItemId: it['id'] as int,
           docNo: 'مب-$no',
         );
       }

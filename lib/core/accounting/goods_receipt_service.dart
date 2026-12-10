@@ -54,6 +54,7 @@ class GoodsReceiptService {
       valueBase: valueBase,
       sourceType: sourceType,
       sourceId: sourceId,
+      sourceItemId: itemId == 0 ? null : itemId,
       docNo: docNo,
       notes: notes,
     );
@@ -138,7 +139,7 @@ class GoodsReceiptService {
   /// [itemValue] is the actual base value of the whole item. Returns what part
   /// of the item was already in stock and the ledger effect, so the caller
   /// receives only the remainder and builds the journal entry.
-  Future<({int qty, int actual, int prov, int cogs})> billItem({
+  Future<({int qty, int actual, int prov, int cogs, int loss})> billItem({
     required int invoiceId,
     required String date,
     required int productId,
@@ -147,7 +148,7 @@ class GoodsReceiptService {
     required String docNo,
   }) async {
     final rs = await _open(invoiceId, productId);
-    if (rs.isEmpty) return (qty: 0, actual: 0, prov: 0, cogs: 0);
+    if (rs.isEmpty) return (qty: 0, actual: 0, prov: 0, cogs: 0, loss: 0);
     final totalRem = rs.fold<int>(
       0,
       (a, r) => a + (r['qty_received'] as int) - (r['qty_invoiced'] as int),
@@ -166,7 +167,7 @@ class GoodsReceiptService {
       left -= q;
     }
     final parts = Fx.largestRemainder(aCover, [for (final t in take) t.$2]);
-    var provSum = 0, cogsSum = 0;
+    var provSum = 0, cogsSum = 0, lossSum = 0;
     for (var k = 0; k < take.length; k++) {
       final r = take[k].$1, q = take[k].$2, a = parts[k];
       final oldInv = r['qty_invoiced'] as int;
@@ -230,6 +231,11 @@ class GoodsReceiptService {
         var sp = 0;
         for (final x in diffs) {
           sp += x.diff;
+          if (x.type == 'count_loss' || x.type == 'waste') {
+            lossSum += x.diff;
+          } else {
+            cogsSum += x.diff;
+          }
           final itemId = await _saleItemOf(x);
           if (x.type == 'sale' && x.sourceType == 'invoice' && itemId == null) {
             await db.ins(
@@ -289,9 +295,15 @@ class GoodsReceiptService {
         );
       }
       provSum += prov;
-      cogsSum += s;
+      cogsSum += dCov; // covered-negative part is always cost of goods sold
     }
-    return (qty: cover, actual: aCover, prov: provSum, cogs: cogsSum);
+    return (
+      qty: cover,
+      actual: aCover,
+      prov: provSum,
+      cogs: cogsSum,
+      loss: lossSum,
+    );
   }
 
   /// Maps an outbound movement to the sale item it priced (null for other
@@ -300,7 +312,15 @@ class GoodsReceiptService {
     ({int movementId, String type, String sourceType, int sourceId, int diff})
     x,
   ) async {
-    if (x.type != 'sale' || x.sourceType != 'invoice') return null;
+    if (x.sourceType != 'invoice') return null;
+    if (x.type == 'sale_return') {
+      final m = await db.q1(
+        'SELECT o.original_item_id oi FROM inventory_movements im JOIN invoice_items o ON o.id=im.source_item_id WHERE im.id=?',
+        [x.movementId],
+      );
+      return m?['oi'] as int?;
+    }
+    if (x.type != 'sale') return null;
     final m = await db.q1(
       'SELECT source_item_id FROM inventory_movements WHERE id=?',
       [x.movementId],

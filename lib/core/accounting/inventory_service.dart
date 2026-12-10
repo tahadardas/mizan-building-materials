@@ -268,6 +268,7 @@ class InventoryService {
             int diff,
           })
         >[];
+    final saleChange = <int, (int, int)>{};
     final rows = await db.q(
       'SELECT * FROM inventory_movements WHERE product_id=? AND id>=? ORDER BY id',
       [productId, fromMovementId],
@@ -281,26 +282,58 @@ class InventoryService {
         vb += v + delta;
         continue;
       }
-      if (q >= 0) {
+      final t = m['type'] as String;
+      final basis = m['cost_basis'] as String?;
+      if (q > 0) {
+        var nv = v;
+        // a sale return re-enters at the (re-costed) cost of the sale it undoes
+        final itemId = m['source_item_id'] as int?;
+        if (t == 'sale_return' && itemId != null) {
+          final oi = await db.q1(
+            'SELECT original_item_id FROM invoice_items WHERE id=?',
+            [itemId],
+          );
+          final ch = oi == null ? null : saleChange[oi['original_item_id']];
+          if (ch != null && ch.$1 > 0) {
+            nv = Fx.mulDiv(v, ch.$2, ch.$1);
+          }
+        }
+        if (nv != v) {
+          out.add((
+            movementId: m['id'] as int,
+            type: t,
+            sourceType: m['source_type'] as String,
+            sourceId: m['source_id'] as int,
+            diff: -(nv - v), // COGS effect of a larger return value is lower
+          ));
+        }
         qa += q;
         va += v;
         qb += q;
+        vb += nv;
+        continue;
+      }
+      if (q == 0) {
+        // value-only movements are part of the recorded value history
+        va += v;
         vb += v;
         continue;
       }
       final o = -q, r = -v;
       var nb = r;
-      final t = m['type'] as String;
-      if (const {
-            'sale',
-            'purchase_return',
-            'count_loss',
-            'waste',
-          }.contains(t) &&
+      // Only movements valued by the running average are re-costed. Legacy
+      // rows without a basis fall back to the numeric match.
+      final byAverage = basis != null
+          ? basis == 'moving_average'
+          : (qa > 0 && qb > 0 && cost(qa, va, o) == r);
+      if (const {'sale', 'purchase_return', 'count_loss', 'waste'}.contains(t) &&
+          byAverage &&
           qa > 0 &&
-          qb > 0 &&
-          cost(qa, va, o) == r) {
+          qb > 0) {
         nb = cost(qb, vb, o);
+      }
+      if (t == 'sale' && m['source_item_id'] != null) {
+        saleChange[m['source_item_id'] as int] = (r, nb);
       }
       if (nb != r) {
         out.add((

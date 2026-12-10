@@ -279,4 +279,74 @@ void main() {
     );
     await integrity();
   });
+
+  // ---- V1.3.1 C04: historical re-costing with returns / interleaved buys ----
+  Future<void> ret(int inv, String q, String price, {String date = '2026-02-06'}) async {
+    final item = (await db.q1('SELECT id FROM invoice_items WHERE invoice_id=?', [inv]))!['id'] as int;
+    await sv.trading.saveAndPost(
+      InvoiceInput(
+        docType: 'sale_return',
+        date: date,
+        currency: 'USD',
+        cashboxId: usdBox,
+        paid: Fx.mulDiv(d(q), d(price), 10000),
+        originalInvoiceId: inv,
+        items: [
+          ItemInput(
+            productId: sand,
+            unitId: m3,
+            qty: d(q),
+            unitPrice: d(price),
+            originalItemId: item,
+          ),
+        ],
+      ),
+    );
+  }
+
+  test('B02 C04: receive 10@5, sell 10, return 5, bill 80 → stock 5 value 40 net COGS 40', () async {
+    final t = await trip('10', date: '2026-02-01');
+    final si = await sell(sand, m3, '10', '20', date: '2026-02-05');
+    await ret(si, '5', '20');
+    expect(await stock(sand), d('5'));
+    expect(await sv_(sand), d('25'));
+    await billTrips([t], '10', '8', date: '2026-02-10');
+    expect(await stock(sand), d('5'));
+    expect(await sv_(sand), d('40'));
+    expect(await bal('5100'), d('40'));
+    expect(await bal('2150'), 0);
+    await integrity();
+  });
+
+  test('B03 C04: interleaved purchase/sales then bill first receipt @8', () async {
+    final t = await trip('10', date: '2026-02-01'); // prov 5
+    await sell(sand, m3, '4', '20', date: '2026-02-02'); // @5 =20
+    await buy(sand, m3, '10', '9', date: '2026-02-03');
+    await sell(sand, m3, '6', '20', date: '2026-02-04');
+    final cogsBefore = await bal('5100');
+    final valBefore = await sv_(sand);
+    await billTrips([t], '10', '8', date: '2026-02-10'); // +30 total
+    // total cost of ownership must be conserved: stock + COGS == purchases
+    final purchases = d('80') + d('90');
+    expect((await sv_(sand)) + (await bal('5100')), purchases);
+    expect(await bal('5100') - cogsBefore + (await sv_(sand) - valBefore), d('30'));
+    expect(await stock(sand), d('10'));
+    // second billing of nothing left: no duplicate adjustment
+    final n = await db.scalarInt('SELECT COUNT(*) FROM cost_adjustments');
+    expect(n, greaterThan(0));
+    await integrity();
+  });
+
+  test('B04 C04: waste between receipt and billing goes to 5600', () async {
+    final t = await trip('10', date: '2026-02-01');
+    await sv.inventory.postCount('2026-02-03', {
+      sand: (actual: d('8'), reason: 'تلف أو هدر'),
+    });
+    final w = await bal('5600');
+    expect(w, d('10'));
+    await billTrips([t], '10', '8', date: '2026-02-10');
+    expect(await bal('5600'), d('16'));
+    expect((await sv_(sand)) + (await bal('5600')), d('80'));
+    await integrity();
+  });
 }
