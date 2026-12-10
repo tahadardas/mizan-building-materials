@@ -1,0 +1,167 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mizan/core/accounting/trading_service.dart';
+import 'package:mizan/core/fixed.dart';
+import 'core_test.dart' hide main;
+import 'negative_stock_test.dart' hide main;
+
+void main() {
+  setUp(setup);
+  tearDown(() => db.close());
+
+  Future<int> trailer() => id("SELECT id FROM equipment WHERE name='التريلا'");
+  Future<int> trip(String qty, {String date = '2026-02-01'}) async =>
+      sv.equipment.addTrip(
+        equipmentId: await trailer(),
+        date: date,
+        kind: 'inbound',
+        productId: sand,
+        qtyActual: d(qty),
+        estUnitCost: d('5'),
+      );
+  Future<int> billTrips(
+    List<int> tids,
+    String qty,
+    String price, {
+    String date = '2026-02-10',
+  }) async => sv.trading.saveAndPost(
+    InvoiceInput(
+      docType: 'purchase',
+      date: date,
+      currency: 'USD',
+      contactId: supp,
+      items: [
+        ItemInput(
+          productId: sand,
+          unitId: m3,
+          qty: d(qty),
+          unitPrice: d(price),
+        ),
+      ],
+      freightEquipmentId: await trailer(),
+      tripIds: tids,
+    ),
+  );
+
+  test(
+    'A01/A02 B01: receive @5, sell 5, invoice @8 → stock 40, COGS 40, AP 80, GRNI 0',
+    () async {
+      final t = await trip('10');
+      expect(await bal('2150'), -d('50'));
+      expect(await sv_(sand), d('50'));
+      await sell(sand, m3, '5', '20', date: '2026-02-05');
+      expect(await bal('5100'), d('25'));
+      await billTrips([t], '10', '8');
+      expect(await stock(sand), d('5'));
+      expect(await sv_(sand), d('40'));
+      expect(await bal('5100'), d('40'));
+      expect(await bal('2150'), 0);
+      expect(await sv.accounting.partyBalance('2100', supp, 'USD'), -d('80'));
+      final gr = await db.q1('SELECT * FROM goods_receipts');
+      expect(gr!['status'], 'invoiced');
+      expect(gr['actual_cost'], d('80'));
+      await integrity();
+    },
+  );
+
+  test('A03: partial billing keeps the rest unbilled', () async {
+    final t = await trip('10');
+    await billTrips([t], '4', '8');
+    var gr = (await db.q1('SELECT * FROM goods_receipts'))!;
+    expect(gr['status'], 'partial');
+    expect(gr['qty_invoiced'], d('4'));
+    expect(await bal('2150'), -d('30'));
+    expect(await sv_(sand), d('50') + d('12')); // 6 left @5 + 4 @8
+    expect(await stock(sand), d('10'));
+    await billTrips([t], '6', '6', date: '2026-02-11');
+    gr = (await db.q1('SELECT * FROM goods_receipts'))!;
+    expect(gr['status'], 'invoiced');
+    expect(await bal('2150'), 0);
+    expect(await sv_(sand), d('32') + d('36'));
+    await integrity();
+  });
+
+  test('A04: several trips on one invoice', () async {
+    final a = await trip('6'), b = await trip('4');
+    await billTrips([a, b], '10', '8');
+    expect(await bal('2150'), 0);
+    expect(await sv_(sand), d('80'));
+    expect(await stock(sand), d('10'));
+    await integrity();
+  });
+
+  test('A05: invoice does not double-count the received quantity', () async {
+    final t = await trip('10');
+    await billTrips([t], '10', '5');
+    expect(await stock(sand), d('10'));
+    final n = await sv.db.scalarInt(
+      "SELECT COUNT(*) FROM inventory_movements WHERE type='purchase'",
+    );
+    expect(n, 1);
+  });
+
+  test('A06: trip receipt covers a negative layer', () async {
+    await buy(sand, m3, '10', '5');
+    await sv.accounting.setSetting('allow_negative_stock', '1');
+    await sell(sand, m3, '20', '9', date: '2026-02-02');
+    expect(await stock(sand), -d('10'));
+    await trip('10', date: '2026-02-03');
+    expect(await stock(sand), 0);
+    expect(await sv.negative.openQty(sand), 0);
+    expect(await sv_(sand), 0);
+    await integrity();
+  });
+
+  test('A07 B03: two items of one product settle one negative layer', () async {
+    await sv.accounting.setSetting('allow_negative_stock', '1');
+    await buy(sand, m3, '5', '5');
+    await sell(sand, m3, '15', '9', date: '2026-02-02');
+    expect(await stock(sand), -d('10'));
+    await sv.trading.saveAndPost(
+      InvoiceInput(
+        docType: 'purchase',
+        date: '2026-02-03',
+        currency: 'USD',
+        contactId: supp,
+        items: [
+          ItemInput(
+            productId: sand,
+            unitId: m3,
+            qty: d('4'),
+            unitPrice: d('6'),
+          ),
+          ItemInput(
+            productId: sand,
+            unitId: m3,
+            qty: d('6'),
+            unitPrice: d('7'),
+          ),
+        ],
+      ),
+    );
+    expect(await stock(sand), 0);
+    expect(await sv.negative.openQty(sand), 0);
+    expect(await sv_(sand), 0);
+    expect(
+      await sv.db.scalarInt('SELECT COUNT(*) FROM negative_stock_settlements'),
+      2,
+    );
+    await integrity();
+  });
+
+  test(
+    'cancel invoice restores the receipt; cancel unbilled trip reverses GRNI',
+    () async {
+      final t = await trip('10');
+      final i = await billTrips([t], '10', '8');
+      await sv.trading.cancel(i, 'test');
+      final gr = (await db.q1('SELECT * FROM goods_receipts'))!;
+      expect(gr['status'], 'unbilled');
+      expect(await bal('2150'), -d('50'));
+      expect(await sv_(sand), d('50'));
+      await sv.equipment.cancelTrip(t, 'test');
+      expect(await bal('2150'), 0);
+      expect(await stock(sand), 0);
+      await integrity();
+    },
+  );
+}

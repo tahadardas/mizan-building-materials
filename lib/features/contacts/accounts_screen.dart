@@ -8,9 +8,11 @@ import '../../core/printing/export_service.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/export_bar.dart';
 import '../../core/widgets/fields.dart';
+import '../../app/theme.dart';
 import '../../core/widgets/grid.dart';
 import '../../core/widgets/master_screen.dart';
 import '../../core/widgets/tabs_page.dart';
+import '../reports/doc_opener.dart';
 
 class AccountsScreen extends ConsumerWidget {
   const AccountsScreen({super.key});
@@ -42,13 +44,20 @@ class AccountsScreen extends ConsumerWidget {
               ? 'زبون ومورد'
               : (r['is_customer'] == 1 ? 'زبون' : 'مورد'),
         ),
+        const Col('عملة الحساب', 'currency_code'),
         const Col('العنوان', 'address', flex: 2),
       ],
       fields: const [
-        FieldSpec('code', 'الرمز', required: true),
+        FieldSpec('code', 'الرمز (تلقائي إن تُرك فارغاً)'),
         FieldSpec('name', 'الاسم', required: true),
         FieldSpec('phone', 'الهاتف'),
         FieldSpec('address', 'العنوان'),
+        FieldSpec(
+          'currency_code',
+          'عملة الحساب (تظهر بها الفواتير تلقائياً)',
+          type: FT.select,
+          optionsSql: 'SELECT code v, code l FROM currencies WHERE active=1',
+        ),
         FieldSpec('is_customer', 'زبون', type: FT.bool_, def: 1),
         FieldSpec('is_supplier', 'مورد', type: FT.bool_, def: 0),
         FieldSpec('notes', 'ملاحظات', type: FT.multiline),
@@ -186,7 +195,7 @@ class StatementView extends ConsumerStatefulWidget {
 class _SV extends ConsumerState<StatementView> {
   List<Opt> contacts = [];
   int? contact;
-  String cur = 'USD', account = '1200';
+  String cur = 'USD', account = '1200', side = 'all';
   final from = TextEditingController(text: '${DateTime.now().year}-01-01'),
       to = TextEditingController(text: today());
   List<DRow> rows = [];
@@ -211,43 +220,207 @@ class _SV extends ConsumerState<StatementView> {
     if (contact != null) _run();
   }
 
+  /// Every movement of the account (documents settled in cash included), from
+  /// the account's own point of view: debit = increases what they owe us,
+  /// credit = decreases it. Balance > 0: they owe us; < 0: we owe them.
   Future<void> _run() async {
     if (contact == null) return;
     final sv = ref.read(servicesProvider);
-    final accId = await sv.accounting.accountId(account);
-    final sign = account == '1200' ? 1 : -1;
-    final open =
-        sign *
-        await sv.db.scalarInt(
-          'SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id=? AND l.contact_id=? AND l.currency_code=? AND e.date<?',
-          [accId, contact, cur, from.text],
-        );
-    final ls = await sv.db.q(
-      "SELECT e.date,e.source_type,e.source_id,e.kind,e.description,l.debit_orig d,l.credit_orig c,"
-      "COALESCE(i.fiscal_year||'-'||i.number, v.fiscal_year||'-'||v.number, r.fiscal_year||'-'||r.number, x.fiscal_year||'-'||x.number,'') docno,"
-      "COALESCE(i.doc_type, v.voucher_type, e.source_type) dtype FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id "
-      "LEFT JOIN invoices i ON e.source_type='invoice' AND i.id=e.source_id LEFT JOIN vouchers v ON e.source_type='voucher' AND v.id=e.source_id "
-      "LEFT JOIN equipment_rentals r ON e.source_type='rental' AND r.id=e.source_id LEFT JOIN equipment_expenses x ON e.source_type='equip_exp' AND x.id=e.source_id "
-      "WHERE l.account_id=? AND l.contact_id=? AND l.currency_code=? AND e.date BETWEEN ? AND ? ORDER BY e.date,e.id,l.id",
-      [accId, contact, cur, from.text, to.text],
+    final db = sv.db;
+    final c = await db.q1('SELECT * FROM contacts WHERE id=?', [contact]);
+    account = (c?['is_customer'] == 1 || c?['is_supplier'] != 1)
+        ? '1200'
+        : '2100';
+    final all = <DRow>[];
+    void add(
+      String date,
+      int sort,
+      String kind,
+      String no,
+      String desc,
+      int d,
+      int cr,
+      String ref,
+    ) {
+      if (d == 0 && cr == 0) return;
+      all.add({
+        'date': date,
+        'sort': sort,
+        'kind': kind,
+        'docno': no,
+        'description': desc,
+        'd': d,
+        'c': cr,
+        'ref': ref,
+      });
+    }
+
+    final invs = await db.q(
+      "SELECT * FROM invoices WHERE contact_id=? AND status='posted' AND currency_code=? AND date<=? ORDER BY date,id",
+      [contact, cur, to.text],
     );
-    var run = open;
-    final out = <DRow>[
-      {
-        'date': from.text,
-        'dtype': '',
-        'docno': '',
-        'description': 'رصيد سابق',
-        'd': 0,
-        'c': 0,
-        'run': open,
-      },
+    for (final i in invs) {
+      final t = i['doc_type'] as String;
+      final gross = (i['paid'] as int) + (i['remaining'] as int);
+      final paid = i['paid'] as int;
+      final no = '${i['fiscal_year']}-${i['number']}';
+      final ref = 'invoice:${i['id']}';
+      final dt = i['date'] as String, id = i['id'] as int;
+      switch (t) {
+        case 'sale':
+          add(dt, id * 2, 'sale', no, 'فاتورة مبيعات', gross, 0, ref);
+          add(
+            dt,
+            id * 2 + 1,
+            'sale',
+            no,
+            'سداد نقدي مع الفاتورة',
+            0,
+            paid,
+            ref,
+          );
+        case 'sale_return':
+          add(dt, id * 2, 'sale_return', no, 'مرتجع مبيعات', 0, gross, ref);
+          add(
+            dt,
+            id * 2 + 1,
+            'sale_return',
+            no,
+            'استرداد نقدي للمرتجع',
+            paid,
+            0,
+            ref,
+          );
+        case 'purchase':
+          add(dt, id * 2, 'purchase', no, 'فاتورة مشتريات', 0, gross, ref);
+          add(
+            dt,
+            id * 2 + 1,
+            'purchase',
+            no,
+            'سداد نقدي مع الفاتورة',
+            paid,
+            0,
+            ref,
+          );
+        case 'purchase_return':
+          add(
+            dt,
+            id * 2,
+            'purchase_return',
+            no,
+            'مرتجع مشتريات',
+            gross,
+            0,
+            ref,
+          );
+          add(
+            dt,
+            id * 2 + 1,
+            'purchase_return',
+            no,
+            'استرداد نقدي للمرتجع',
+            0,
+            paid,
+            ref,
+          );
+      }
+    }
+    final vs = await db.q(
+      "SELECT * FROM vouchers WHERE contact_id=? AND status='posted' AND voucher_type IN ('receipt','payment') AND debt_currency=? AND date<=? ORDER BY date,id",
+      [contact, cur, to.text],
+    );
+    for (final v in vs) {
+      final rec = v['voucher_type'] == 'receipt';
+      final amt = v['debt_amount'] as int;
+      add(
+        v['date'] as String,
+        1000000 + (v['id'] as int),
+        rec ? 'receipt' : 'payment',
+        '${v['fiscal_year']}-${v['number']}',
+        '${rec ? 'سند قبض' : 'سند دفع'}${(v['description'] ?? '') == '' ? '' : ' - ${v['description']}'}',
+        rec ? 0 : amt,
+        rec ? amt : 0,
+        'voucher:${v['id']}',
+      );
+    }
+    final rs = await db.q(
+      "SELECT * FROM equipment_rentals WHERE contact_id=? AND status='posted' AND currency_code=? AND date<=? ORDER BY date,id",
+      [contact, cur, to.text],
+    );
+    for (final r in rs) {
+      final no = '${r['fiscal_year']}-${r['number']}';
+      add(
+        r['date'] as String,
+        2000000 + (r['id'] as int) * 2,
+        'rental',
+        no,
+        'تأجير آلية',
+        r['total'] as int,
+        0,
+        'rental:${r['id']}',
+      );
+      add(
+        r['date'] as String,
+        2000001 + (r['id'] as int) * 2,
+        'rental',
+        no,
+        'سداد نقدي للتأجير',
+        0,
+        r['paid'] as int,
+        'rental:${r['id']}',
+      );
+    }
+    // movements that have no document of their own (opening balances, adjustments)
+    final accIds = [
+      await sv.accounting.accountId('1200'),
+      await sv.accounting.accountId('2100'),
     ];
-    for (final r in ls) {
-      run += sign * ((r['d'] as int) - (r['c'] as int));
+    final js = await db.q(
+      "SELECT e.date,e.id eid,e.source_type st,e.description,l.debit_orig d,l.credit_orig c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id IN (?,?) AND l.contact_id=? AND l.currency_code=? AND e.date<=? AND e.source_type NOT IN ('invoice','voucher','rental') ORDER BY e.date,e.id",
+      [accIds[0], accIds[1], contact, cur, to.text],
+    );
+    for (final j in js) {
+      add(
+        j['date'] as String,
+        3000000 + (j['eid'] as int),
+        'other',
+        '',
+        '${j['description'] ?? typeLabel('${j['st']}')}',
+        j['d'] as int,
+        j['c'] as int,
+        '${j['st']}:0',
+      );
+    }
+    all.sort((a, b) {
+      final x = (a['date'] as String).compareTo(b['date'] as String);
+      return x != 0 ? x : (a['sort'] as int).compareTo(b['sort'] as int);
+    });
+    var run = 0;
+    var open = 0;
+    final out = <DRow>[];
+    for (final r in all) {
+      run += (r['d'] as int) - (r['c'] as int);
+      if ((r['date'] as String).compareTo(from.text) < 0) {
+        open = run;
+        continue;
+      }
+      if (side == 'd' && (r['d'] as int) == 0) continue;
+      if (side == 'c' && (r['c'] as int) == 0) continue;
       out.add({...r, 'run': run});
     }
+    out.insert(0, {
+      'date': from.text,
+      'kind': '',
+      'docno': '',
+      'description': 'رصيد سابق',
+      'd': 0,
+      'c': 0,
+      'run': open,
+      'ref': '',
+    });
     name = contacts.where((o) => o.id == contact).firstOrNull?.label ?? '';
+    final accId = await sv.accounting.accountId(account);
     final ag = await agingFor(
       sv.db,
       accId,
@@ -264,13 +437,35 @@ class _SV extends ConsumerState<StatementView> {
     }
   }
 
+  static const _kinds = {
+    'sale': 'فاتورة مبيعات',
+    'sale_return': 'مرتجع مبيعات',
+    'purchase': 'فاتورة مشتريات',
+    'purchase_return': 'مرتجع مشتريات',
+    'receipt': 'سند قبض',
+    'payment': 'سند دفع',
+    'rental': 'تأجير آلية',
+    'other': 'حركة أخرى',
+  };
+
+  Color? _color(DRow r) => switch (r['kind']) {
+    'sale' => const Color(0xFFDCFCE7),
+    'sale_return' => const Color(0xFFFEF9C3),
+    'purchase' => const Color(0xFFFFEDD5),
+    'purchase_return' => const Color(0xFFFCE7F3),
+    'receipt' => const Color(0xFFDBEAFE),
+    'payment' => const Color(0xFFEDE9FE),
+    'rental' => const Color(0xFFCFFAFE),
+    _ => null,
+  };
+
   TableDoc? _doc() {
     if (rows.isEmpty) return null;
     String m(int v) => fmtMoney(v, cur);
     return TableDoc(
       title: 'كشف حساب: $name',
       subtitle:
-          '${account == '1200' ? 'ذمم مدينة' : 'ذمم دائنة'} - العملة $cur - من ${from.text} إلى ${to.text}',
+          '${account == '1200' ? 'زبون' : 'مورد'} - الرصيد الموجب: عليه لنا - العملة $cur - من ${from.text} إلى ${to.text}',
       headers: const [
         'التاريخ',
         'نوع المستند',
@@ -300,7 +495,7 @@ class _SV extends ConsumerState<StatementView> {
     );
   }
 
-  String _t(DRow r) => r['dtype'] == '' ? '' : typeLabel('${r['dtype']}');
+  String _t(DRow r) => _kinds['${r['kind']}'] ?? '';
 
   @override
   Widget build(BuildContext context) {
@@ -323,23 +518,32 @@ class _SV extends ConsumerState<StatementView> {
                 label: 'الحساب',
                 options: contacts,
                 value: contact,
-                onChanged: (o) {
+                onChanged: (o) async {
                   contact = o?.id as int?;
+                  if (contact != null) {
+                    final cc = await ref.read(servicesProvider).db.q1(
+                      'SELECT currency_code FROM contacts WHERE id=?',
+                      [contact],
+                    );
+                    final code = cc?['currency_code'] as String?;
+                    if (code != null && code.isNotEmpty) cur = code;
+                  }
                   _run();
                 },
               ),
             ),
             SizedBox(
-              width: 160,
+              width: 170,
               child: DD(
-                label: 'نوع الذمة',
+                label: 'الحركات',
                 options: const [
-                  Opt('1200', 'ذمم مدينة (زبون)'),
-                  Opt('2100', 'ذمم دائنة (مورد)'),
+                  Opt('all', 'كل الحركات'),
+                  Opt('d', 'المدينة فقط'),
+                  Opt('c', 'الدائنة فقط'),
                 ],
-                value: account,
+                value: side,
                 onChanged: (v) {
-                  account = v as String;
+                  side = v as String;
                   _run();
                 },
               ),
@@ -388,12 +592,48 @@ class _SV extends ConsumerState<StatementView> {
             ],
           ),
         ],
+        gap(6),
+        Wrap(
+          spacing: 10,
+          runSpacing: 4,
+          children: [
+            for (final k in const [
+              'sale',
+              'receipt',
+              'purchase',
+              'payment',
+              'rental',
+              'sale_return',
+            ])
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 14,
+                    height: 14,
+                    decoration: BoxDecoration(
+                      color: _color({'kind': k}),
+                      border: Border.all(color: C.line),
+                    ),
+                  ),
+                  gap(4),
+                  Text(_kinds[k]!, style: const TextStyle(fontSize: 12)),
+                ],
+              ),
+          ],
+        ),
         gap(),
         Expanded(
           child: DataGrid(
+            rowColor: _color,
+            onOpen: (r) async {
+              final rf = '${r['ref'] ?? ''}';
+              if (rf.isEmpty || rf.endsWith(':0')) return;
+              if (await openDocument(context, ref, rf)) _run();
+            },
             cols: [
               const Col('التاريخ', 'date'),
-              Col('نوع المستند', 'dtype', flex: 2, fmt: _t),
+              Col('نوع المستند', 'kind', flex: 2, fmt: _t),
               const Col('الرقم', 'docno'),
               const Col('البيان', 'description', flex: 3),
               Col(

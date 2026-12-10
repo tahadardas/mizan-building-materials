@@ -22,12 +22,16 @@ class RData {
     this.numeric = const {},
     this.totals,
     this.note = '',
+    this.refs,
   });
   final List<String> headers;
   final List<List<String>> rows;
   final Set<int> numeric;
   final List<String>? totals;
   final String note;
+
+  /// Optional per-row document reference (`kind:id`) opened on double click.
+  final List<String?>? refs;
 }
 
 typedef RBuild = Future<RData> Function(Services sv, RParams p);
@@ -288,6 +292,7 @@ final reportDefs = <RDef>[
     'المشتريات اليومية',
     'تجارية ومخزنية',
     (sv, p) => _salesItems(sv, p, 'purchase'),
+    needs: 'cost.view',
     filters: {'range', 'cur', 'product'},
   ),
   RDef(
@@ -295,6 +300,7 @@ final reportDefs = <RDef>[
     'المشتريات الشهرية',
     'تجارية ومخزنية',
     (sv, p) => _salesByPeriod(sv, p, 'purchase', 7),
+    needs: 'cost.view',
     filters: {'range', 'cur'},
   ),
   RDef(
@@ -315,6 +321,7 @@ final reportDefs = <RDef>[
     'تجارية ومخزنية',
     (sv, p) =>
         _byItem(sv, p, 'purchase', "COALESCE(c.name,'بدون مورد')", 'المورد'),
+    needs: 'cost.view',
   ),
   RDef(
     'aging_customers',
@@ -356,7 +363,7 @@ final reportDefs = <RDef>[
   }, filters: {'q'}),
   RDef('product_moves', 'حركة مادة', 'تجارية ومخزنية', (sv, p) async {
     final rows = await sv.db.q(
-      "SELECT m.date,p.name,m.type,m.qty_base,m.doc_no,m.notes FROM inventory_movements m JOIN products p ON p.id=m.product_id WHERE p.name LIKE ? AND m.date BETWEEN ? AND ? ORDER BY m.date,m.id",
+      "SELECT m.date,p.name,m.type,m.qty_base,m.doc_no,m.notes,m.source_type st,m.source_id sid FROM inventory_movements m JOIN products p ON p.id=m.product_id WHERE p.name LIKE ? AND m.date BETWEEN ? AND ? ORDER BY m.date,m.id",
       [_like(p), p.from, p.to],
     );
     return RData(
@@ -373,6 +380,7 @@ final reportDefs = <RDef>[
           ],
       ],
       numeric: {3},
+      refs: [for (final r in rows) '${r['st']}:${r['sid']}'],
       note: 'اكتب اسم المادة في خانة البحث',
     );
   }, filters: {'range', 'q'}),
@@ -451,21 +459,29 @@ final reportDefs = <RDef>[
     'ربحية المواد',
     'تجارية ومخزنية',
     (sv, p) async {
-      final rows = await sv.db.q(
-        "SELECT pr.name,SUM(i.qty_base) q,SUM(i.line_total*v.rate/10000000000) rev,SUM(i.qty_base*i.unit_cost_base/10000) cost FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN products pr ON pr.id=i.product_id WHERE v.doc_type='sale' AND v.status='posted' AND v.date BETWEEN ? AND ? AND pr.name LIKE ? GROUP BY pr.id ORDER BY (rev-cost) DESC",
-        [p.from, p.to, _like(p)],
+      final rows = await sv.profit.byProduct(
+        from: p.from,
+        to: p.to,
+        like: _like(p),
       );
       int t(String k) => rows.fold<int>(0, (a, r) => a + (r[k] as int));
       return RData(
-        ['المادة', 'الكمية', 'المبيعات', 'التكلفة', 'الربح', 'الهامش %'],
+        [
+          'المادة',
+          'الكمية',
+          'صافي المبيعات',
+          'صافي التكلفة',
+          'الربح',
+          'الهامش %',
+        ],
         [
           for (final r in rows)
             [
-              '${r['name']}',
+              '${r['name']}${r['provisional'] == true ? ' *' : ''}',
               _q(r['q']),
               _m(r['rev']),
               _m(r['cost']),
-              _m((r['rev'] as int) - (r['cost'] as int)),
+              _m(r['profit']),
               (r['rev'] as int) == 0
                   ? '0'
                   : Fx.fmt(
@@ -488,11 +504,61 @@ final reportDefs = <RDef>[
           _m(t('rev') - t('cost')),
           '',
         ],
-        note: 'بالعملة المحاسبية',
+        note:
+            'بالعملة المحاسبية. صافي المبيعات = المبيعات − الخصومات − المرتجعات. (*) تكلفة غير نهائية: مادة مباعة بالسالب بانتظار شراء يسوّي تكلفتها.',
       );
     },
     needs: 'profit.view',
     filters: {'range', 'q'},
+  ),
+  RDef(
+    'negative_stock',
+    'المبيعات بالسالب غير المسوّاة',
+    'تجارية ومخزنية',
+    (sv, p) async {
+      final rows = await sv.db.q(
+        "SELECT l.id, l.sale_date, pr.name, v.number, l.original_negative_qty oq, l.remaining_negative_qty rq, l.provisional_unit_cost uc, l.remaining_provisional_cost rc, l.cost_source, l.status FROM negative_stock_layers l JOIN products pr ON pr.id=l.product_id LEFT JOIN invoices v ON v.id=l.source_invoice_id WHERE l.status IN ('open','partial') ORDER BY l.sale_date, l.id",
+      );
+      return RData(
+        [
+          'التاريخ',
+          'الفاتورة',
+          'المادة',
+          'الكمية المباعة بالسالب',
+          'المتبقي',
+          'تكلفة مؤقتة/وحدة',
+          'تكلفة مؤقتة متبقية',
+          'مصدر التكلفة',
+        ],
+        [
+          for (final r in rows)
+            [
+              '${r['sale_date']}',
+              '${r['number'] ?? ''}',
+              '${r['name']}',
+              _q(r['oq']),
+              _q(r['rq']),
+              _m(r['uc']),
+              _m(r['rc']),
+              r['cost_source'] == 'estimate' ? 'تقدير معتمد' : 'آخر تكلفة',
+            ],
+        ],
+        numeric: {3, 4, 5, 6},
+        totals: [
+          'الإجمالي',
+          '',
+          '',
+          '',
+          '',
+          '',
+          _m(rows.fold<int>(0, (a, r) => a + (r['rc'] as int))),
+          '',
+        ],
+        note: 'تُسوّى تلقائياً عند أول شراء/استلام للمادة (الأقدم أولاً).',
+      );
+    },
+    needs: 'cost.view',
+    filters: {},
   ),
 ];
 
@@ -517,7 +583,7 @@ Future<RData> _ledger(
   List<Object?> args,
 ) async {
   final rows = await sv.db.q(
-    "SELECT e.date,e.source_type st,e.description,a.name acc,l.currency_code cur,l.debit_orig d,l.credit_orig c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE $where AND e.date BETWEEN ? AND ? AND COALESCE(e.description,'') LIKE ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
+    "SELECT e.date,e.source_type st,e.source_id sid,e.description,a.name acc,l.currency_code cur,l.debit_orig d,l.credit_orig c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE $where AND e.date BETWEEN ? AND ? AND COALESCE(e.description,'') LIKE ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
     [...args, p.from, p.to, _like(p)],
   );
   return RData(
@@ -535,13 +601,14 @@ Future<RData> _ledger(
         ],
     ],
     numeric: {5, 6},
+    refs: [for (final r in rows) '${r['st']}:${r['sid']}'],
   );
 }
 
 final reportDefs2 = <RDef>[
   RDef('cash_moves', 'حركة الصندوق', 'مالية', (sv, p) async {
     final rows = await sv.db.q(
-      "SELECT e.date,c.name box,e.source_type st,e.description,l.currency_code cur,l.debit_orig d,l.credit_orig cr FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ? AND COALESCE(e.description,'') LIKE ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
+      "SELECT e.date,c.name box,e.source_type st,e.source_id sid,e.description,l.currency_code cur,l.debit_orig d,l.credit_orig cr FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ? AND COALESCE(e.description,'') LIKE ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
       [p.from, p.to, _like(p)],
     );
     return RData(
@@ -559,6 +626,7 @@ final reportDefs2 = <RDef>[
           ],
       ],
       numeric: {5, 6},
+      refs: [for (final r in rows) '${r['st']}:${r['sid']}'],
     );
   }, needs: 'reports.financial'),
   RDef(
@@ -668,20 +736,42 @@ final reportDefs2 = <RDef>[
     'مالية',
     (sv, p) async {
       final rows = await sv.accounting.trialBalance(from: p.from, to: p.to);
-      final d = rows.fold<int>(0, (a, r) => a + (r['debit'] as int)),
-          c = rows.fold<int>(0, (a, r) => a + (r['credit'] as int));
+      int sum(String k) => rows.fold<int>(0, (a, r) => a + (r[k] as int));
+      final cd = sum('closing_debit'), cc = sum('closing_credit');
       return RData(
-        ['الرمز', 'الحساب', 'مدين', 'دائن'],
+        [
+          'الرمز',
+          'الحساب',
+          'افتتاحي مدين',
+          'افتتاحي دائن',
+          'حركة مدين',
+          'حركة دائن',
+          'ختامي مدين',
+          'ختامي دائن',
+        ],
         [
           for (final r in rows)
-            ['${r['code']}', '${r['name']}', _m(r['debit']), _m(r['credit'])],
+            [
+              '${r['code']}',
+              '${r['name']}',
+              _m(r['opening_debit']),
+              _m(r['opening_credit']),
+              _m(r['debit']),
+              _m(r['credit']),
+              _m(r['closing_debit']),
+              _m(r['closing_credit']),
+            ],
         ],
-        numeric: {2, 3},
+        numeric: {2, 3, 4, 5, 6, 7},
         totals: [
           '',
-          d == c ? 'الإجمالي (متوازن ✓)' : 'الإجمالي (غير متوازن!)',
-          _m(d),
-          _m(c),
+          cd == cc ? 'الإجمالي (متوازن ✓)' : 'الإجمالي (غير متوازن!)',
+          _m(sum('opening_debit')),
+          _m(sum('opening_credit')),
+          _m(sum('debit')),
+          _m(sum('credit')),
+          _m(cd),
+          _m(cc),
         ],
         note: 'بالعملة المحاسبية',
       );
@@ -730,7 +820,7 @@ final reportDefs2 = <RDef>[
     'تشغيلية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT e.name,v.currency_code cur,v.start_date,v.end_date,v.earned,v.advance_deducted,v.net FROM payroll_entries v JOIN employees e ON e.id=v.employee_id WHERE v.status='posted' AND v.end_date BETWEEN ? AND ? AND e.name LIKE ?${_cur(p, 'v.currency_code')} ORDER BY v.end_date DESC",
+        "SELECT v.id,e.name,v.currency_code cur,v.start_date,v.end_date,v.earned,v.advance_deducted,v.net FROM payroll_entries v JOIN employees e ON e.id=v.employee_id WHERE v.status='posted' AND v.end_date BETWEEN ? AND ? AND e.name LIKE ?${_cur(p, 'v.currency_code')} ORDER BY v.end_date DESC",
         [p.from, p.to, _like(p)],
       );
       return RData(
@@ -747,6 +837,7 @@ final reportDefs2 = <RDef>[
             ],
         ],
         numeric: {3, 4, 5},
+        refs: [for (final r in rows) 'payroll:${r['id']}'],
       );
     },
     needs: 'payroll:view',
@@ -772,7 +863,7 @@ final reportDefs2 = <RDef>[
     'تشغيلية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT r.date,e.name en,COALESCE(c.name,'نقدي') party,r.site,r.hours,r.hour_rate,r.currency_code cur,r.total,r.paid FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id WHERE r.status='posted' AND r.date BETWEEN ? AND ? AND COALESCE(c.name,'نقدي') LIKE ?${_cur(p, 'r.currency_code')} ORDER BY r.date DESC",
+        "SELECT r.id,r.date,e.name en,COALESCE(c.name,'نقدي') party,r.site,r.hours,r.hour_rate,r.currency_code cur,r.total,r.paid FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id WHERE r.status='posted' AND r.date BETWEEN ? AND ? AND COALESCE(c.name,'نقدي') LIKE ?${_cur(p, 'r.currency_code')} ORDER BY r.date DESC",
         [p.from, p.to, _like(p)],
       );
       return RData(
@@ -802,6 +893,7 @@ final reportDefs2 = <RDef>[
             ],
         ],
         numeric: {4, 5, 7, 8},
+        refs: [for (final r in rows) 'rental:${r['id']}'],
         totals: [
           'الإجمالي',
           '',
@@ -883,7 +975,7 @@ final reportDefs2 = <RDef>[
 
 Future<RData> _trips(Services sv, RParams p, String kind) async {
   final rows = await sv.db.q(
-    "SELECT t.date,e.name en,t.quarry,pr.name pn,t.trips_count n,t.qty_actual q,t.trip_cost c,t.currency_code cur,t.driver FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products pr ON pr.id=t.product_id WHERE t.kind=? AND t.date BETWEEN ? AND ? AND (COALESCE(pr.name,'') LIKE ? OR COALESCE(t.quarry,'') LIKE ?) ORDER BY t.date DESC",
+    "SELECT t.id,t.date,e.name en,t.quarry,pr.name pn,t.trips_count n,t.qty_actual q,t.trip_cost c,t.currency_code cur,t.driver FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products pr ON pr.id=t.product_id WHERE t.stock_state<>'cancelled' AND t.kind=? AND t.date BETWEEN ? AND ? AND (COALESCE(pr.name,'') LIKE ? OR COALESCE(t.quarry,'') LIKE ?) ORDER BY t.date DESC",
     [kind, p.from, p.to, _like(p), _like(p)],
   );
   return RData(
@@ -911,6 +1003,7 @@ Future<RData> _trips(Services sv, RParams p, String kind) async {
         ],
     ],
     numeric: {4, 5, 6},
+    refs: [for (final r in rows) 'trip:${r['id']}'],
     totals: [
       'الإجمالي',
       '',

@@ -63,7 +63,11 @@ class DashboardScreen extends ConsumerWidget {
       profit += r['v'] as int;
     }
     return {
+      'negCount': await sv.db.scalarInt(
+        "SELECT COUNT(*) FROM negative_stock_layers WHERE status IN ('open','partial')",
+      ),
       'base': base,
+      'backupError': await sv.accounting.setting('backup_error', ''),
       'sales': per(sales),
       'purch': per(purch),
       'boxes': boxes,
@@ -105,9 +109,12 @@ class DashboardScreen extends ConsumerWidget {
                           alignment: AlignmentDirectional.centerStart,
                           child: Text(
                             value,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
+                              color: value.trimLeft().startsWith('-')
+                                  ? C.danger
+                                  : null,
                             ),
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -134,6 +141,33 @@ class DashboardScreen extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if ((d['backupError'] as String).isNotEmpty) ...[
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: C.danger.withValues(alpha: .1),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'فشل النسخ الاحتياطي التلقائي: ${d['backupError']}',
+                    style: const TextStyle(color: C.danger),
+                  ),
+                ),
+                gap(),
+              ],
+              if ((d['negCount'] as int) > 0) ...[
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD97706).withValues(alpha: .12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'توجد ${d['negCount']} عمليات بيع بالسالب بتكلفة مؤقتة بانتظار شراء يسوّيها (تقرير: المبيعات بالسالب غير المسوّاة).',
+                  ),
+                ),
+                gap(),
+              ],
               pageTitle('لوحة القيادة - ${today()}'),
               Row(
                 children: [

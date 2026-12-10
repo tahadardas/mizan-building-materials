@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
+import '../../core/permissions/permissions.dart';
+import '../../core/permissions/document_access.dart';
+import '../../core/accounting/inventory_service.dart';
 import 'package:flutter/services.dart';
+import '../reports/doc_opener.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
@@ -17,15 +21,40 @@ Future<bool?> showInvoiceDialog(
   String docType, {
   int? originalInvoiceId,
   int? viewId,
-}) => showDialog<bool>(
-  context: c,
-  barrierDismissible: false,
-  builder: (_) => InvoiceDialog(
-    docType,
-    originalInvoiceId: originalInvoiceId,
-    viewId: viewId,
-  ),
-);
+  int? editId,
+  bool correct = false,
+  int? copyId,
+}) async {
+  // an existing document is authorised before any of its data is loaded
+  for (final existing in [viewId, editId, copyId, originalInvoiceId]) {
+    if (existing == null) continue;
+    final sv = ProviderScope.containerOf(c).read(servicesProvider);
+    try {
+      await DocumentAccessPolicy.ensureView(
+        sv.db,
+        sv.session,
+        'invoice',
+        existing,
+      );
+    } on PermissionDenied {
+      if (c.mounted) toast(c, 'ليست لديك صلاحية عرض هذا المستند', error: true);
+      return null;
+    }
+  }
+  if (!c.mounted) return null;
+  return showDialog<bool>(
+    context: c,
+    barrierDismissible: false,
+    builder: (_) => InvoiceDialog(
+      docType,
+      originalInvoiceId: originalInvoiceId,
+      viewId: viewId,
+      editId: editId,
+      correct: correct,
+      copyId: copyId,
+    ),
+  );
+}
 
 class _Line {
   _Line({
@@ -50,9 +79,15 @@ class InvoiceDialog extends ConsumerStatefulWidget {
     super.key,
     this.originalInvoiceId,
     this.viewId,
+    this.editId,
+    this.correct = false,
+    this.copyId,
   });
   final String docType;
-  final int? originalInvoiceId, viewId;
+  final int? originalInvoiceId, viewId, editId, copyId;
+
+  /// true: editing a POSTED document (cancel + re-post through correctPosted).
+  final bool correct;
   @override
   ConsumerState<InvoiceDialog> createState() => _S();
 }
@@ -75,6 +110,7 @@ class _S extends ConsumerState<InvoiceDialog> {
       freightMode = 'none',
       alloc = 'value';
   int? contactId, boxId, carrierId, equipId;
+  List<int> tripIds = [];
   bool wholesale = false, loading = true, busy = false;
   final lines = <_Line>[];
   DRow? original;
@@ -90,7 +126,11 @@ class _S extends ConsumerState<InvoiceDialog> {
   @override
   void initState() {
     super.initState();
-    _init();
+    _init().catchError((Object e) {
+      if (!mounted) return;
+      toast(context, 'تعذّر فتح النافذة: $e', error: true);
+      Navigator.pop(context);
+    });
   }
 
   Future<void> _init() async {
@@ -105,8 +145,8 @@ class _S extends ConsumerState<InvoiceDialog> {
       'SELECT p.id,p.name,p.code FROM products p WHERE p.active=1 ORDER BY p.name',
     )).map((r) => Opt(r['id']!, '${r['name']}  (${r['code']})')).toList();
     contacts = (await db.q(
-      'SELECT id,name,code FROM contacts WHERE active=1 AND ${isSale ? 'is_customer=1' : 'is_supplier=1'} ORDER BY name',
-    )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
+      'SELECT id,name,code,currency_code FROM contacts WHERE active=1 AND ${isSale ? 'is_customer=1' : 'is_supplier=1'} ORDER BY name',
+    )).map((r) => Opt(r['id']!, '${r['name']}', r['currency_code'])).toList();
     boxes = (await db.q(
       'SELECT id,name,currency_code FROM cashboxes WHERE active=1 ORDER BY id',
     )).map((r) => Opt(r['id']!, '${r['name']}', r['currency_code'])).toList();
@@ -121,12 +161,185 @@ class _S extends ConsumerState<InvoiceDialog> {
     }
     if (isReturn && widget.originalInvoiceId != null)
       await _loadOriginal(widget.originalInvoiceId!);
-    await _onCur(cur);
-    if (!isReturn) lines.add(_Line());
+    final srcId = widget.editId ?? widget.copyId;
+    if (srcId != null && !isReturn)
+      await _loadForEdit(srcId, copy: widget.editId == null);
+    await _onCur(cur, keepRate: srcId != null);
+    if (!isReturn && lines.isEmpty) lines.add(_Line());
     if (mounted) setState(() => loading = false);
   }
 
   List<Opt> carriers = [];
+
+  /// Historical FX: when the date changes, use the rate in force that day.
+  Future<void> _onDate() async {
+    if (original != null || cur == base) return;
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date.text)) return;
+    final r = await ref.read(servicesProvider).currency.rateOn(cur, date.text);
+    if (r != null && mounted) {
+      setState(
+        () => rate.text = Fx.fmt(r, Fx.rScale, trim: true).replaceAll(',', ''),
+      );
+    }
+  }
+
+  String docLabel = '';
+
+  /// Moves to the previous/next document of the same type, opening it for
+  /// editing (drafts and posted documents) or viewing (cancelled).
+  Future<void> _openId(int? n) async {
+    if (n == null) {
+      toast(context, 'لا يوجد مستند', error: true);
+      return;
+    }
+    final nav = Navigator.of(context, rootNavigator: true);
+    final ctx = nav.context;
+    final w = ref;
+    final h = await ref.read(servicesProvider).db.q1(
+      'SELECT status FROM invoices WHERE id=?',
+      [n],
+    );
+    if (!mounted) return;
+    nav.pop(true);
+    if (h?['status'] == 'cancelled') {
+      await openDocument(ctx, w, 'invoice:$n');
+    } else {
+      await showInvoiceDialog(
+        ctx,
+        widget.docType,
+        editId: n,
+        correct: h?['status'] == 'posted',
+      );
+    }
+  }
+
+  Future<void> _goNeighbor(int dir) async {
+    if (widget.editId == null) {
+      // a new document: "previous" is the newest saved one, "next" does not exist
+      if (dir > 0) {
+        toast(context, 'هذا مستند جديد لم يُحفظ بعد', error: true);
+        return;
+      }
+      return _openId(await docLast(ref, 'invoice', docType: widget.docType));
+    }
+    return _openId(await docNeighbor(ref, 'invoice', widget.editId!, dir));
+  }
+
+  Future<void> _goNumber(String t) async {
+    final id =
+        widget.editId ?? await docLast(ref, 'invoice', docType: widget.docType);
+    if (id == null) {
+      toast(context, 'لا توجد مستندات', error: true);
+      return;
+    }
+    return _openId(await docByNumber(ref, 'invoice', id, t));
+  }
+
+  /// Authorized estimated unit costs (base unit, accounting currency) typed
+  /// when selling a product that has no prior cost.
+  final Map<int, int> est = {};
+
+  Future<int?> _askEstimate(NeedEstimatedCost e) {
+    final c = TextEditingController();
+    return showDialog<int>(
+      context: context,
+      builder: (dc) => AlertDialog(
+        title: Text('تكلفة تقديرية: ${e.productName}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'لا توجد تكلفة سابقة لهذه المادة. أدخل تكلفة الوحدة الأساسية بالعملة المحاسبية؛ تُستخدم مؤقتاً وتُسوّى تلقائياً عند أول شراء.',
+            ),
+            gap(),
+            TF(c, 'التكلفة التقديرية للوحدة', num: true, autofocus: true),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dc),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final v = moneyOf(c);
+              if (v > 0) Navigator.pop(dc, v);
+            },
+            child: const Text('اعتماد'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Loads an existing document into the form (edit a draft, correct a posted
+  /// one, or copy as a new document).
+  Future<void> _loadForEdit(int id, {required bool copy}) async {
+    final db = ref.read(servicesProvider).db;
+    final h = await db.q1('SELECT * FROM invoices WHERE id=?', [id]);
+    if (h == null) return;
+    docLabel = '${h['fiscal_year']}-${h['number']}';
+    cur = h['currency_code'] as String;
+    contactId = h['contact_id'] as int?;
+    rate.text = Fx.fmt(
+      h['rate'] as int,
+      Fx.rScale,
+      trim: true,
+    ).replaceAll(',', '');
+    String f(int v) => Fx.fmt(v, Fx.mScale, trim: true).replaceAll(',', '');
+    if (!copy) date.text = h['date'] as String;
+    suppRef.text = (h['supplier_ref'] as String?) ?? '';
+    discount.text = (h['discount'] as int) == 0 ? '' : f(h['discount'] as int);
+    transportMode = (h['transport_mode'] as String?) ?? 'none';
+    freightMode = (h['freight_mode'] as String?) ?? 'none';
+    transport.text = widget.docType == 'sale'
+        ? ((h['transport_amount'] as int) == 0
+              ? ''
+              : f(h['transport_amount'] as int))
+        : ((h['freight_amount'] as int) == 0
+              ? ''
+              : f(h['freight_amount'] as int));
+    paid.text = (h['paid'] as int) == 0 ? '' : f(h['paid'] as int);
+    freightPaid.text = (h['freight_paid'] as int) == 0
+        ? ''
+        : f(h['freight_paid'] as int);
+    boxId = h['cashbox_id'] as int?;
+    carrierId = h['freight_carrier_id'] as int?;
+    equipId = h['freight_equipment_id'] as int?;
+    alloc = (h['alloc_method'] as String?) ?? 'value';
+    notes.text = copy ? '' : ((h['notes'] as String?) ?? '');
+    if (!copy) {
+      tripIds = [
+        for (final t in await db.q(
+          'SELECT id FROM equipment_trips WHERE purchase_invoice_id=?',
+          [id],
+        ))
+          t['id'] as int,
+      ];
+    }
+    final items = await db.q(
+      'SELECT * FROM invoice_items WHERE invoice_id=? ORDER BY id',
+      [id],
+    );
+    for (final it in items) {
+      final l = _Line(
+        productId: it['product_id'] as int,
+        unitId: it['unit_id'] as int,
+        qty: Fx.fmt(
+          it['qty'] as int,
+          Fx.qScale,
+          trim: true,
+        ).replaceAll(',', ''),
+        price: f(it['unit_price'] as int),
+      );
+      final us = await db.q(
+        'SELECT pu.unit_id, u.name FROM product_units pu JOIN units u ON u.id=pu.unit_id WHERE pu.product_id=? AND (pu.unit_id=? OR (pu.active=1 AND pu.factor_confirmed=1)) ORDER BY pu.id',
+        [l.productId, l.unitId],
+      );
+      l.units = us.map((r) => Opt(r['unit_id']!, '${r['name']}')).toList();
+      lines.add(l);
+    }
+  }
 
   Future<void> _loadOriginal(int id) async {
     final db = ref.read(servicesProvider).db;
@@ -167,19 +380,21 @@ class _S extends ConsumerState<InvoiceDialog> {
     if (original!['contact_id'] == null) paid.text = '';
   }
 
-  Future<void> _onCur(String c) async {
+  Future<void> _onCur(String c, {bool keepRate = false}) async {
     final sv = ref.read(servicesProvider);
     cur = c;
     if (c == base) {
       rate.text = '1';
-    } else if (original == null) {
+    } else if (original == null && !keepRate) {
       final r = await sv.currency.latestRate(c);
       rate.text = r == null
           ? ''
           : Fx.fmt(r, Fx.rScale, trim: true).replaceAll(',', '');
     }
-    final bs = boxes.where((b) => b.extra == c).toList();
-    boxId = bs.isEmpty ? null : bs.first.id as int;
+    if (!keepRate || boxId == null) {
+      final bs = boxes.where((b) => b.extra == c).toList();
+      boxId = bs.isEmpty ? null : bs.first.id as int;
+    }
     if (mounted) setState(() {});
   }
 
@@ -193,7 +408,7 @@ class _S extends ConsumerState<InvoiceDialog> {
       return;
     }
     final us = await db.q(
-      'SELECT pu.unit_id, u.name, pu.can_buy, pu.can_sell, p.base_unit_id FROM product_units pu JOIN units u ON u.id=pu.unit_id JOIN products p ON p.id=pu.product_id WHERE pu.product_id=? AND ${widget.docType == 'sale' ? 'pu.can_sell=1' : 'pu.can_buy=1'} ORDER BY pu.id',
+      'SELECT pu.unit_id, u.name, pu.can_buy, pu.can_sell, p.base_unit_id FROM product_units pu JOIN units u ON u.id=pu.unit_id JOIN products p ON p.id=pu.product_id WHERE pu.product_id=? AND pu.active=1 AND pu.factor_confirmed=1 AND ${widget.docType == 'sale' ? 'pu.can_sell=1' : 'pu.can_buy=1'} ORDER BY pu.id',
       [l.productId],
     );
     l.units = us.map((r) => Opt(r['unit_id']!, '${r['name']}')).toList();
@@ -284,6 +499,7 @@ class _S extends ConsumerState<InvoiceDialog> {
           ? moneyOf(freightPaid)
           : 0,
       freightEquipmentId: equipId,
+      tripIds: freightMode == 'own' ? tripIds : const [],
       allocMethod: alloc,
       originalInvoiceId: widget.originalInvoiceId,
       requestKey: key,
@@ -295,9 +511,36 @@ class _S extends ConsumerState<InvoiceDialog> {
             qty: qtyOf(l.qty),
             unitPrice: moneyOf(l.price),
             originalItemId: l.originalItemId,
+            estUnitCost: est[l.productId],
           ),
       ],
     );
+  }
+
+  Future<String?> _askReason() async {
+    final c = TextEditingController();
+    final r = await showDialog<String>(
+      context: context,
+      builder: (dc) => AlertDialog(
+        title: const Text('تصحيح مستند مرحّل'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'سبب التصحيح (إلزامي)'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dc),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dc, c.text.trim()),
+            child: const Text('تصحيح'),
+          ),
+        ],
+      ),
+    );
+    return (r == null || r.isEmpty) ? null : r;
   }
 
   Future<void> _save({bool post = true, bool print = false}) async {
@@ -305,12 +548,26 @@ class _S extends ConsumerState<InvoiceDialog> {
     setState(() => busy = true);
     final sv = ref.read(servicesProvider);
     int? id;
-    final ok = await guard(context, () async {
-      final inp = _input();
-      id = post
-          ? await sv.trading.saveAndPost(inp)
-          : await sv.trading.saveDraft(inp);
-    }, ok: post ? 'تم ترحيل المستند' : 'تم حفظ المسودة');
+    final ok = await guard(
+      context,
+      () async {
+        final inp = _input();
+        if (widget.editId != null && widget.correct) {
+          final why = await _askReason();
+          if (why == null) throw AppException('لم يتم التصحيح');
+          id = await sv.trading.correctPosted(widget.editId!, inp, why);
+        } else if (widget.editId != null) {
+          id = await sv.trading.updateDraft(widget.editId!, inp, post: post);
+        } else {
+          id = post
+              ? await sv.trading.saveAndPost(inp)
+              : await sv.trading.saveDraft(inp);
+        }
+      },
+      ok: widget.correct
+          ? 'تم تصحيح المستند'
+          : (post ? 'تم ترحيل المستند' : 'تم حفظ المسودة'),
+    );
     if (!mounted) return;
     setState(() => busy = false);
     if (!ok) return;
@@ -326,11 +583,64 @@ class _S extends ConsumerState<InvoiceDialog> {
       toast(context, 'اختر الآلية أولاً', error: true);
       return;
     }
-    final v = await ref
+    final trips = await ref
         .read(servicesProvider)
         .equipment
-        .unallocatedTripCost(equipId!, cur, date.text);
-    transport.text = Fx.fmt(v, Fx.mScale, trim: true).replaceAll(',', '');
+        .selectableTrips(equipId!, cur, date.text);
+    if (!mounted) return;
+    if (trips.isEmpty) {
+      toast(context, 'لا توجد نقلات واردة غير مرتبطة بهذه الآلية', error: true);
+      return;
+    }
+    final sel = {...tripIds};
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dc) => StatefulBuilder(
+        builder: (dc, setD) => AlertDialog(
+          title: const Text('اختر النقلات المرتبطة بهذه الفاتورة'),
+          content: SizedBox(
+            width: 460,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final t in trips)
+                  CheckboxListTile(
+                    value: sel.contains(t['id'] as int),
+                    onChanged: (v) => setD(
+                      () => v == true
+                          ? sel.add(t['id'] as int)
+                          : sel.remove(t['id'] as int),
+                    ),
+                    title: Text(
+                      '${t['date']}  •  ${t['trips_count']} نقلة × ${Fx.fmt(t['trip_cost'] as int, Fx.mScale, trim: true)}',
+                    ),
+                    subtitle: Text(
+                      (t['pname'] as String?) ?? 'بدون مادة محددة',
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dc, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dc, true),
+              child: const Text('تأكيد'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    var total = 0;
+    for (final t in trips.where((t) => sel.contains(t['id'] as int))) {
+      total += (t['trips_count'] as int) * (t['trip_cost'] as int);
+    }
+    tripIds = sel.toList();
+    transport.text = Fx.fmt(total, Fx.mScale, trim: true).replaceAll(',', '');
     setState(() {});
   }
 
@@ -447,7 +757,7 @@ class _S extends ConsumerState<InvoiceDialog> {
     final isPurchase = widget.docType == 'purchase';
     final cashBoxes = boxes.where((b) => b.extra == cur).toList();
     final canCost = ref.watch(sessionProvider)!.canSeeCost;
-    return CallbackShortcuts(
+    return KeyScope(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
             _save(),
@@ -470,10 +780,23 @@ class _S extends ConsumerState<InvoiceDialog> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (!isReturn) ...[
+                        DocNavBar(
+                          label: widget.editId == null ? 'جديد' : docLabel,
+                          onPrev: () => _goNeighbor(-1),
+                          onNext: () => _goNeighbor(1),
+                          onJump: _goNumber,
+                        ),
+                        gap(6),
+                      ],
                       Row(
                         children: [
                           Text(
-                            '$titleType جديد${original != null ? ' - على الفاتورة ${docNo(original!)}' : ''}',
+                            widget.editId != null
+                                ? (widget.correct
+                                      ? 'تصحيح $titleType مرحّل'
+                                      : 'تعديل مسودة $titleType')
+                                : '$titleType جديد${original != null ? ' - على الفاتورة ${docNo(original!)}' : ''}',
                             style: const TextStyle(
                               fontSize: 19,
                               fontWeight: FontWeight.w800,
@@ -498,7 +821,9 @@ class _S extends ConsumerState<InvoiceDialog> {
                       gap(10),
                       Row(
                         children: [
-                          Expanded(child: DateF(date, 'التاريخ')),
+                          Expanded(
+                            child: DateF(date, 'التاريخ', onChanged: _onDate),
+                          ),
                           gap(),
                           Expanded(
                             flex: 2,
@@ -517,9 +842,18 @@ class _S extends ConsumerState<InvoiceDialog> {
                                         : 'المورد',
                                     options: contacts,
                                     value: contactId,
-                                    onChanged: (o) => setState(
-                                      () => contactId = o?.id as int?,
-                                    ),
+                                    onChanged: (o) {
+                                      setState(() => contactId = o?.id as int?);
+                                      // The invoice follows the account's currency.
+                                      final c = o?.extra as String?;
+                                      if (c != null &&
+                                          c != cur &&
+                                          currencies.any(
+                                            (x) => x['code'] == c,
+                                          )) {
+                                        _onCur(c);
+                                      }
+                                    },
                                   ),
                           ),
                           gap(),

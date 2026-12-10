@@ -1,0 +1,17 @@
+name: ci
+on:
+  push:
+    branches: [main, 'fix/**']
+  pull_request:
+jobs:
+  analyze-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze lib
+      - run: flutter test

@@ -5,6 +5,7 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/doc_preview.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
+import '../reports/doc_opener.dart';
 import '../sales/invoice_dialog.dart';
 import '../sales/invoice_doc.dart';
 
@@ -34,12 +35,30 @@ class _S extends ConsumerState<InvoicesScreen> {
     f = _load();
   }
 
-  Future<List<DRow>> _load() => ref.read(servicesProvider).db.q(
-    "SELECT v.id,v.fiscal_year,v.number,v.date,v.status,v.currency_code cur,v.total,v.paid,v.remaining,v.doc_type,c.name party FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.doc_type=? AND v.date BETWEEN ? AND ? AND (COALESCE(c.name,'نقدي') LIKE ? OR CAST(v.number AS TEXT) LIKE ?) ORDER BY v.date DESC, v.id DESC LIMIT 500",
+  static const _ps = 100;
+  int page = 0;
+  bool more = false;
+
+  Future<List<DRow>> _load() async {
+    final rows = await _query();
+    more = rows.length > _ps;
+    return more ? rows.sublist(0, _ps) : rows;
+  }
+
+  Future<List<DRow>> _query() => ref.read(servicesProvider).db.q(
+    "SELECT v.id,v.fiscal_year,v.number,v.date,v.status,v.currency_code cur,v.total,v.paid,v.remaining,v.doc_type,c.name party FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.doc_type=? AND v.date BETWEEN ? AND ? AND (COALESCE(c.name,'نقدي') LIKE ? OR CAST(v.number AS TEXT) LIKE ?) ORDER BY v.date DESC, v.id DESC LIMIT ${_ps + 1} OFFSET ${page * _ps}",
     [type, from.text, to.text, '%${q.text.trim()}%', '%${q.text.trim()}%'],
   );
 
-  void reload() => setState(() => f = _load());
+  void reload() => setState(() {
+    page = 0;
+    f = _load();
+  });
+
+  void _go(int p) => setState(() {
+    page = p;
+    f = _load();
+  });
 
   @override
   void dispose() {
@@ -48,50 +67,8 @@ class _S extends ConsumerState<InvoicesScreen> {
   }
 
   Future<void> _view(DRow r) async {
-    final sv = ref.read(servicesProvider);
-    final s = ref.read(sessionProvider)!;
-    final doc = await invoiceDoc(sv, r['id'] as int);
-    if (!mounted) return;
-    final posted = r['status'] == 'posted';
-    await showDocPreview(
-      context,
-      doc,
-      actions: [
-        if (r['status'] == 'draft' && s.can('$module:add'))
-          FilledButton(
-            onPressed: () async {
-              if (await guard(
-                context,
-                () => sv.trading.postDraft(r['id'] as int),
-                ok: 'تم الترحيل',
-              )) {
-                ref.read(tickProvider.notifier).bump();
-                if (mounted) Navigator.pop(context);
-                reload();
-              }
-            },
-            child: const Text('ترحيل المسودة'),
-          ),
-        if (posted && kind == 'main' && s.can('$module:add'))
-          OutlinedButton(
-            onPressed: () async {
-              Navigator.pop(context);
-              await showInvoiceDialog(
-                this.context,
-                '${widget.docType}_return',
-                originalInvoiceId: r['id'] as int,
-              );
-              reload();
-            },
-            child: const Text('إنشاء مرتجع'),
-          ),
-        if (r['status'] != 'cancelled' && s.can('$module:cancel'))
-          OutlinedButton(
-            onPressed: () => _cancel(r),
-            child: const Text('إلغاء المستند'),
-          ),
-      ],
-    );
+    await openDocument(context, ref, 'invoice:${r['id']}');
+    reload();
   }
 
   Future<void> _cancel(DRow r) async {
@@ -231,6 +208,7 @@ class _S extends ConsumerState<InvoicesScreen> {
             ),
           ),
         ),
+        PageBar(page: page, hasMore: more, onPage: _go),
       ],
     );
   }
