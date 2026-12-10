@@ -564,9 +564,9 @@ class _S extends ConsumerState<ProductCard>
               Text('المبيعات (عملة محاسبية): ${Fx.money(rev)}'),
               Text('تكلفة المباع (صافي المرتجعات): ${Fx.money(cost)}'),
               if (r['provisional'] == true)
-                const Text(
-                  'تنبيه: جزء من التكلفة مؤقت (بيع بالسالب) وسيصحَّح عند وصول شراء جديد.',
-                  style: TextStyle(color: C.danger),
+                Text(
+                  'حالة التكلفة — ${r['status']}؛ الربح غير نهائي.',
+                  style: const TextStyle(color: C.danger),
                 ),
               Text(
                 'الربح الإجمالي: ${Fx.money(rev - cost)}',

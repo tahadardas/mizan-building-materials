@@ -79,10 +79,7 @@ class ProfitService {
       final m = slot(r['pid'] as int, r['name']!);
       m['cost'] = (m['cost'] as int) + (r['a'] as int);
     }
-    final prov = await db.q(
-      "SELECT DISTINCT product_id FROM negative_stock_layers WHERE status IN ('open','partial')",
-    );
-    final provSet = {for (final r in prov) r['product_id'] as int};
+    final status = await costStatus(from: from, to: to);
     final out = [
       for (final e in acc.entries)
         {
@@ -92,9 +89,48 @@ class ProfitService {
           'rev': e.value['rev'],
           'cost': e.value['cost'],
           'profit': (e.value['rev'] as int) - (e.value['cost'] as int),
-          'provisional': provSet.contains(e.key),
+          'provisional': status.containsKey(e.key),
+          'status': status[e.key]?.join('، ') ?? 'مؤكدة',
         },
     ]..sort((a, b) => (b['profit'] as int).compareTo(a['profit'] as int));
+    return out;
+  }
+
+  static const negativeCost = 'مؤقتة: بيع بالسالب';
+  static const grniCost = 'مؤقتة: استلام غير مفوتر';
+  static const reviewCost = 'تحتاج مراجعة: استثناء تاريخي';
+
+  /// Products whose cost of goods sold in [from, to] is not final yet, with the
+  /// reasons. A receipt still unbilled blends its provisional cost into every
+  /// sale from its date on (moving average).
+  Future<Map<int, List<String>>> costStatus({
+    required String from,
+    required String to,
+  }) async {
+    final out = <int, List<String>>{};
+    Future<void> add(
+      String reason,
+      String sql, [
+      List<Object?> a = const [],
+    ]) async {
+      for (final r in await db.q(sql, a)) {
+        out.putIfAbsent(r['pid'] as int, () => []).add(reason);
+      }
+    }
+
+    await add(
+      negativeCost,
+      "SELECT DISTINCT product_id pid FROM negative_stock_layers WHERE status IN ('open','partial')",
+    );
+    await add(
+      grniCost,
+      "SELECT DISTINCT g.product_id pid FROM goods_receipts g WHERE g.status IN ('unbilled','partial') AND EXISTS(SELECT 1 FROM inventory_movements m WHERE m.product_id=g.product_id AND m.type='sale' AND m.date>=g.receipt_date AND m.date BETWEEN ? AND ?)",
+      [from, to],
+    );
+    await add(
+      reviewCost,
+      "SELECT DISTINCT CAST(substr(ref,9) AS INTEGER) pid FROM migration_exceptions WHERE status<>'resolved' AND ref LIKE 'product:%'",
+    );
     return out;
   }
 }

@@ -691,4 +691,19 @@ void main() {
       await integrity();
     },
   );
+
+  test(
+    'E05: sales over an unbilled receipt are not reported as final',
+    () async {
+      final t = await trip('10', date: '2026-02-01');
+      await sell(sand, m3, '4', '20', date: '2026-02-02');
+      Future<Object?> status() async => (await sv.profit.byProduct(
+        from: '2026-02-01',
+        to: '2026-02-28',
+      )).single['status'];
+      expect(await status(), contains('استلام غير مفوتر'));
+      await billTrips([t], '10', '8');
+      expect(await status(), 'مؤكدة');
+    },
+  );
 }

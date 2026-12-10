@@ -78,6 +78,10 @@ class DashboardScreen extends ConsumerWidget {
       'low': low,
       'stock': stock,
       'profit': profit,
+      'provisional': (await sv.profit.costStatus(
+        from: ms,
+        to: today(),
+      )).isNotEmpty,
     };
   }
 
@@ -223,7 +227,7 @@ class DashboardScreen extends ConsumerWidget {
                   if (s.canSeeProfit) ...[
                     gap(),
                     _tile(
-                      'أرباح الشهر (${d['base']})',
+                      '${d['provisional'] == true ? 'أرباح الشهر (مؤقتة)' : 'أرباح الشهر'} (${d['base']})',
                       Fx.money(d['profit'] as int),
                       Icons.trending_up,
                       color: C.success,

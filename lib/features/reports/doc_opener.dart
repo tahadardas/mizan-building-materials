@@ -532,6 +532,19 @@ Future<Object?> _invoice(
   final isReturn = type.endsWith('_return');
   final module = type.startsWith('sale') ? 'sales' : 'purchases';
   final doc = await invoiceDoc(sv, id);
+  // on screen only (never on the printed document), for profit viewers
+  var costNote = '';
+  if (type.startsWith('sale') && s.can('profit.view')) {
+    final st = await sv.profit.costStatus(from: '0000-01-01', to: '9999-12-31');
+    final mine = {
+      for (final r in await sv.db.q(
+        'SELECT product_id FROM invoice_items WHERE invoice_id=?',
+        [id],
+      ))
+        ...?st[r['product_id']],
+    };
+    if (mine.isNotEmpty) costNote = 'تكلفة هذه الفاتورة ${mine.join('، ')}';
+  }
   if (!context.mounted) return null;
   var changed = false;
   final res = await showDialog<Object?>(
@@ -540,6 +553,8 @@ Future<Object?> _invoice(
       doc,
       navBar: nav(dc),
       actions: [
+        if (costNote.isNotEmpty)
+          Text(costNote, style: const TextStyle(color: C.danger)),
         if (status == 'draft' && s.can('$module:add'))
           FilledButton(
             onPressed: () async {

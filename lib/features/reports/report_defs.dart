@@ -629,6 +629,7 @@ final reportDefs = <RDef>[
           'صافي التكلفة',
           'الربح',
           'الهامش %',
+          'حالة التكلفة',
         ],
         [
           for (final r in rows)
@@ -649,6 +650,7 @@ final reportDefs = <RDef>[
                       Fx.mScale,
                       decimals: 1,
                     ),
+              '${r['status']}',
             ],
         ],
         numeric: {1, 2, 3, 4, 5},
@@ -658,6 +660,7 @@ final reportDefs = <RDef>[
           _m(t('rev')),
           _m(t('cost')),
           _m(t('rev') - t('cost')),
+          '',
           '',
         ],
         note:
