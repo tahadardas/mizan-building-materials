@@ -1254,8 +1254,10 @@ class TradingService {
   /// correcting document instead of a silent partial reversal.
   Future<void> _guardCostDependencies(int id, String docType) async {
     if (docType == 'sale') {
+      // per line and per source: two opposite adjustments are still two
+      // dependencies, so a zero total proves nothing
       final net = await db.scalarInt(
-        "SELECT COALESCE(SUM(ca.amount),0) FROM cost_adjustments ca JOIN invoice_items ii ON ii.id=ca.invoice_item_id WHERE ii.invoice_id=? AND NOT (ca.source_type='invoice' AND ca.source_id=?)",
+        "SELECT COUNT(*) FROM (SELECT 1 FROM cost_adjustments ca JOIN invoice_items ii ON ii.id=ca.invoice_item_id WHERE ii.invoice_id=? AND NOT (ca.source_type='invoice' AND ca.source_id=?) GROUP BY ca.invoice_item_id,ca.source_type,ca.source_id HAVING SUM(ca.amount)<>0)",
         [id, id],
       );
       if (net != 0) {

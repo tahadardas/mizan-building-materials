@@ -180,13 +180,18 @@ class AppDatabase extends _$AppDatabase {
     );
     const wanted = {
       'contacts': [('currency_code', 'TEXT REFERENCES currencies(code)')],
-      'equipment_trips': [('stock_state', "TEXT NOT NULL DEFAULT 'none'")],
+      'equipment_trips': [
+        ('stock_state', "TEXT NOT NULL DEFAULT 'none'"),
+        ('request_key', 'TEXT'),
+        ('request_hash', 'TEXT'),
+      ],
       'migration_exceptions': [
         ('status', "TEXT NOT NULL DEFAULT 'open'"),
         ('resolution', 'TEXT'),
         ('resolved_by', 'INTEGER'),
         ('resolved_at', 'TEXT'),
       ],
+      'equipment_expenses': [('request_key', 'TEXT'), ('request_hash', 'TEXT')],
       'cost_adjustments': [('account', "TEXT NOT NULL DEFAULT '5100'")],
       'inventory_movements': [
         ('source_item_id', 'INTEGER'),

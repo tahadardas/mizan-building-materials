@@ -192,6 +192,19 @@ class IntegrityService {
            HAVING adj<>rec"""))
         'فاتورة ${r['invoice_id']}: تسويات ${r['adj']} مقابل ${r['rec']}',
     ]);
+    // a trip cannot be billed (and its freight charged) beyond what it carried
+    add('تحميل أجرة أو كمية نقلة أكثر من مرة', [
+      for (final r in await db.q(
+        "SELECT a.trip_id,SUM(a.qty) q FROM trip_allocations a JOIN invoices v ON v.id=a.invoice_id JOIN equipment_trips t ON t.id=a.trip_id WHERE v.status<>'cancelled' GROUP BY a.trip_id HAVING q>MAX(t.qty_actual)",
+      ))
+        'نقلة ${r['trip_id']}',
+    ]);
+    add('تسوية تكلفة بلا مستند مصدر', [
+      for (final r in await db.q(
+        "SELECT c.id FROM cost_adjustments c WHERE (c.source_type='neg_settle' AND NOT EXISTS(SELECT 1 FROM negative_stock_settlements s WHERE s.id=c.source_id)) OR (c.source_type='invoice' AND NOT EXISTS(SELECT 1 FROM invoices v WHERE v.id=c.source_id))",
+      ))
+        'تسوية ${r['id']}',
+    ]);
     // each stock movement / journal entry reversed at most once
     add('حركات أو قيود معكوسة أكثر من مرة', [
       for (final r in await db.q(

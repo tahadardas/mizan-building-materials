@@ -50,8 +50,25 @@ class EquipmentService {
     int? saleInvoiceId,
     String? notes,
     int? estUnitCost,
+    String? requestKey,
   }) async {
     session().need('equipment.trips');
+    final hash = jsonEncode([
+      equipmentId,
+      date,
+      kind,
+      quarry,
+      productId,
+      trips,
+      qtyActual,
+      tripCost,
+      currency,
+      driver,
+      purchaseInvoiceId,
+      saleInvoiceId,
+      notes,
+      estUnitCost,
+    ]);
     if (estUnitCost != null) session().need('stock.negative');
     if (purchaseInvoiceId != null) {
       final p = await db.q1("SELECT doc_type,status FROM invoices WHERE id=?", [
@@ -89,6 +106,8 @@ class EquipmentService {
         throw AppException('المادة غير موجودة أو موقوفة');
     }
     return db.transaction(() async {
+      final dup = await _sameRequest('equipment_trips', requestKey, hash);
+      if (dup != null) return dup;
       final id = await db.ins(
         'INSERT INTO equipment_trips(equipment_id,date,kind,quarry,product_id,trips_count,qty_actual,trip_cost,currency_code,driver,purchase_invoice_id,sale_invoice_id,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         [
@@ -122,6 +141,7 @@ class EquipmentService {
           [id],
         );
       }
+      await _stampRequest('equipment_trips', id, requestKey, hash);
       await acc.audit('create', 'equipment_trip', id);
       return id;
     });
@@ -216,10 +236,26 @@ class EquipmentService {
     int? cashboxId,
     int? contactId,
     String? notes,
+    String? requestKey,
   }) async {
     session().need('equipment.expenses');
     if (amount <= 0) throw AppException('المبلغ يجب أن يكون موجباً');
+    final hash = jsonEncode([
+      equipmentId,
+      date,
+      kind,
+      liters,
+      amount,
+      currency,
+      rate,
+      payment,
+      cashboxId,
+      contactId,
+      notes,
+    ]);
     return db.transaction(() async {
+      final dup = await _sameRequest('equipment_expenses', requestKey, hash);
+      if (dup != null) return dup;
       await acc.checkPeriodOpen(date);
       if (payment == 'cash') {
         final cb = await db.q1(
@@ -284,6 +320,7 @@ class EquipmentService {
             ),
         ],
       );
+      await _stampRequest('equipment_expenses', id, requestKey, hash);
       await acc.audit(
         'create',
         'equipment_expense',
@@ -292,6 +329,34 @@ class EquipmentService {
       );
       return id;
     });
+  }
+
+  /// Same key + same data returns the first document; different data is refused.
+  Future<int?> _sameRequest(String table, String? key, String hash) async {
+    if (key == null) return null;
+    final ex = await db.q1(
+      'SELECT id,request_hash FROM $table WHERE request_key=?',
+      [key],
+    );
+    if (ex == null) return null;
+    if (ex['request_hash'] != hash) {
+      throw AppException('مفتاح الطلب مستخدم سابقاً ببيانات مختلفة');
+    }
+    return ex['id'] as int;
+  }
+
+  Future<void> _stampRequest(
+    String table,
+    int id,
+    String? key,
+    String hash,
+  ) async {
+    if (key == null) return;
+    await db.upd('UPDATE $table SET request_key=?, request_hash=? WHERE id=?', [
+      key,
+      hash,
+      id,
+    ]);
   }
 
   Future<int> addRental({

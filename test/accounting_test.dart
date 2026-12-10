@@ -805,4 +805,33 @@ void main() {
     final st = await db.q1('SELECT status FROM invoices WHERE id=?', [inv]);
     expect(st!['status'], 'posted');
   });
+
+  test('a retried trip or equipment expense is saved once', () async {
+    final tr = await id("SELECT id FROM equipment WHERE name='التريلا'");
+    Future<int> trip(String q) => sv.equipment.addTrip(
+      equipmentId: tr,
+      date: '2026-02-03',
+      kind: 'inbound',
+      productId: sand,
+      qtyActual: d(q),
+      estUnitCost: d('5'),
+      requestKey: 't-1',
+    );
+    expect(await trip('10'), await trip('10'));
+    await expectLater(() => trip('11'), throwsA(isA<AppException>()));
+    Future<int> fuel() => sv.equipment.addExpense(
+      equipmentId: tr,
+      date: '2026-02-03',
+      kind: 'fuel',
+      amount: d('5'),
+      currency: 'USD',
+      rate: r1,
+      payment: 'credit',
+      contactId: supp,
+      requestKey: 'x-1',
+    );
+    expect(await fuel(), await fuel());
+    expect(await db.scalarInt('SELECT COUNT(*) FROM equipment_trips'), 1);
+    expect(await db.scalarInt('SELECT COUNT(*) FROM equipment_expenses'), 1);
+  });
 }

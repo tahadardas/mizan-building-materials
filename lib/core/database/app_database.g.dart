@@ -19862,6 +19862,28 @@ class EquipmentTrips extends Table
     $customConstraints: 'NOT NULL DEFAULT \'none\'',
     defaultValue: const CustomExpression('\'none\''),
   );
+  static const VerificationMeta _requestKeyMeta = const VerificationMeta(
+    'requestKey',
+  );
+  late final GeneratedColumn<String> requestKey = GeneratedColumn<String>(
+    'request_key',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  static const VerificationMeta _requestHashMeta = const VerificationMeta(
+    'requestHash',
+  );
+  late final GeneratedColumn<String> requestHash = GeneratedColumn<String>(
+    'request_hash',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -19880,6 +19902,8 @@ class EquipmentTrips extends Table
     notes,
     createdBy,
     stockState,
+    requestKey,
+    requestHash,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -20004,6 +20028,21 @@ class EquipmentTrips extends Table
         stockState.isAcceptableOrUnknown(data['stock_state']!, _stockStateMeta),
       );
     }
+    if (data.containsKey('request_key')) {
+      context.handle(
+        _requestKeyMeta,
+        requestKey.isAcceptableOrUnknown(data['request_key']!, _requestKeyMeta),
+      );
+    }
+    if (data.containsKey('request_hash')) {
+      context.handle(
+        _requestHashMeta,
+        requestHash.isAcceptableOrUnknown(
+          data['request_hash']!,
+          _requestHashMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -20077,6 +20116,14 @@ class EquipmentTrips extends Table
         DriftSqlType.string,
         data['${effectivePrefix}stock_state'],
       )!,
+      requestKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}request_key'],
+      ),
+      requestHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}request_hash'],
+      ),
     );
   }
 
@@ -20106,6 +20153,8 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
   final String? notes;
   final int? createdBy;
   final String stockState;
+  final String? requestKey;
+  final String? requestHash;
   const EquipmentTrip({
     required this.id,
     required this.equipmentId,
@@ -20123,6 +20172,8 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
     this.notes,
     this.createdBy,
     required this.stockState,
+    this.requestKey,
+    this.requestHash,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -20159,6 +20210,12 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
       map['created_by'] = Variable<int>(createdBy);
     }
     map['stock_state'] = Variable<String>(stockState);
+    if (!nullToAbsent || requestKey != null) {
+      map['request_key'] = Variable<String>(requestKey);
+    }
+    if (!nullToAbsent || requestHash != null) {
+      map['request_hash'] = Variable<String>(requestHash);
+    }
     return map;
   }
 
@@ -20196,6 +20253,12 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
           ? const Value.absent()
           : Value(createdBy),
       stockState: Value(stockState),
+      requestKey: requestKey == null && nullToAbsent
+          ? const Value.absent()
+          : Value(requestKey),
+      requestHash: requestHash == null && nullToAbsent
+          ? const Value.absent()
+          : Value(requestHash),
     );
   }
 
@@ -20221,6 +20284,8 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
       notes: serializer.fromJson<String?>(json['notes']),
       createdBy: serializer.fromJson<int?>(json['created_by']),
       stockState: serializer.fromJson<String>(json['stock_state']),
+      requestKey: serializer.fromJson<String?>(json['request_key']),
+      requestHash: serializer.fromJson<String?>(json['request_hash']),
     );
   }
   @override
@@ -20243,6 +20308,8 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
       'notes': serializer.toJson<String?>(notes),
       'created_by': serializer.toJson<int?>(createdBy),
       'stock_state': serializer.toJson<String>(stockState),
+      'request_key': serializer.toJson<String?>(requestKey),
+      'request_hash': serializer.toJson<String?>(requestHash),
     };
   }
 
@@ -20263,6 +20330,8 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
     Value<String?> notes = const Value.absent(),
     Value<int?> createdBy = const Value.absent(),
     String? stockState,
+    Value<String?> requestKey = const Value.absent(),
+    Value<String?> requestHash = const Value.absent(),
   }) => EquipmentTrip(
     id: id ?? this.id,
     equipmentId: equipmentId ?? this.equipmentId,
@@ -20284,6 +20353,8 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
     notes: notes.present ? notes.value : this.notes,
     createdBy: createdBy.present ? createdBy.value : this.createdBy,
     stockState: stockState ?? this.stockState,
+    requestKey: requestKey.present ? requestKey.value : this.requestKey,
+    requestHash: requestHash.present ? requestHash.value : this.requestHash,
   );
   EquipmentTrip copyWithCompanion(EquipmentTripsCompanion data) {
     return EquipmentTrip(
@@ -20315,6 +20386,12 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
       stockState: data.stockState.present
           ? data.stockState.value
           : this.stockState,
+      requestKey: data.requestKey.present
+          ? data.requestKey.value
+          : this.requestKey,
+      requestHash: data.requestHash.present
+          ? data.requestHash.value
+          : this.requestHash,
     );
   }
 
@@ -20336,7 +20413,9 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
           ..write('saleInvoiceId: $saleInvoiceId, ')
           ..write('notes: $notes, ')
           ..write('createdBy: $createdBy, ')
-          ..write('stockState: $stockState')
+          ..write('stockState: $stockState, ')
+          ..write('requestKey: $requestKey, ')
+          ..write('requestHash: $requestHash')
           ..write(')'))
         .toString();
   }
@@ -20359,6 +20438,8 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
     notes,
     createdBy,
     stockState,
+    requestKey,
+    requestHash,
   );
   @override
   bool operator ==(Object other) =>
@@ -20379,7 +20460,9 @@ class EquipmentTrip extends DataClass implements Insertable<EquipmentTrip> {
           other.saleInvoiceId == this.saleInvoiceId &&
           other.notes == this.notes &&
           other.createdBy == this.createdBy &&
-          other.stockState == this.stockState);
+          other.stockState == this.stockState &&
+          other.requestKey == this.requestKey &&
+          other.requestHash == this.requestHash);
 }
 
 class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
@@ -20399,6 +20482,8 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
   final Value<String?> notes;
   final Value<int?> createdBy;
   final Value<String> stockState;
+  final Value<String?> requestKey;
+  final Value<String?> requestHash;
   const EquipmentTripsCompanion({
     this.id = const Value.absent(),
     this.equipmentId = const Value.absent(),
@@ -20416,6 +20501,8 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
     this.notes = const Value.absent(),
     this.createdBy = const Value.absent(),
     this.stockState = const Value.absent(),
+    this.requestKey = const Value.absent(),
+    this.requestHash = const Value.absent(),
   });
   EquipmentTripsCompanion.insert({
     this.id = const Value.absent(),
@@ -20434,6 +20521,8 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
     this.notes = const Value.absent(),
     this.createdBy = const Value.absent(),
     this.stockState = const Value.absent(),
+    this.requestKey = const Value.absent(),
+    this.requestHash = const Value.absent(),
   }) : equipmentId = Value(equipmentId),
        date = Value(date),
        kind = Value(kind);
@@ -20454,6 +20543,8 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
     Expression<String>? notes,
     Expression<int>? createdBy,
     Expression<String>? stockState,
+    Expression<String>? requestKey,
+    Expression<String>? requestHash,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -20472,6 +20563,8 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
       if (notes != null) 'notes': notes,
       if (createdBy != null) 'created_by': createdBy,
       if (stockState != null) 'stock_state': stockState,
+      if (requestKey != null) 'request_key': requestKey,
+      if (requestHash != null) 'request_hash': requestHash,
     });
   }
 
@@ -20492,6 +20585,8 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
     Value<String?>? notes,
     Value<int?>? createdBy,
     Value<String>? stockState,
+    Value<String?>? requestKey,
+    Value<String?>? requestHash,
   }) {
     return EquipmentTripsCompanion(
       id: id ?? this.id,
@@ -20510,6 +20605,8 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
       notes: notes ?? this.notes,
       createdBy: createdBy ?? this.createdBy,
       stockState: stockState ?? this.stockState,
+      requestKey: requestKey ?? this.requestKey,
+      requestHash: requestHash ?? this.requestHash,
     );
   }
 
@@ -20564,6 +20661,12 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
     if (stockState.present) {
       map['stock_state'] = Variable<String>(stockState.value);
     }
+    if (requestKey.present) {
+      map['request_key'] = Variable<String>(requestKey.value);
+    }
+    if (requestHash.present) {
+      map['request_hash'] = Variable<String>(requestHash.value);
+    }
     return map;
   }
 
@@ -20585,7 +20688,9 @@ class EquipmentTripsCompanion extends UpdateCompanion<EquipmentTrip> {
           ..write('saleInvoiceId: $saleInvoiceId, ')
           ..write('notes: $notes, ')
           ..write('createdBy: $createdBy, ')
-          ..write('stockState: $stockState')
+          ..write('stockState: $stockState, ')
+          ..write('requestKey: $requestKey, ')
+          ..write('requestHash: $requestHash')
           ..write(')'))
         .toString();
   }
@@ -20760,6 +20865,28 @@ class EquipmentExpenses extends Table
     requiredDuringInsert: false,
     $customConstraints: '',
   );
+  static const VerificationMeta _requestKeyMeta = const VerificationMeta(
+    'requestKey',
+  );
+  late final GeneratedColumn<String> requestKey = GeneratedColumn<String>(
+    'request_key',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  static const VerificationMeta _requestHashMeta = const VerificationMeta(
+    'requestHash',
+  );
+  late final GeneratedColumn<String> requestHash = GeneratedColumn<String>(
+    'request_hash',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -20778,6 +20905,8 @@ class EquipmentExpenses extends Table
     status,
     notes,
     createdBy,
+    requestKey,
+    requestHash,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -20906,6 +21035,21 @@ class EquipmentExpenses extends Table
         createdBy.isAcceptableOrUnknown(data['created_by']!, _createdByMeta),
       );
     }
+    if (data.containsKey('request_key')) {
+      context.handle(
+        _requestKeyMeta,
+        requestKey.isAcceptableOrUnknown(data['request_key']!, _requestKeyMeta),
+      );
+    }
+    if (data.containsKey('request_hash')) {
+      context.handle(
+        _requestHashMeta,
+        requestHash.isAcceptableOrUnknown(
+          data['request_hash']!,
+          _requestHashMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -20983,6 +21127,14 @@ class EquipmentExpenses extends Table
         DriftSqlType.int,
         data['${effectivePrefix}created_by'],
       ),
+      requestKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}request_key'],
+      ),
+      requestHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}request_hash'],
+      ),
     );
   }
 
@@ -21015,6 +21167,8 @@ class EquipmentExpense extends DataClass
   final String status;
   final String? notes;
   final int? createdBy;
+  final String? requestKey;
+  final String? requestHash;
   const EquipmentExpense({
     required this.id,
     required this.number,
@@ -21032,6 +21186,8 @@ class EquipmentExpense extends DataClass
     required this.status,
     this.notes,
     this.createdBy,
+    this.requestKey,
+    this.requestHash,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -21059,6 +21215,12 @@ class EquipmentExpense extends DataClass
     }
     if (!nullToAbsent || createdBy != null) {
       map['created_by'] = Variable<int>(createdBy);
+    }
+    if (!nullToAbsent || requestKey != null) {
+      map['request_key'] = Variable<String>(requestKey);
+    }
+    if (!nullToAbsent || requestHash != null) {
+      map['request_hash'] = Variable<String>(requestHash);
     }
     return map;
   }
@@ -21089,6 +21251,12 @@ class EquipmentExpense extends DataClass
       createdBy: createdBy == null && nullToAbsent
           ? const Value.absent()
           : Value(createdBy),
+      requestKey: requestKey == null && nullToAbsent
+          ? const Value.absent()
+          : Value(requestKey),
+      requestHash: requestHash == null && nullToAbsent
+          ? const Value.absent()
+          : Value(requestHash),
     );
   }
 
@@ -21114,6 +21282,8 @@ class EquipmentExpense extends DataClass
       status: serializer.fromJson<String>(json['status']),
       notes: serializer.fromJson<String?>(json['notes']),
       createdBy: serializer.fromJson<int?>(json['created_by']),
+      requestKey: serializer.fromJson<String?>(json['request_key']),
+      requestHash: serializer.fromJson<String?>(json['request_hash']),
     );
   }
   @override
@@ -21136,6 +21306,8 @@ class EquipmentExpense extends DataClass
       'status': serializer.toJson<String>(status),
       'notes': serializer.toJson<String?>(notes),
       'created_by': serializer.toJson<int?>(createdBy),
+      'request_key': serializer.toJson<String?>(requestKey),
+      'request_hash': serializer.toJson<String?>(requestHash),
     };
   }
 
@@ -21156,6 +21328,8 @@ class EquipmentExpense extends DataClass
     String? status,
     Value<String?> notes = const Value.absent(),
     Value<int?> createdBy = const Value.absent(),
+    Value<String?> requestKey = const Value.absent(),
+    Value<String?> requestHash = const Value.absent(),
   }) => EquipmentExpense(
     id: id ?? this.id,
     number: number ?? this.number,
@@ -21173,6 +21347,8 @@ class EquipmentExpense extends DataClass
     status: status ?? this.status,
     notes: notes.present ? notes.value : this.notes,
     createdBy: createdBy.present ? createdBy.value : this.createdBy,
+    requestKey: requestKey.present ? requestKey.value : this.requestKey,
+    requestHash: requestHash.present ? requestHash.value : this.requestHash,
   );
   EquipmentExpense copyWithCompanion(EquipmentExpensesCompanion data) {
     return EquipmentExpense(
@@ -21198,6 +21374,12 @@ class EquipmentExpense extends DataClass
       status: data.status.present ? data.status.value : this.status,
       notes: data.notes.present ? data.notes.value : this.notes,
       createdBy: data.createdBy.present ? data.createdBy.value : this.createdBy,
+      requestKey: data.requestKey.present
+          ? data.requestKey.value
+          : this.requestKey,
+      requestHash: data.requestHash.present
+          ? data.requestHash.value
+          : this.requestHash,
     );
   }
 
@@ -21219,7 +21401,9 @@ class EquipmentExpense extends DataClass
           ..write('contactId: $contactId, ')
           ..write('status: $status, ')
           ..write('notes: $notes, ')
-          ..write('createdBy: $createdBy')
+          ..write('createdBy: $createdBy, ')
+          ..write('requestKey: $requestKey, ')
+          ..write('requestHash: $requestHash')
           ..write(')'))
         .toString();
   }
@@ -21242,6 +21426,8 @@ class EquipmentExpense extends DataClass
     status,
     notes,
     createdBy,
+    requestKey,
+    requestHash,
   );
   @override
   bool operator ==(Object other) =>
@@ -21262,7 +21448,9 @@ class EquipmentExpense extends DataClass
           other.contactId == this.contactId &&
           other.status == this.status &&
           other.notes == this.notes &&
-          other.createdBy == this.createdBy);
+          other.createdBy == this.createdBy &&
+          other.requestKey == this.requestKey &&
+          other.requestHash == this.requestHash);
 }
 
 class EquipmentExpensesCompanion extends UpdateCompanion<EquipmentExpense> {
@@ -21282,6 +21470,8 @@ class EquipmentExpensesCompanion extends UpdateCompanion<EquipmentExpense> {
   final Value<String> status;
   final Value<String?> notes;
   final Value<int?> createdBy;
+  final Value<String?> requestKey;
+  final Value<String?> requestHash;
   const EquipmentExpensesCompanion({
     this.id = const Value.absent(),
     this.number = const Value.absent(),
@@ -21299,6 +21489,8 @@ class EquipmentExpensesCompanion extends UpdateCompanion<EquipmentExpense> {
     this.status = const Value.absent(),
     this.notes = const Value.absent(),
     this.createdBy = const Value.absent(),
+    this.requestKey = const Value.absent(),
+    this.requestHash = const Value.absent(),
   });
   EquipmentExpensesCompanion.insert({
     this.id = const Value.absent(),
@@ -21317,6 +21509,8 @@ class EquipmentExpensesCompanion extends UpdateCompanion<EquipmentExpense> {
     this.status = const Value.absent(),
     this.notes = const Value.absent(),
     this.createdBy = const Value.absent(),
+    this.requestKey = const Value.absent(),
+    this.requestHash = const Value.absent(),
   }) : number = Value(number),
        fiscalYear = Value(fiscalYear),
        equipmentId = Value(equipmentId),
@@ -21342,6 +21536,8 @@ class EquipmentExpensesCompanion extends UpdateCompanion<EquipmentExpense> {
     Expression<String>? status,
     Expression<String>? notes,
     Expression<int>? createdBy,
+    Expression<String>? requestKey,
+    Expression<String>? requestHash,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -21360,6 +21556,8 @@ class EquipmentExpensesCompanion extends UpdateCompanion<EquipmentExpense> {
       if (status != null) 'status': status,
       if (notes != null) 'notes': notes,
       if (createdBy != null) 'created_by': createdBy,
+      if (requestKey != null) 'request_key': requestKey,
+      if (requestHash != null) 'request_hash': requestHash,
     });
   }
 
@@ -21380,6 +21578,8 @@ class EquipmentExpensesCompanion extends UpdateCompanion<EquipmentExpense> {
     Value<String>? status,
     Value<String?>? notes,
     Value<int?>? createdBy,
+    Value<String?>? requestKey,
+    Value<String?>? requestHash,
   }) {
     return EquipmentExpensesCompanion(
       id: id ?? this.id,
@@ -21398,6 +21598,8 @@ class EquipmentExpensesCompanion extends UpdateCompanion<EquipmentExpense> {
       status: status ?? this.status,
       notes: notes ?? this.notes,
       createdBy: createdBy ?? this.createdBy,
+      requestKey: requestKey ?? this.requestKey,
+      requestHash: requestHash ?? this.requestHash,
     );
   }
 
@@ -21452,6 +21654,12 @@ class EquipmentExpensesCompanion extends UpdateCompanion<EquipmentExpense> {
     if (createdBy.present) {
       map['created_by'] = Variable<int>(createdBy.value);
     }
+    if (requestKey.present) {
+      map['request_key'] = Variable<String>(requestKey.value);
+    }
+    if (requestHash.present) {
+      map['request_hash'] = Variable<String>(requestHash.value);
+    }
     return map;
   }
 
@@ -21473,7 +21681,9 @@ class EquipmentExpensesCompanion extends UpdateCompanion<EquipmentExpense> {
           ..write('contactId: $contactId, ')
           ..write('status: $status, ')
           ..write('notes: $notes, ')
-          ..write('createdBy: $createdBy')
+          ..write('createdBy: $createdBy, ')
+          ..write('requestKey: $requestKey, ')
+          ..write('requestHash: $requestHash')
           ..write(')'))
         .toString();
   }
@@ -48526,6 +48736,8 @@ typedef $EquipmentTripsCreateCompanionBuilder =
       Value<String?> notes,
       Value<int?> createdBy,
       Value<String> stockState,
+      Value<String?> requestKey,
+      Value<String?> requestHash,
     });
 typedef $EquipmentTripsUpdateCompanionBuilder =
     EquipmentTripsCompanion Function({
@@ -48545,6 +48757,8 @@ typedef $EquipmentTripsUpdateCompanionBuilder =
       Value<String?> notes,
       Value<int?> createdBy,
       Value<String> stockState,
+      Value<String?> requestKey,
+      Value<String?> requestHash,
     });
 
 final class $EquipmentTripsReferences
@@ -48736,6 +48950,16 @@ class $EquipmentTripsFilterComposer
 
   ColumnFilters<String> get stockState => $composableBuilder(
     column: $table.stockState,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get requestKey => $composableBuilder(
+    column: $table.requestKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get requestHash => $composableBuilder(
+    column: $table.requestHash,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -48969,6 +49193,16 @@ class $EquipmentTripsOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get requestKey => $composableBuilder(
+    column: $table.requestKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get requestHash => $composableBuilder(
+    column: $table.requestHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $EquipmentOrderingComposer get equipmentId {
     final $EquipmentOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -49128,6 +49362,16 @@ class $EquipmentTripsAnnotationComposer
 
   GeneratedColumn<String> get stockState => $composableBuilder(
     column: $table.stockState,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get requestKey => $composableBuilder(
+    column: $table.requestKey,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get requestHash => $composableBuilder(
+    column: $table.requestHash,
     builder: (column) => column,
   );
 
@@ -49349,6 +49593,8 @@ class $EquipmentTripsTableManager
                 Value<String?> notes = const Value.absent(),
                 Value<int?> createdBy = const Value.absent(),
                 Value<String> stockState = const Value.absent(),
+                Value<String?> requestKey = const Value.absent(),
+                Value<String?> requestHash = const Value.absent(),
               }) => EquipmentTripsCompanion(
                 id: id,
                 equipmentId: equipmentId,
@@ -49366,6 +49612,8 @@ class $EquipmentTripsTableManager
                 notes: notes,
                 createdBy: createdBy,
                 stockState: stockState,
+                requestKey: requestKey,
+                requestHash: requestHash,
               ),
           createCompanionCallback:
               ({
@@ -49385,6 +49633,8 @@ class $EquipmentTripsTableManager
                 Value<String?> notes = const Value.absent(),
                 Value<int?> createdBy = const Value.absent(),
                 Value<String> stockState = const Value.absent(),
+                Value<String?> requestKey = const Value.absent(),
+                Value<String?> requestHash = const Value.absent(),
               }) => EquipmentTripsCompanion.insert(
                 id: id,
                 equipmentId: equipmentId,
@@ -49402,6 +49652,8 @@ class $EquipmentTripsTableManager
                 notes: notes,
                 createdBy: createdBy,
                 stockState: stockState,
+                requestKey: requestKey,
+                requestHash: requestHash,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -49601,6 +49853,8 @@ typedef $EquipmentExpensesCreateCompanionBuilder =
       Value<String> status,
       Value<String?> notes,
       Value<int?> createdBy,
+      Value<String?> requestKey,
+      Value<String?> requestHash,
     });
 typedef $EquipmentExpensesUpdateCompanionBuilder =
     EquipmentExpensesCompanion Function({
@@ -49620,6 +49874,8 @@ typedef $EquipmentExpensesUpdateCompanionBuilder =
       Value<String> status,
       Value<String?> notes,
       Value<int?> createdBy,
+      Value<String?> requestKey,
+      Value<String?> requestHash,
     });
 
 final class $EquipmentExpensesReferences
@@ -49761,6 +50017,16 @@ class $EquipmentExpensesFilterComposer
 
   ColumnFilters<int> get createdBy => $composableBuilder(
     column: $table.createdBy,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get requestKey => $composableBuilder(
+    column: $table.requestKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get requestHash => $composableBuilder(
+    column: $table.requestHash,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -49926,6 +50192,16 @@ class $EquipmentExpensesOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get requestKey => $composableBuilder(
+    column: $table.requestKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get requestHash => $composableBuilder(
+    column: $table.requestHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $EquipmentOrderingComposer get equipmentId {
     final $EquipmentOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -50065,6 +50341,16 @@ class $EquipmentExpensesAnnotationComposer
 
   GeneratedColumn<int> get createdBy =>
       $composableBuilder(column: $table.createdBy, builder: (column) => column);
+
+  GeneratedColumn<String> get requestKey => $composableBuilder(
+    column: $table.requestKey,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get requestHash => $composableBuilder(
+    column: $table.requestHash,
+    builder: (column) => column,
+  );
 
   $EquipmentAnnotationComposer get equipmentId {
     final $EquipmentAnnotationComposer composer = $composerBuilder(
@@ -50208,6 +50494,8 @@ class $EquipmentExpensesTableManager
                 Value<String> status = const Value.absent(),
                 Value<String?> notes = const Value.absent(),
                 Value<int?> createdBy = const Value.absent(),
+                Value<String?> requestKey = const Value.absent(),
+                Value<String?> requestHash = const Value.absent(),
               }) => EquipmentExpensesCompanion(
                 id: id,
                 number: number,
@@ -50225,6 +50513,8 @@ class $EquipmentExpensesTableManager
                 status: status,
                 notes: notes,
                 createdBy: createdBy,
+                requestKey: requestKey,
+                requestHash: requestHash,
               ),
           createCompanionCallback:
               ({
@@ -50244,6 +50534,8 @@ class $EquipmentExpensesTableManager
                 Value<String> status = const Value.absent(),
                 Value<String?> notes = const Value.absent(),
                 Value<int?> createdBy = const Value.absent(),
+                Value<String?> requestKey = const Value.absent(),
+                Value<String?> requestHash = const Value.absent(),
               }) => EquipmentExpensesCompanion.insert(
                 id: id,
                 number: number,
@@ -50261,6 +50553,8 @@ class $EquipmentExpensesTableManager
                 status: status,
                 notes: notes,
                 createdBy: createdBy,
+                requestKey: requestKey,
+                requestHash: requestHash,
               ),
           withReferenceMapper: (p0) => p0
               .map(

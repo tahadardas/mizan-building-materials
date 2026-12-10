@@ -94,6 +94,7 @@ Future<List<Opt>> _opts(Services sv, String sql) async =>
 
 Future<bool> showTripDialog(BuildContext context, {int? editId}) async {
   final sv = _sv(context);
+  final key = 't-${DateTime.now().microsecondsSinceEpoch}';
   final eq = await _opts(
     sv,
     'SELECT id v, name l FROM equipment WHERE active=1 ORDER BY id',
@@ -273,6 +274,7 @@ Future<bool> showTripDialog(BuildContext context, {int? editId}) async {
           saleInvoiceId: kind == 'outbound' ? sInv : null,
           notes: notes.text.trim().isEmpty ? null : notes.text.trim(),
           estUnitCost: estCost.text.trim().isEmpty ? null : moneyOf(estCost),
+          requestKey: key,
         ),
       );
       _bump(context);
@@ -536,6 +538,7 @@ Future<bool> showHoursDialog(BuildContext context) async {
 
 Future<bool> showEquipExpenseDialog(BuildContext context, {int? editId}) async {
   final sv = _sv(context);
+  final key = 'x-${DateTime.now().microsecondsSinceEpoch}';
   final eq = await _opts(
     sv,
     'SELECT id v, name l FROM equipment WHERE active=1 ORDER BY id',
@@ -698,6 +701,7 @@ Future<bool> showEquipExpenseDialog(BuildContext context, {int? editId}) async {
           cashboxId: pay == 'cash' ? box : null,
           contactId: pay == 'credit' ? c : null,
           notes: notes.text.trim(),
+          requestKey: key,
         ),
       );
       _bump(context);
