@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mizan/core/accounting/custody_service.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/core/accounting/treasury_service.dart';
 import 'package:mizan/core/database/app_database.dart';
@@ -151,6 +152,81 @@ void main() {
         ],
       ),
     );
+    // 17-19 attendance, advance, weekly wage; custody that buys goods
+    await sv.treasury.create(
+      VoucherInput(
+        type: 'capital',
+        date: '2026-02-01',
+        cashboxId: usdBox,
+        amount: d('1000'),
+      ),
+    );
+    final worker = await db.ins(
+      "INSERT INTO employees(code,name,pay_system,wage,currency_code,workdays_per_week,hours_per_day,off_days) VALUES('W1','عامل','weekly',?,'USD',6,80000,'5')",
+      [d('120')],
+    );
+    for (var day = 2; day <= 5; day++) {
+      await sv.payroll.setAttendance(worker, '2026-02-0$day', 'full');
+    }
+    await sv.treasury.create(
+      VoucherInput(
+        type: 'advance',
+        date: '2026-02-03',
+        cashboxId: usdBox,
+        amount: d('20'),
+        employeeId: worker,
+      ),
+    );
+    await sv.payroll.post(
+      worker,
+      '2026-02-02',
+      '2026-02-05',
+      advanceDeduct: d('20'),
+      rate: r1,
+    );
+    final cementBefore = await stock(cement);
+    await sv.custody.issue(
+      employeeId: worker,
+      cashboxId: usdBox,
+      amount: d('100'),
+      date: '2026-02-08',
+    );
+    await sv.custody.settle(
+      employeeId: worker,
+      currency: 'USD',
+      date: '2026-02-09',
+      expenses: [
+        CustodyExpense.goods(
+          amount: d('60'),
+          productId: cement,
+          unitId: bag,
+          qty: d('10'),
+        ),
+      ],
+      returnAmount: d('40'),
+      returnCashboxId: usdBox,
+    );
+    expect(await sv.custody.balance(worker, 'USD'), 0);
+    expect(await stock(cement), greaterThan(cementBefore));
+    // 21 a correction (edit) and a cancellation
+    VoucherInput drawing(String amount) => VoucherInput(
+      type: 'drawing',
+      date: '2026-02-10',
+      cashboxId: usdBox,
+      amount: d(amount),
+    );
+    final before = await sv.accounting.cashboxBalance(usdBox);
+    final wrong = await sv.treasury.create(drawing('15'));
+    final fixed = await sv.treasury.replace(wrong, drawing('10'));
+    expect(await sv.accounting.cashboxBalance(usdBox), before - d('10'));
+    await sv.treasury.cancel(fixed, 'تجربة');
+    expect(await sv.accounting.cashboxBalance(usdBox), before);
+    // statements: the customer's balance is what the documents leave open
+    final owed = await db.scalarInt(
+      "SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.code='1200' AND l.contact_id=?",
+      [cust],
+    );
+    expect(owed, greaterThanOrEqualTo(0));
     // 22 close the USD cash box
     final book = await sv.accounting.cashboxBalance(usdBox, asOf: '2026-02-10');
     await sv.treasury.closeCashbox('2026-02-10', usdBox, book);
