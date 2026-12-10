@@ -92,15 +92,54 @@ class DataGrid extends StatefulWidget {
 
 class _DataGridState extends State<DataGrid> {
   int _sel = -1;
+  int _hover = -1;
   final _focus = FocusNode();
   final _scroll = ScrollController();
+  final _side = ScrollController();
 
   @override
   void dispose() {
     _focus.dispose();
     _scroll.dispose();
+    _side.dispose();
     super.dispose();
   }
+
+  double get _rowHeight => widget.dense ? 30 : 36;
+
+  /// What identifies a record across searches, filters and reloads.
+  static Object _id(DRow r) =>
+      r['id'] == null ? r : '${r['source_type']}|${r['source_id']}|${r['id']}';
+
+  @override
+  void didUpdateWidget(DataGrid old) {
+    super.didUpdateWidget(old);
+    _hover = -1;
+    if (_sel < 0 || _sel >= old.rows.length) {
+      _sel = -1;
+      return;
+    }
+    final id = _id(old.rows[_sel]);
+    _sel = widget.rows.indexWhere((r) => _id(r) == id);
+  }
+
+  void _select(int i) {
+    if (widget.rows.isEmpty) return;
+    setState(() => _sel = i.clamp(0, widget.rows.length - 1));
+    if (!_scroll.hasClients) return;
+    // scroll just enough to keep the selection visible
+    final top = _sel * _rowHeight, p = _scroll.position;
+    final to = top < p.pixels
+        ? top
+        : (top + _rowHeight > p.pixels + p.viewportDimension
+              ? top + _rowHeight - p.viewportDimension
+              : p.pixels);
+    if (to != p.pixels) {
+      _scroll.jumpTo(to.clamp(0, p.maxScrollExtent));
+    }
+  }
+
+  void _open(DRow r) => widget.onOpen?.call(r);
 
   String _rowText(DRow r) => widget.cols.map((c) => c.text(r)).join('\t');
 
@@ -146,6 +185,18 @@ class _DataGridState extends State<DataGrid> {
   void _menu(Offset pos, DRow r) {
     final acts = widget.menu.where((m) => m.when?.call(r) ?? true).toList();
     final items = <PopupMenuEntry<int>>[
+      if (widget.onOpen != null)
+        const PopupMenuItem(
+          value: -2,
+          height: 36,
+          child: Row(
+            children: [
+              Icon(Icons.open_in_new, size: 18),
+              SizedBox(width: 8),
+              Text('فتح'),
+            ],
+          ),
+        ),
       for (var i = 0; i < acts.length; i++)
         PopupMenuItem(
           value: i,
@@ -178,7 +229,9 @@ class _DataGridState extends State<DataGrid> {
       items: items,
     ).then((v) {
       if (v == null) return;
-      if (v == -1) {
+      if (v == -2) {
+        _open(r);
+      } else if (v == -1) {
         _copy(_rowText(r), 'تم نسخ السطر');
       } else {
         acts[v].run(r);
@@ -203,27 +256,37 @@ class _DataGridState extends State<DataGrid> {
   }
 
   KeyEventResult _key(FocusNode n, KeyEvent e) {
-    if (e is! KeyDownEvent) return KeyEventResult.ignored;
-    final rows = widget.rows;
-    if (e.logicalKey == LogicalKeyboardKey.arrowDown &&
-        _sel < rows.length - 1) {
-      setState(() => _sel++);
+    if (e is KeyUpEvent) return KeyEventResult.ignored;
+    final rows = widget.rows, k = e.logicalKey;
+    final valid = _sel >= 0 && _sel < rows.length;
+    final page = _scroll.hasClients
+        ? (_scroll.position.viewportDimension / _rowHeight).floor() - 1
+        : 10;
+    final to = k == LogicalKeyboardKey.arrowDown
+        ? _sel + 1
+        : k == LogicalKeyboardKey.arrowUp
+        ? _sel - 1
+        : k == LogicalKeyboardKey.pageDown
+        ? _sel + page
+        : k == LogicalKeyboardKey.pageUp
+        ? _sel - page
+        : k == LogicalKeyboardKey.home
+        ? 0
+        : k == LogicalKeyboardKey.end
+        ? rows.length - 1
+        : null;
+    if (to != null) {
+      _select(to);
       return KeyEventResult.handled;
     }
-    if (e.logicalKey == LogicalKeyboardKey.arrowUp && _sel > 0) {
-      setState(() => _sel--);
+    // holding Enter or Ctrl+C must not act repeatedly
+    if (e is! KeyDownEvent || !valid) return KeyEventResult.ignored;
+    if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
+      _open(rows[_sel]);
       return KeyEventResult.handled;
     }
-    if (e.logicalKey == LogicalKeyboardKey.enter &&
-        _sel >= 0 &&
-        _sel < rows.length) {
-      widget.onOpen?.call(rows[_sel]);
-      return KeyEventResult.handled;
-    }
-    if (e.logicalKey == LogicalKeyboardKey.keyC &&
-        HardwareKeyboard.instance.isControlPressed &&
-        _sel >= 0 &&
-        _sel < rows.length) {
+    if (k == LogicalKeyboardKey.keyC &&
+        HardwareKeyboard.instance.isControlPressed) {
       final txt = HardwareKeyboard.instance.isShiftPressed
           ? rows.map(_rowText).join('\n')
           : _rowText(rows[_sel]);
@@ -233,79 +296,109 @@ class _DataGridState extends State<DataGrid> {
     return KeyEventResult.ignored;
   }
 
+  /// Columns keep a readable width; a narrower window scrolls sideways.
+  double get _minWidth => widget.cols.fold(
+    0,
+    (a, c) => a + (c.width ?? (c.numeric ? 90.0 : 80.0 * c.flex)),
+  );
+
   @override
   Widget build(BuildContext context) {
-    final h = widget.dense ? 30.0 : 36.0;
+    final h = _rowHeight;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: Focus(
         focusNode: _focus,
         onKeyEvent: _key,
-        child: Column(
-          children: [
-            Container(
-              color: C.primary,
-              height: 38,
-              child: Row(
-                children: [
-                  for (final c in widget.cols) _cell(c, const {}, head: true),
-                ],
-              ),
-            ),
-            Expanded(
-              child: widget.rows.isEmpty
-                  ? Center(
-                      child: Text(
-                        widget.empty,
-                        style: const TextStyle(color: C.muted),
-                      ),
-                    )
-                  : ListView.builder(
-                      controller: _scroll,
-                      itemExtent: h,
-                      itemCount: widget.rows.length,
-                      itemBuilder: (_, i) {
-                        final r = widget.rows[i];
-                        return GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            setState(() => _sel = i);
-                            _focus.requestFocus();
-                          },
-                          onDoubleTap: widget.onOpen == null
-                              ? null
-                              : () => widget.onOpen!(r),
-                          onSecondaryTapDown: (d) {
-                            setState(() => _sel = i);
-                            _menu(d.globalPosition, r);
-                          },
-                          child: Container(
-                            color: i == _sel
-                                ? C.secondary.withValues(alpha: .18)
-                                : (widget.rowColor?.call(r) ??
-                                      (i.isOdd ? C.stripe : C.surface)),
-                            child: Row(
-                              children: [
-                                for (final c in widget.cols) _cell(c, r),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-            ),
-            if (widget.footer != null)
-              Container(
-                color: const Color(0xFFE2E8F0),
-                height: 36,
-                child: Row(
-                  children: [
-                    for (final c in widget.cols)
-                      _cell(c, widget.footer!, bold: true),
-                  ],
+        child: LayoutBuilder(
+          builder: (_, box) {
+            final table = Column(
+              children: [
+                Container(
+                  color: C.primary,
+                  height: 38,
+                  child: Row(
+                    children: [
+                      for (final c in widget.cols)
+                        _cell(c, const {}, head: true),
+                    ],
+                  ),
                 ),
+                Expanded(
+                  child: widget.rows.isEmpty
+                      ? Center(
+                          child: Text(
+                            widget.empty,
+                            style: const TextStyle(color: C.muted),
+                          ),
+                        )
+                      : ListView.builder(
+                          controller: _scroll,
+                          itemExtent: h,
+                          itemCount: widget.rows.length,
+                          itemBuilder: (_, i) {
+                            final r = widget.rows[i];
+                            return MouseRegion(
+                              onEnter: (_) => setState(() => _hover = i),
+                              onExit: (_) => setState(() => _hover = -1),
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                // selection shows at once, without waiting to
+                                // learn whether a second click follows
+                                onTapDown: (_) {
+                                  setState(() => _sel = i);
+                                  _focus.requestFocus();
+                                },
+                                onDoubleTap: widget.onOpen == null
+                                    ? null
+                                    : () => _open(r),
+                                onSecondaryTapDown: (d) {
+                                  setState(() => _sel = i);
+                                  _focus.requestFocus();
+                                  _menu(d.globalPosition, r);
+                                },
+                                child: Container(
+                                  color: i == _sel
+                                      ? C.secondary.withValues(alpha: .28)
+                                      : i == _hover
+                                      ? C.secondary.withValues(alpha: .08)
+                                      : (widget.rowColor?.call(r) ??
+                                            (i.isOdd ? C.stripe : C.surface)),
+                                  child: Row(
+                                    children: [
+                                      for (final c in widget.cols) _cell(c, r),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+                if (widget.footer != null)
+                  Container(
+                    color: const Color(0xFFE2E8F0),
+                    height: 36,
+                    child: Row(
+                      children: [
+                        for (final c in widget.cols)
+                          _cell(c, widget.footer!, bold: true),
+                      ],
+                    ),
+                  ),
+              ],
+            );
+            if (box.maxWidth >= _minWidth) return table;
+            return Scrollbar(
+              controller: _side,
+              thumbVisibility: true,
+              child: SingleChildScrollView(
+                controller: _side,
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(width: _minWidth, child: table),
               ),
-          ],
+            );
+          },
         ),
       ),
     );
