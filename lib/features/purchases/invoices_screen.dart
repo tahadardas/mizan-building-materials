@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/screen_keys.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/widgets/common.dart';
@@ -16,6 +17,8 @@ class InvoicesScreen extends ConsumerStatefulWidget {
 }
 
 class _S extends ConsumerState<InvoicesScreen> {
+  final searchFocus = FocusNode();
+
   final q = TextEditingController();
   final from = TextEditingController(text: monthStart()),
       to = TextEditingController(text: today());
@@ -60,6 +63,7 @@ class _S extends ConsumerState<InvoicesScreen> {
 
   @override
   void dispose() {
+    searchFocus.dispose();
     deb.dispose();
     super.dispose();
   }
@@ -117,98 +121,112 @@ class _S extends ConsumerState<InvoicesScreen> {
   Widget build(BuildContext context) {
     final s = ref.watch(sessionProvider)!;
     final isSale = widget.docType == 'sale';
-    return Column(
-      children: [
-        pageTitle(
-          isSale ? 'المبيعات' : 'المشتريات',
-          actions: [
-            if (s.can('$module:add'))
-              FilledButton.icon(
-                onPressed: () async {
-                  await showInvoiceDialog(context, widget.docType);
+    return ScreenKeys(
+      search: searchFocus,
+      onNew: s.can('$module:add')
+          ? () async {
+              await showInvoiceDialog(context, widget.docType);
+              reload();
+            }
+          : null,
+      child: Column(
+        children: [
+          pageTitle(
+            isSale ? 'المبيعات' : 'المشتريات',
+            actions: [
+              if (s.can('$module:add'))
+                FilledButton.icon(
+                  onPressed: () async {
+                    await showInvoiceDialog(context, widget.docType);
+                    reload();
+                  },
+                  icon: const Icon(Icons.add),
+                  label: Text(
+                    isSale
+                        ? 'فاتورة بيع جديدة (Ctrl+N)'
+                        : 'فاتورة شراء جديدة (Ctrl+N)',
+                  ),
+                ),
+            ],
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SizedBox(
+                width: 240,
+                child: TextField(
+                  focusNode: searchFocus,
+                  controller: q,
+                  onChanged: (_) => deb(reload),
+                  decoration: InputDecoration(
+                    hintText: isSale
+                        ? 'بحث بالزبون أو الرقم'
+                        : 'بحث بالمورد أو الرقم',
+                    prefixIcon: const Icon(Icons.search, size: 20),
+                  ),
+                ),
+              ),
+              SizedBox(width: 180, child: DateF(from, 'من', onChanged: reload)),
+              SizedBox(width: 180, child: DateF(to, 'إلى', onChanged: reload)),
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'main', label: Text('الفواتير')),
+                  ButtonSegment(value: 'returns', label: Text('المرتجعات')),
+                ],
+                selected: {kind},
+                onSelectionChanged: (v) {
+                  kind = v.first;
                   reload();
                 },
-                icon: const Icon(Icons.add),
-                label: Text(isSale ? 'فاتورة بيع جديدة' : 'فاتورة شراء جديدة'),
               ),
-          ],
-        ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            SizedBox(
-              width: 240,
-              child: TextField(
-                controller: q,
-                onChanged: (_) => deb(reload),
-                decoration: InputDecoration(
-                  hintText: isSale
-                      ? 'بحث بالزبون أو الرقم'
-                      : 'بحث بالمورد أو الرقم',
-                  prefixIcon: const Icon(Icons.search, size: 20),
-                ),
-              ),
-            ),
-            SizedBox(width: 180, child: DateF(from, 'من', onChanged: reload)),
-            SizedBox(width: 180, child: DateF(to, 'إلى', onChanged: reload)),
-            SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'main', label: Text('الفواتير')),
-                ButtonSegment(value: 'returns', label: Text('المرتجعات')),
-              ],
-              selected: {kind},
-              onSelectionChanged: (v) {
-                kind = v.first;
-                reload();
-              },
-            ),
-          ],
-        ),
-        gap(),
-        Expanded(
-          child: AsyncBox<List<DRow>>(
-            future: f,
-            builder: (_, rows) => DataGrid(
-              copyModule: module,
-              cols: [
-                Col('الرقم', 'number', fmt: docNo),
-                const Col('التاريخ', 'date'),
-                Col(
-                  isSale ? 'الزبون' : 'المورد',
-                  'party',
-                  flex: 2,
-                  fmt: (r) => (r['party'] ?? 'نقدي').toString(),
-                ),
-                const Col('الإجمالي', 'total', type: CT.money, curKey: 'cur'),
-                const Col('المدفوع', 'paid', type: CT.money, curKey: 'cur'),
-                const Col(
-                  'المتبقي',
-                  'remaining',
-                  type: CT.money,
-                  curKey: 'cur',
-                ),
-                const Col('العملة', 'cur'),
-                const Col('الحالة', 'status', type: CT.status),
-              ],
-              rows: rows,
-              onOpen: _view,
-              menu: [
-                MenuAct('عرض / طباعة', _view, icon: Icons.visibility),
-                if (s.can('$module:cancel'))
-                  MenuAct(
-                    'إلغاء',
-                    _cancel,
-                    icon: Icons.block,
-                    when: (r) => r['status'] != 'cancelled',
+            ],
+          ),
+          gap(),
+          Expanded(
+            child: AsyncBox<List<DRow>>(
+              future: f,
+              builder: (_, rows) => DataGrid(
+                copyModule: module,
+                cols: [
+                  Col('الرقم', 'number', fmt: docNo),
+                  const Col('التاريخ', 'date'),
+                  Col(
+                    isSale ? 'الزبون' : 'المورد',
+                    'party',
+                    flex: 2,
+                    fmt: (r) => (r['party'] ?? 'نقدي').toString(),
                   ),
-              ],
+                  const Col('الإجمالي', 'total', type: CT.money, curKey: 'cur'),
+                  const Col('المدفوع', 'paid', type: CT.money, curKey: 'cur'),
+                  const Col(
+                    'المتبقي',
+                    'remaining',
+                    type: CT.money,
+                    curKey: 'cur',
+                  ),
+                  const Col('العملة', 'cur'),
+                  const Col('الحالة', 'status', type: CT.status),
+                ],
+                rows: rows,
+                onOpen: _view,
+                menu: [
+                  MenuAct('عرض / طباعة', _view, icon: Icons.visibility),
+                  if (s.can('$module:cancel'))
+                    MenuAct(
+                      'إلغاء',
+                      _cancel,
+                      icon: Icons.block,
+                      when: (r) => r['status'] != 'cancelled',
+                    ),
+                ],
+              ),
             ),
           ),
-        ),
-        PageBar(page: page, hasMore: more, onPage: _go),
-      ],
+          PageBar(page: page, hasMore: more, onPage: _go),
+        ],
+      ),
     );
   }
 }

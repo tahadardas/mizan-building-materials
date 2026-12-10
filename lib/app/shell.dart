@@ -58,10 +58,10 @@ class Shell extends ConsumerWidget {
     ];
 
     final quick = <(String, IconData, VoidCallback)>[
-      ('بيع', Icons.point_of_sale, sale),
-      ('شراء', Icons.shopping_cart_checkout, purchase),
-      ('قبض', Icons.south_west, receipt),
-      ('صرف', Icons.north_east, payment),
+      ('بيع F1', Icons.point_of_sale, sale),
+      ('شراء F2', Icons.shopping_cart_checkout, purchase),
+      ('قبض F3', Icons.south_west, receipt),
+      ('صرف F4', Icons.north_east, payment),
       ('دوام', Icons.fact_check_outlined, () => showAttendanceDialog(context)),
       ('نقلة', Icons.local_shipping, () => showTripDialog(context)),
       ('تأجير تركس', Icons.construction, () => showRentalDialog(context)),

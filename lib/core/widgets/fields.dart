@@ -419,8 +419,19 @@ Widget pageTitle(String t, {List<Widget> actions = const []}) => Padding(
         ),
       ),
       const SizedBox(width: 10),
-      const Spacer(),
-      ...actions,
+      // actions wrap instead of overflowing on scaled/narrow screens
+      Expanded(
+        child: Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (final a in actions)
+              if (a is! SizedBox) a,
+          ],
+        ),
+      ),
     ],
   ),
 );

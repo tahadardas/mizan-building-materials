@@ -285,6 +285,15 @@ class _DataGridState extends State<DataGrid> {
       _open(rows[_sel]);
       return KeyEventResult.handled;
     }
+    if (e.physicalKey == PhysicalKeyboardKey.keyE &&
+        HardwareKeyboard.instance.isControlPressed) {
+      for (final m in widget.menu) {
+        if (m.icon == Icons.edit && (m.when?.call(rows[_sel]) ?? true)) {
+          m.run(rows[_sel]);
+          return KeyEventResult.handled;
+        }
+      }
+    }
     if (k == LogicalKeyboardKey.keyC &&
         HardwareKeyboard.instance.isControlPressed) {
       final txt = HardwareKeyboard.instance.isShiftPressed

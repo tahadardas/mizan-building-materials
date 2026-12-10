@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/screen_keys.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/permissions/permissions.dart';
@@ -257,6 +258,14 @@ class _Vouchers extends ConsumerStatefulWidget {
 }
 
 class _VS extends ConsumerState<_Vouchers> {
+  final searchFocus = FocusNode();
+
+  @override
+  void dispose() {
+    searchFocus.dispose();
+    super.dispose();
+  }
+
   final from = TextEditingController(text: monthStart()),
       to = TextEditingController(text: today()),
       q = TextEditingController();
@@ -324,78 +333,82 @@ class _VS extends ConsumerState<_Vouchers> {
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(sessionProvider)!;
-    return Column(
-      children: [
-        Row(
-          children: [
-            SizedBox(
-              width: 220,
-              child: TextField(
-                controller: q,
-                onChanged: (_) => deb(reload),
-                decoration: const InputDecoration(
-                  hintText: 'بحث بالطرف أو البيان',
-                  prefixIcon: Icon(Icons.search, size: 20),
+    return ScreenKeys(
+      search: searchFocus,
+      child: Column(
+        children: [
+          Row(
+            children: [
+              SizedBox(
+                width: 220,
+                child: TextField(
+                  focusNode: searchFocus,
+                  controller: q,
+                  onChanged: (_) => deb(reload),
+                  decoration: const InputDecoration(
+                    hintText: 'بحث بالطرف أو البيان',
+                    prefixIcon: Icon(Icons.search, size: 20),
+                  ),
                 ),
               ),
-            ),
-            gap(),
-            SizedBox(width: 180, child: DateF(from, 'من', onChanged: reload)),
-            gap(),
-            SizedBox(width: 180, child: DateF(to, 'إلى', onChanged: reload)),
-          ],
-        ),
-        gap(),
-        Expanded(
-          child: AsyncBox<List<DRow>>(
-            future: f,
-            builder: (_, rows) => DataGrid(
-              copyModule: 'treasury',
-              cols: [
-                Col('الرقم', 'number', fmt: docNo),
-                Col(
-                  'النوع',
-                  'voucher_type',
-                  flex: 2,
-                  fmt: (r) => typeLabel(r['voucher_type'] as String),
-                ),
-                const Col('التاريخ', 'date'),
-                Col(
-                  'الطرف',
-                  'party',
-                  flex: 2,
-                  fmt: (r) => (r['party'] ?? r['emp'] ?? '').toString(),
-                ),
-                const Col(
-                  'المبلغ',
-                  'amount',
-                  type: CT.money,
-                  curKey: 'currency_code',
-                ),
-                const Col('العملة', 'currency_code'),
-                const Col('البيان', 'description', flex: 2),
-                const Col('الحالة', 'status', type: CT.status),
-              ],
-              rows: rows,
-              onOpen: (r) async {
-                if (await openDocument(context, ref, 'voucher:${r['id']}')) {
-                  reload();
-                }
-              },
-              menu: [
-                if (s.can('treasury:cancel'))
-                  MenuAct(
-                    'إلغاء السند',
-                    _cancel,
-                    icon: Icons.block,
-                    when: (r) => r['status'] == 'posted',
+              gap(),
+              SizedBox(width: 180, child: DateF(from, 'من', onChanged: reload)),
+              gap(),
+              SizedBox(width: 180, child: DateF(to, 'إلى', onChanged: reload)),
+            ],
+          ),
+          gap(),
+          Expanded(
+            child: AsyncBox<List<DRow>>(
+              future: f,
+              builder: (_, rows) => DataGrid(
+                copyModule: 'treasury',
+                cols: [
+                  Col('الرقم', 'number', fmt: docNo),
+                  Col(
+                    'النوع',
+                    'voucher_type',
+                    flex: 2,
+                    fmt: (r) => typeLabel(r['voucher_type'] as String),
                   ),
-              ],
+                  const Col('التاريخ', 'date'),
+                  Col(
+                    'الطرف',
+                    'party',
+                    flex: 2,
+                    fmt: (r) => (r['party'] ?? r['emp'] ?? '').toString(),
+                  ),
+                  const Col(
+                    'المبلغ',
+                    'amount',
+                    type: CT.money,
+                    curKey: 'currency_code',
+                  ),
+                  const Col('العملة', 'currency_code'),
+                  const Col('البيان', 'description', flex: 2),
+                  const Col('الحالة', 'status', type: CT.status),
+                ],
+                rows: rows,
+                onOpen: (r) async {
+                  if (await openDocument(context, ref, 'voucher:${r['id']}')) {
+                    reload();
+                  }
+                },
+                menu: [
+                  if (s.can('treasury:cancel'))
+                    MenuAct(
+                      'إلغاء السند',
+                      _cancel,
+                      icon: Icons.block,
+                      when: (r) => r['status'] == 'posted',
+                    ),
+                ],
+              ),
             ),
           ),
-        ),
-        PageBar(page: page, hasMore: more, onPage: _go),
-      ],
+          PageBar(page: page, hasMore: more, onPage: _go),
+        ],
+      ),
     );
   }
 }
