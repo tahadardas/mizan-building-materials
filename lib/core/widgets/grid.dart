@@ -66,7 +66,18 @@ class DataGrid extends StatefulWidget {
     this.empty = 'لا توجد بيانات',
     this.footer,
     this.dense = false,
+    this.rowColor,
+    this.copyModule,
+    this.copyNeeds = const {},
   });
+  final Color? Function(DRow r)? rowColor;
+
+  /// Access scope of the data shown; copying re-checks the LIVE session
+  /// against it through [copyAuthorizer] (hiding a menu item is not security).
+  final String? copyModule;
+  final Set<String> copyNeeds;
+  static Future<void> Function(String? module, Set<String> needs)?
+  copyAuthorizer;
   final List<Col> cols;
   final List<DRow> rows;
   final void Function(DRow r)? onOpen;
@@ -100,7 +111,8 @@ class _DataGridState extends State<DataGrid> {
       fontWeight: head || bold ? FontWeight.w700 : FontWeight.w400,
       color: head
           ? Colors.white
-          : (c.type == CT.status && r[c.key] == 'cancelled'
+          : ((c.type == CT.status && r[c.key] == 'cancelled') ||
+                    (c.numeric && t.trimLeft().startsWith('-'))
                 ? C.danger
                 : C.text),
     );
@@ -167,12 +179,26 @@ class _DataGridState extends State<DataGrid> {
     ).then((v) {
       if (v == null) return;
       if (v == -1) {
-        Clipboard.setData(ClipboardData(text: _rowText(r)));
-        toast(context, 'تم نسخ السطر');
+        _copy(_rowText(r), 'تم نسخ السطر');
       } else {
         acts[v].run(r);
       }
     });
+  }
+
+  Future<void> _copy(String txt, String done) async {
+    try {
+      final a = DataGrid.copyAuthorizer;
+      if (a != null &&
+          (widget.copyModule != null || widget.copyNeeds.isNotEmpty)) {
+        await a(widget.copyModule, widget.copyNeeds);
+      }
+    } catch (e) {
+      if (mounted) toast(context, '$e', error: true);
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: txt));
+    if (mounted) toast(context, done);
   }
 
   KeyEventResult _key(FocusNode n, KeyEvent e) {
@@ -200,8 +226,7 @@ class _DataGridState extends State<DataGrid> {
       final txt = HardwareKeyboard.instance.isShiftPressed
           ? rows.map(_rowText).join('\n')
           : _rowText(rows[_sel]);
-      Clipboard.setData(ClipboardData(text: txt));
-      toast(context, 'تم النسخ');
+      _copy(txt, 'تم النسخ');
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -256,7 +281,8 @@ class _DataGridState extends State<DataGrid> {
                           child: Container(
                             color: i == _sel
                                 ? C.secondary.withValues(alpha: .18)
-                                : (i.isOdd ? C.stripe : C.surface),
+                                : (widget.rowColor?.call(r) ??
+                                      (i.isOdd ? C.stripe : C.surface)),
                             child: Row(
                               children: [
                                 for (final c in widget.cols) _cell(c, r),

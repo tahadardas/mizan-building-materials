@@ -13,29 +13,67 @@ String monthStart() => '${today().substring(0, 8)}01';
 String fmtMoney(int v, [String? cur]) =>
     Fx.money(v, decimals: cur == 'SYP' ? 0 : 2);
 
+OverlayEntry? _toastEntry;
+
+/// Floating message drawn on the ROOT overlay, so it is always above dialogs.
 void toast(BuildContext c, String msg, {bool error = false}) {
-  final m = ScaffoldMessenger.maybeOf(c);
-  m?.hideCurrentSnackBar();
-  m?.showSnackBar(
-    SnackBar(
-      content: Row(
-        children: [
-          Icon(
-            error ? Icons.error_outline : Icons.check_circle_outline,
-            color: Colors.white,
+  final overlay = Overlay.maybeOf(c, rootOverlay: true);
+  if (overlay == null) return;
+  _toastEntry?.remove();
+  _toastEntry = null;
+  late final OverlayEntry entry;
+  entry = OverlayEntry(
+    builder: (_) => Positioned(
+      bottom: 28,
+      left: 0,
+      right: 0,
+      child: Center(
+        child: Material(
+          color: Colors.transparent,
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 620),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: error ? C.danger : C.success,
+              borderRadius: BorderRadius.circular(8),
+              boxShadow: const [
+                BoxShadow(blurRadius: 12, color: Colors.black38),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  error ? Icons.error_outline : Icons.check_circle_outline,
+                  color: Colors.white,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    msg,
+                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                InkWell(
+                  onTap: () {
+                    if (entry.mounted) entry.remove();
+                  },
+                  child: const Icon(Icons.close, color: Colors.white, size: 18),
+                ),
+              ],
+            ),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(msg, style: const TextStyle(color: Colors.white)),
-          ),
-        ],
+        ),
       ),
-      backgroundColor: error ? C.danger : C.success,
-      duration: Duration(seconds: error ? 6 : 3),
-      behavior: SnackBarBehavior.floating,
-      width: 560,
     ),
   );
+  _toastEntry = entry;
+  overlay.insert(entry);
+  Future.delayed(Duration(seconds: error ? 6 : 3), () {
+    if (entry.mounted) entry.remove();
+    if (identical(_toastEntry, entry)) _toastEntry = null;
+  });
 }
 
 /// Runs [fn] and shows Arabic success/failure message. Returns true on success.
@@ -122,6 +160,10 @@ String typeLabel(String t) =>
       'stock_count': 'جرد',
       'voucher': 'سند',
       'invoice': 'فاتورة',
+      'custody': 'عهدة موظف',
+      'trip': 'نقلة',
+      'neg_settle': 'تسوية تكلفة بيع بالسالب',
+      'opening': 'رصيد افتتاحي',
       'opening_cash': 'رصيد افتتاحي صندوق',
       'opening_contact': 'رصيد افتتاحي حساب',
       'opening_stock': 'رصيد افتتاحي مخزون',
@@ -130,3 +172,36 @@ String typeLabel(String t) =>
 
 String statusLabel(String t) =>
     const {'draft': 'مسودة', 'posted': 'مرحّل', 'cancelled': 'ملغى'}[t] ?? t;
+
+/// Simple pager: ◀ page N ▶ (hasMore is known by fetching pageSize+1 rows).
+class PageBar extends StatelessWidget {
+  const PageBar({
+    super.key,
+    required this.page,
+    required this.hasMore,
+    required this.onPage,
+  });
+  final int page;
+  final bool hasMore;
+  final void Function(int page) onPage;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 6),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        IconButton(
+          tooltip: 'الصفحة السابقة',
+          onPressed: page > 0 ? () => onPage(page - 1) : null,
+          icon: const Icon(Icons.chevron_right),
+        ),
+        Text('صفحة ${page + 1}'),
+        IconButton(
+          tooltip: 'الصفحة التالية',
+          onPressed: hasMore ? () => onPage(page + 1) : null,
+          icon: const Icon(Icons.chevron_left),
+        ),
+      ],
+    ),
+  );
+}

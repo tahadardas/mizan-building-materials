@@ -8,6 +8,7 @@ import '../fixed.dart';
 import 'common.dart';
 import 'fields.dart';
 import 'grid.dart';
+import 'paged.dart';
 
 enum FT { text, multiline, int_, money, qty, bool_, select, date }
 
@@ -61,16 +62,12 @@ class MasterScreen extends ConsumerStatefulWidget {
 class _S extends ConsumerState<MasterScreen> {
   final q = TextEditingController();
   final deb = Debouncer();
-  late Future<List<DRow>> f;
+  int stamp = 0;
   bool showInactive = false;
 
-  @override
-  void initState() {
-    super.initState();
-    f = _load();
-  }
-
-  Future<List<DRow>> _load() {
+  /// SQL (without LIMIT) and arguments of the current search; searching runs
+  /// over every record, paging only limits what is shown.
+  (String, List<Object?>) _query() {
     final c = widget.cfg;
     final base = c.sql ?? 'SELECT * FROM ${c.table}';
     final where = <String>[];
@@ -80,16 +77,13 @@ class _S extends ConsumerState<MasterScreen> {
       args.addAll(c.searchCols.map((_) => '%${q.text.trim()}%'));
     }
     if (!showInactive) where.add('active=1');
-    return ref
-        .read(servicesProvider)
-        .db
-        .q(
-          'SELECT * FROM ($base) ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'} ORDER BY ${c.orderBy} LIMIT 1000',
-          args,
-        );
+    return (
+      'SELECT * FROM ($base) ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'} ORDER BY ${c.orderBy}',
+      args,
+    );
   }
 
-  void reload() => setState(() => f = _load());
+  void reload() => setState(() => stamp++);
 
   @override
   void dispose() {
@@ -146,8 +140,11 @@ class _S extends ConsumerState<MasterScreen> {
         ),
         gap(),
         Expanded(
-          child: AsyncBox<List<DRow>>(
-            future: f,
+          child: PagedBox(
+            query: sv.db.q,
+            sql: _query().$1,
+            args: _query().$2,
+            stamp: stamp,
             builder: (_, rows) => DataGrid(
               cols: c.cols,
               rows: rows,
@@ -247,7 +244,7 @@ class _FS extends ConsumerState<_MasterForm> {
         case FT.date:
           out[f.key] = t.isEmpty ? null : t;
         case FT.int_:
-          out[f.key] = t.isEmpty ? null : int.tryParse(t);
+          out[f.key] = t.isEmpty ? null : int.tryParse(t.replaceAll(',', ''));
         case FT.money:
           out[f.key] = Fx.tryParse(t, Fx.mScale) ?? (t.isEmpty ? 0 : null);
         case FT.qty:
@@ -286,9 +283,11 @@ class _FS extends ConsumerState<_MasterForm> {
   @override
   Widget build(BuildContext context) {
     final c = widget.cfg;
-    return CallbackShortcuts(
+    return KeyScope(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.pop(context),
       },
       child: Dialog(
         child: ConstrainedBox(

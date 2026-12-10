@@ -4,9 +4,18 @@ import '../permissions/permissions.dart';
 import 'accounting_service.dart';
 
 class PUnit {
-  PUnit(this.unitId, this.factor, this.canBuy, this.canSell);
+  PUnit(
+    this.unitId,
+    this.factor,
+    this.canBuy,
+    this.canSell, {
+    this.confirmed = false,
+  });
   int unitId, factor;
   bool canBuy, canSell;
+
+  /// Manager-approved conversion factor. Unapproved units cannot be used in documents.
+  bool confirmed;
 }
 
 class PPrice {
@@ -41,7 +50,7 @@ class ProductService {
     required List<PUnit> units,
     required List<PPrice> prices,
   }) async {
-    session()?.require('products:${id == null ? 'add' : 'edit'}');
+    session().need('products:${id == null ? 'add' : 'edit'}');
     if (name.trim().isEmpty) throw AppException('اسم المادة مطلوب');
     final base = units.where((u) => u.unitId == baseUnitId).firstOrNull;
     if (base == null)
@@ -51,6 +60,14 @@ class ProductService {
     }
     if (base.factor != Fx.fScale)
       throw AppException('معامل الوحدة الأساسية يساوي 1');
+    if (active) {
+      if (!units.any((u) => u.canBuy)) {
+        throw AppException('فعّل وحدة شراء واحدة على الأقل للمادة');
+      }
+      if (!units.any((u) => u.canSell)) {
+        throw AppException('فعّل وحدة بيع واحدة على الأقل للمادة');
+      }
+    }
     return db.transaction(() async {
       final c = (code == null || code.trim().isEmpty)
           ? await nextCode()
@@ -99,11 +116,75 @@ class ProductService {
           ],
         );
       }
+      final existing = {
+        for (final r in await db.q(
+          'SELECT * FROM product_units WHERE product_id=?',
+          [pid],
+        ))
+          r['unit_id'] as int: r,
+      };
       for (final u in units) {
-        await db.ins(
-          'INSERT INTO product_units(product_id,unit_id,factor,can_buy,can_sell) VALUES(?,?,?,?,?) ON CONFLICT(product_id,unit_id) DO UPDATE SET factor=excluded.factor,can_buy=excluded.can_buy,can_sell=excluded.can_sell',
-          [pid, u.unitId, u.factor, u.canBuy ? 1 : 0, u.canSell ? 1 : 0],
+        final ex = existing[u.unitId];
+        final isBase = u.unitId == baseUnitId;
+        var confirmed =
+            isBase ||
+            (ex != null &&
+                ex['factor_confirmed'] == 1 &&
+                ex['factor'] == u.factor);
+        if (u.confirmed && !confirmed) {
+          // Only a user holding units.approve may approve a (new or changed) factor.
+          session().need('units.approve');
+          confirmed = true;
+        }
+        if (ex == null) {
+          await db.ins(
+            'INSERT INTO product_units(product_id,unit_id,factor,can_buy,can_sell,factor_confirmed,active) VALUES(?,?,?,?,?,?,1)',
+            [
+              pid,
+              u.unitId,
+              u.factor,
+              u.canBuy ? 1 : 0,
+              u.canSell ? 1 : 0,
+              confirmed ? 1 : 0,
+            ],
+          );
+        } else {
+          await db.upd(
+            'UPDATE product_units SET factor=?,can_buy=?,can_sell=?,factor_confirmed=?,active=1 WHERE product_id=? AND unit_id=?',
+            [
+              u.factor,
+              u.canBuy ? 1 : 0,
+              u.canSell ? 1 : 0,
+              confirmed ? 1 : 0,
+              pid,
+              u.unitId,
+            ],
+          );
+        }
+      }
+      // Units removed from the card: delete when never used, otherwise just deactivate
+      // (old documents keep their own factor snapshot).
+      final keep = units.map((u) => u.unitId).toSet();
+      for (final uid in existing.keys.where((k) => !keep.contains(k))) {
+        final used = await db.scalarInt(
+          'SELECT COUNT(*) FROM invoice_items WHERE product_id=? AND unit_id=?',
+          [pid, uid],
         );
+        if (used > 0) {
+          await db.upd(
+            'UPDATE product_units SET active=0 WHERE product_id=? AND unit_id=?',
+            [pid, uid],
+          );
+        } else {
+          await db.upd(
+            'DELETE FROM product_prices WHERE product_id=? AND unit_id=?',
+            [pid, uid],
+          );
+          await db.upd(
+            'DELETE FROM product_units WHERE product_id=? AND unit_id=?',
+            [pid, uid],
+          );
+        }
       }
       await db.upd('DELETE FROM product_prices WHERE product_id=?', [pid]);
       for (final p in prices) {

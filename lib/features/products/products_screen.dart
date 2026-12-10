@@ -1,3 +1,4 @@
+import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
@@ -59,21 +60,10 @@ class _ProductsList extends ConsumerStatefulWidget {
 class _PL extends ConsumerState<_ProductsList> {
   final q = TextEditingController();
   final deb = Debouncer();
-  late Future<List<DRow>> f;
+  int stamp = 0;
   bool inactive = false;
 
-  @override
-  void initState() {
-    super.initState();
-    f = _load();
-  }
-
-  Future<List<DRow>> _load() => ref.read(servicesProvider).db.q(
-    "SELECT p.id,p.code,p.name,p.active,p.barcode,c.name cat,u.name unit,COALESCE(b.qty,0) qty FROM products p LEFT JOIN product_categories c ON c.id=p.category_id JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE (p.name LIKE ? OR p.code LIKE ? OR p.barcode LIKE ?)${inactive ? '' : ' AND p.active=1'} ORDER BY p.code LIMIT 1000",
-    ['%${q.text.trim()}%', '%${q.text.trim()}%', '%${q.text.trim()}%'],
-  );
-
-  void reload() => setState(() => f = _load());
+  void reload() => setState(() => stamp++);
 
   Future<void> _open([int? id]) async {
     if (await showProductCard(context, id) == true) reload();
@@ -118,8 +108,16 @@ class _PL extends ConsumerState<_ProductsList> {
         ),
         gap(),
         Expanded(
-          child: AsyncBox<List<DRow>>(
-            future: f,
+          child: PagedBox(
+            query: ref.read(servicesProvider).db.q,
+            sql:
+                "SELECT p.id,p.code,p.name,p.active,p.barcode,c.name cat,u.name unit,COALESCE(b.qty,0) qty FROM products p LEFT JOIN product_categories c ON c.id=p.category_id JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE (p.name LIKE ? OR p.code LIKE ? OR p.barcode LIKE ?)${inactive ? '' : ' AND p.active=1'} ORDER BY p.code",
+            args: [
+              '%${q.text.trim()}%',
+              '%${q.text.trim()}%',
+              '%${q.text.trim()}%',
+            ],
+            stamp: stamp,
             builder: (_, rows) => DataGrid(
               cols: const [
                 Col('الرمز', 'code'),

@@ -20,6 +20,8 @@ class TableDoc {
     this.footer = const [],
     this.numeric = const {},
     this.landscape = false,
+    this.module,
+    this.needs = const {},
   });
   final String title, subtitle;
   final List<String> info; // header lines (center name, party, period ...)
@@ -29,6 +31,12 @@ class TableDoc {
   final List<String> footer;
   final Set<int> numeric; // column indexes right-aligned LTR
   final bool landscape;
+
+  /// Access scope of the data inside: print/export need `module:print|export`
+  /// plus every right in [needs] (view, cost.view, profit.view), re-checked at
+  /// execution time by [ExportService.authorizer].
+  final String? module;
+  final Set<String> needs;
 }
 
 Uint8List? _font;
@@ -190,26 +198,49 @@ class ExportService {
 
   static Future<Uint8List> xlsx(TableDoc d) => Isolate.run(() => _buildXlsx(d));
 
+  /// Wired by Services: validates the live session and the document's rights.
+  static Future<void> Function(TableDoc d, String action)? authorizer;
+
+  static Future<void> _auth(TableDoc d, String action) async {
+    final a = authorizer;
+    if (a != null) await a(d, action);
+  }
+
+  /// Copy of document data to the clipboard (same right as export).
+  static Future<String> copyText(TableDoc d) async {
+    await _auth(d, 'copy');
+    return [
+      d.headers.join('\t'),
+      for (final r in d.rows) r.join('\t'),
+    ].join('\n');
+  }
+
   static Future<void> print(TableDoc d) async {
+    await _auth(d, 'print');
     final bytes = await pdf(d);
     await Printing.layoutPdf(onLayout: (_) async => bytes, name: d.title);
   }
 
   /// Returns saved path or null if cancelled.
   static Future<String?> savePdf(TableDoc d, String fileName) async {
+    await _auth(d, 'export');
     final bytes = await pdf(d);
     return _save(bytes, fileName, 'pdf');
   }
 
   static Future<String?> saveXlsx(TableDoc d, String fileName) async {
+    await _auth(d, 'export');
     final bytes = await xlsx(d);
     return _save(bytes, fileName, 'xlsx');
   }
 
+  static String _safeName(String n) =>
+      n.replaceAll(RegExp(r'[<>:"/|?*]'), '-').replaceAll(r'\', '-').trim();
+
   static Future<String?> _save(Uint8List bytes, String name, String ext) async {
     final uri = await FilePicker.saveFile(
       dialogTitle: 'حفظ الملف',
-      fileName: '$name.$ext',
+      fileName: '${_safeName(name)}.$ext',
       type: FileType.custom,
       allowedExtensions: [ext],
       bytes: bytes,

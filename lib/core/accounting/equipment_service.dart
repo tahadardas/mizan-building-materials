@@ -1,12 +1,17 @@
+import 'dart:convert';
 import '../database/app_database.dart';
 import '../fixed.dart';
 import '../permissions/permissions.dart';
 import 'accounting_service.dart';
+import 'goods_receipt_service.dart';
+import 'inventory_service.dart';
 
 class EquipmentService {
-  EquipmentService(this.db, this.acc, this.session);
+  EquipmentService(this.db, this.acc, this.inv, this.goods, this.session);
+  final GoodsReceiptService goods;
   final AppDatabase db;
   final AccountingService acc;
+  final InventoryService inv;
   final Session? Function() session;
 
   Future<int> logHours(
@@ -15,7 +20,7 @@ class EquipmentService {
     int hours, {
     String? notes,
   }) async {
-    session()?.require('equipment:add');
+    session().need('equipment.hours');
     if (hours <= 0) throw AppException('عدد الساعات يجب أن يكون موجباً');
     final id = await db.ins(
       'INSERT INTO equipment_hours(equipment_id,date,hours,notes,created_by) VALUES(?,?,?,?,?)',
@@ -25,8 +30,11 @@ class EquipmentService {
     return id;
   }
 
-  /// A trip never touches stock. Inbound trips linked to a purchase invoice
-  /// only carry cost information; stock enters solely via the invoice.
+  /// An inbound trip with a product and quantity that is NOT linked to a
+  /// purchase invoice receives the quantity into stock immediately at a
+  /// provisional cost against GRNI (account 2150). When a purchase invoice later takes the trip, the invoice
+  /// supplies the real stock and the provisional receipt is reversed, so
+  /// nothing is counted twice. Trips linked to an invoice never touch stock.
   Future<int> addTrip({
     required int equipmentId,
     required String date,
@@ -41,8 +49,10 @@ class EquipmentService {
     int? purchaseInvoiceId,
     int? saleInvoiceId,
     String? notes,
+    int? estUnitCost,
   }) async {
-    session()?.require('equipment:add');
+    session().need('equipment.trips');
+    if (estUnitCost != null) session().need('stock.negative');
     if (purchaseInvoiceId != null) {
       final p = await db.q1("SELECT doc_type,status FROM invoices WHERE id=?", [
         purchaseInvoiceId,
@@ -59,8 +69,25 @@ class EquipmentService {
       if (p == null || p['doc_type'] != 'sale' || p['status'] == 'cancelled')
         throw AppException('فاتورة البيع المرتبطة غير صالحة');
     }
-    if (tripCost > 0 && currency == null)
+    if (tripCost > 0 && currency == null) {
       throw AppException('حدد عملة تكلفة النقلة');
+    }
+    if (trips < 1) throw AppException('عدد النقلات يجب أن يكون 1 أو أكثر');
+    if (qtyActual < 0 || tripCost < 0) {
+      throw AppException('لا يُسمح بقيم سالبة');
+    }
+    final receive =
+        kind == 'inbound' &&
+        purchaseInvoiceId == null &&
+        productId != null &&
+        qtyActual > 0;
+    if (receive) {
+      final p = await db.q1('SELECT active,name FROM products WHERE id=?', [
+        productId,
+      ]);
+      if (p == null || p['active'] != 1)
+        throw AppException('المادة غير موجودة أو موقوفة');
+    }
     return db.transaction(() async {
       final id = await db.ins(
         'INSERT INTO equipment_trips(equipment_id,date,kind,quarry,product_id,trips_count,qty_actual,trip_cost,currency_code,driver,purchase_invoice_id,sale_invoice_id,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -81,20 +108,101 @@ class EquipmentService {
           acc.userId,
         ],
       );
+      if (receive) {
+        await acc.checkPeriodOpen(date);
+        await goods.receiveTrip(
+          tripId: id,
+          productId: productId,
+          date: date,
+          qtyBase: qtyActual,
+          estUnitCost: estUnitCost,
+        );
+        await db.upd(
+          "UPDATE equipment_trips SET stock_state='received' WHERE id=?",
+          [id],
+        );
+      }
       await acc.audit('create', 'equipment_trip', id);
       return id;
     });
   }
 
-  /// Total cost (trips x cost) of unallocated inbound trips of an equipment in [currency].
+  /// Freight of a trip not yet charged. Policy: a trip's freight follows the
+  /// billed quantity (pro rata); the last billing takes the exact remainder, so
+  /// the freight is never charged twice nor lost to rounding.
+  static int freightFor(
+    int tripTotal,
+    int qtyReceived,
+    int qtyInvoiced,
+    int billQty,
+  ) {
+    if (qtyReceived <= 0) return qtyInvoiced > 0 ? 0 : tripTotal;
+    final done = Fx.mulDiv(tripTotal, qtyInvoiced, qtyReceived);
+    if (qtyInvoiced + billQty >= qtyReceived) return tripTotal - done;
+    return Fx.mulDiv(tripTotal, qtyInvoiced + billQty, qtyReceived) - done;
+  }
+
+  /// Total freight still uncharged of the inbound trips of an equipment.
   Future<int> unallocatedTripCost(
     int equipmentId,
     String currency,
     String uptoDate,
-  ) async => db.scalarInt(
-    "SELECT COALESCE(SUM(trips_count*trip_cost),0) FROM equipment_trips WHERE equipment_id=? AND kind='inbound' AND purchase_invoice_id IS NULL AND currency_code=? AND date<=?",
-    [equipmentId, currency, uptoDate],
-  );
+  ) async {
+    var sum = 0;
+    for (final t in await selectableTrips(equipmentId, currency, uptoDate)) {
+      sum += t['freight_rem'] as int;
+    }
+    return sum;
+  }
+
+  /// Inbound trips that can still be attached to a purchase invoice: status
+  /// unbilled or partially invoiced (never fully invoiced / cancelled / held
+  /// by another live draft). [forInvoiceId] keeps a draft's own trips visible.
+  Future<List<DRow>> selectableTrips(
+    int equipmentId,
+    String currency,
+    String uptoDate, {
+    int? forInvoiceId,
+  }) async {
+    final rows = await db.q(
+      """SELECT t.id,t.date,t.trips_count,t.trip_cost,t.qty_actual,t.quarry,p.name pname,t.product_id,t.purchase_invoice_id,
+         g.qty_received,g.qty_invoiced,g.remaining_unbilled_cost,g.status gstatus,
+         hi.status held_status, hi.id held_id
+         FROM equipment_trips t LEFT JOIN products p ON p.id=t.product_id
+         LEFT JOIN goods_receipts g ON g.trip_id=t.id
+         LEFT JOIN invoices hi ON hi.id=t.purchase_invoice_id
+         WHERE t.stock_state<>'cancelled' AND t.equipment_id=? AND t.kind='inbound'
+           AND (t.currency_code=? OR t.currency_code IS NULL) AND t.date<=?
+           AND COALESCE(g.status,'unbilled') IN ('unbilled','partial')
+         ORDER BY t.date,t.id""",
+      [equipmentId, currency, uptoDate],
+    );
+    final out = <DRow>[];
+    for (final t in rows) {
+      final held = t['held_id'] as int?;
+      final st = t['held_status'] as String?;
+      // held by another live draft/posted-unfinished invoice?
+      if (held != null && held != forInvoiceId && st == 'draft') continue;
+      if (held != null &&
+          held != forInvoiceId &&
+          t['gstatus'] == null &&
+          st != 'cancelled') {
+        continue; // legacy link to a posted invoice
+      }
+      final total = (t['trips_count'] as int) * (t['trip_cost'] as int);
+      final rec = (t['qty_received'] as int?) ?? (t['qty_actual'] as int);
+      final inv = (t['qty_invoiced'] as int?) ?? 0;
+      out.add({
+        ...t,
+        'qty_received': rec,
+        'qty_invoiced': inv,
+        'qty_remaining': rec - inv,
+        'trip_total': total,
+        'freight_rem': freightFor(total, rec, inv, rec - inv),
+      });
+    }
+    return out;
+  }
 
   Future<int> addExpense({
     required int equipmentId,
@@ -109,7 +217,7 @@ class EquipmentService {
     int? contactId,
     String? notes,
   }) async {
-    session()?.require('equipment:add');
+    session().need('equipment.expenses');
     if (amount <= 0) throw AppException('المبلغ يجب أن يكون موجباً');
     return db.transaction(() async {
       await acc.checkPeriodOpen(date);
@@ -200,9 +308,52 @@ class EquipmentService {
     String? notes,
     String? requestKey,
   }) async {
-    session()?.require('equipment:add');
+    session().need('equipment.rentals');
     if (hours <= 0) throw AppException('عدد الساعات يجب أن يكون موجباً');
+    if (hourRate < 0) throw AppException('سعر الساعة لا يمكن أن يكون سالباً');
+    if (paid < 0) throw AppException('المبلغ المدفوع لا يمكن أن يكون سالباً');
+    if (rate <= 0) throw AppException('سعر الصرف يجب أن يكون موجباً');
+    final hash = jsonEncode([
+      equipmentId,
+      date,
+      contactId,
+      site ?? '',
+      hours,
+      hourRate,
+      currency,
+      rate,
+      paid,
+      cashboxId,
+      notes ?? '',
+    ]);
     return db.transaction(() async {
+      if (requestKey != null) {
+        final ex = await db.q1(
+          'SELECT id,request_hash FROM equipment_rentals WHERE request_key=?',
+          [requestKey],
+        );
+        if (ex != null) {
+          if (ex['request_hash'] != hash) {
+            throw AppException('مفتاح الطلب مستخدم سابقاً ببيانات مختلفة');
+          }
+          return ex['id'] as int;
+        }
+      }
+      final eq = await db.q1('SELECT active FROM equipment WHERE id=?', [
+        equipmentId,
+      ]);
+      if (eq == null || eq['active'] != 1)
+        throw AppException('الآلية غير موجودة أو موقوفة');
+      if (contactId != null) {
+        final c = await db.q1('SELECT active FROM contacts WHERE id=?', [
+          contactId,
+        ]);
+        if (c == null || c['active'] != 1)
+          throw AppException('الزبون غير موجود أو موقوف');
+      }
+      if (currency == await acc.baseCurrency() && rate != Fx.rScale) {
+        throw AppException('سعر صرف العملة المحاسبية يساوي 1');
+      }
       await acc.checkPeriodOpen(date);
       final dec =
           (await db.q1('SELECT decimals FROM currencies WHERE code=?', [
@@ -219,13 +370,18 @@ class EquipmentService {
           'SELECT currency_code FROM cashboxes WHERE id=?',
           [cashboxId],
         );
-        if (cb == null || cb['currency_code'] != currency)
+        if (cb == null || cb['currency_code'] != currency) {
           throw AppException('حدد صندوقاً بنفس عملة الفاتورة');
+        }
+        final act = await db.q1('SELECT active FROM cashboxes WHERE id=?', [
+          cashboxId,
+        ]);
+        if (act?['active'] != 1) throw AppException('الصندوق موقوف');
       }
       final year = acc.fiscalYear(date);
       final no = await acc.nextNumber('rental', year);
       final id = await db.ins(
-        "INSERT INTO equipment_rentals(number,fiscal_year,date,equipment_id,contact_id,site,hours,hour_rate,currency_code,rate,total,paid,remaining,cashbox_id,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO equipment_rentals(number,fiscal_year,date,equipment_id,contact_id,site,hours,hour_rate,currency_code,rate,total,paid,remaining,cashbox_id,notes,request_key,request_hash,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         [
           no,
           year,
@@ -242,6 +398,8 @@ class EquipmentService {
           rem,
           cashboxId,
           notes,
+          requestKey,
+          hash,
           acc.userId,
         ],
       );
@@ -289,13 +447,71 @@ class EquipmentService {
     });
   }
 
+  /// Edit = void the old document and post the corrected one, atomically.
+  Future<T> replaceDoc<T>(String kind, int? id, Future<T> Function() create) {
+    if (id == null) return create();
+    return db.transaction(() async {
+      switch (kind) {
+        case 'trip':
+          await cancelTrip(id, 'تعديل');
+        case 'rental':
+          await cancelRental(id, 'تعديل');
+        case 'equip_exp':
+          await cancelExpense(id, 'تعديل');
+        default:
+          throw AppException('نوع غير معروف');
+      }
+      return create();
+    });
+  }
+
+  /// Voids a trip. Linked trips (already allocated to an invoice) must be
+  /// released by cancelling/correcting that invoice first.
+  Future<void> cancelTrip(int id, String reason) async {
+    session().need('equipment.trips');
+    if (reason.trim().isEmpty) throw AppException('سبب الإلغاء مطلوب');
+    await db.transaction(() async {
+      final t = await db.q1('SELECT * FROM equipment_trips WHERE id=?', [id]);
+      if (t == null || t['stock_state'] == 'cancelled') {
+        throw AppException('النقلة غير قابلة للإلغاء');
+      }
+      if (t['purchase_invoice_id'] != null || t['sale_invoice_id'] != null) {
+        throw AppException(
+          'النقلة مرتبطة بفاتورة؛ ألغِ أو صحّح الفاتورة أولاً',
+        );
+      }
+      if (t['stock_state'] == 'received') {
+        final today = DateTime.now().toIso8601String().substring(0, 10);
+        final hasReceipt = await db.q1(
+          'SELECT 1 FROM goods_receipts WHERE trip_id=?',
+          [id],
+        );
+        if (hasReceipt != null) {
+          await goods.cancelReceipt(id, today);
+        } else {
+          await inv.reverseSource('trip', id, today);
+        }
+      }
+      await db.upd(
+        "UPDATE equipment_trips SET stock_state='cancelled' WHERE id=?",
+        [id],
+      );
+      await acc.audit(
+        'cancel',
+        'equipment_trip',
+        id,
+        newData: {'reason': reason},
+      );
+    });
+  }
+
   Future<void> cancelRental(int id, String reason) =>
       _cancel('equipment_rentals', 'rental', id, reason);
   Future<void> cancelExpense(int id, String reason) =>
       _cancel('equipment_expenses', 'equip_exp', id, reason);
 
   Future<void> _cancel(String table, String src, int id, String reason) async {
-    session()?.require('equipment:cancel');
+    session().need('equipment:cancel');
     await db.transaction(() async {
       final r = await db.q1('SELECT status FROM $table WHERE id=?', [id]);
       if (r == null || r['status'] == 'cancelled')

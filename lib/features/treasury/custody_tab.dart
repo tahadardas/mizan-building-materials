@@ -1,3 +1,4 @@
+import '../../core/widgets/min_height.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
@@ -33,6 +34,11 @@ class _CT extends ConsumerState<CustodyTab> {
   int? emp;
   List<DRow> balances = [], moves = [];
 
+  /// Movements shown when no employee is selected; an employee's statement is
+  /// always loaded completely (it is printed and exported).
+  int shown = 500;
+  bool more = false;
+
   @override
   void initState() {
     super.initState();
@@ -51,11 +57,12 @@ class _CT extends ConsumerState<CustodyTab> {
       "FROM custody_txns t JOIN employees e ON e.id=t.employee_id WHERE t.status='posted' GROUP BY e.id,t.currency_code ORDER BY e.name",
     );
     final m = await db.q(
-      "SELECT t.*, e.name ename, x.name xname, c.name cbox FROM custody_txns t JOIN employees e ON e.id=t.employee_id LEFT JOIN expense_types x ON x.id=t.expense_type_id LEFT JOIN cashboxes c ON c.id=t.cashbox_id ${emp == null ? '' : 'WHERE t.employee_id=$emp'} ORDER BY t.date DESC,t.id DESC LIMIT 500",
+      "SELECT t.*, e.name ename, x.name xname, c.name cbox FROM custody_txns t JOIN employees e ON e.id=t.employee_id LEFT JOIN expense_types x ON x.id=t.expense_type_id LEFT JOIN cashboxes c ON c.id=t.cashbox_id ${emp == null ? '' : 'WHERE t.employee_id=$emp'} ORDER BY t.date DESC,t.id DESC ${emp == null ? 'LIMIT ${shown + 1}' : ''}",
     );
     balances = b;
-    moves = m;
-    return [b, m];
+    more = emp == null && m.length > shown;
+    moves = more ? m.sublist(0, shown) : m;
+    return [b, moves];
   }
 
   void reload() => setState(() => f = _load());
@@ -173,7 +180,7 @@ class _CT extends ConsumerState<CustodyTab> {
     )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
     final unitMap = <int, List<Opt>>{};
     for (final r in await sv.db.q(
-      'SELECT pu.product_id p,u.id,u.name FROM product_units pu JOIN units u ON u.id=pu.unit_id WHERE pu.can_buy=1 ORDER BY u.name',
+      'SELECT pu.product_id p,u.id,u.name FROM product_units pu JOIN units u ON u.id=pu.unit_id WHERE pu.can_buy=1 AND pu.active=1 AND pu.factor_confirmed=1 ORDER BY u.name',
     )) {
       (unitMap[r['p'] as int] ??= []).add(Opt(r['id']!, '${r['name']}'));
     }
@@ -419,6 +426,8 @@ class _CT extends ConsumerState<CustodyTab> {
     if (balances.isEmpty) return null;
     String m(Object? v, Object? c) => fmtMoney(v as int, c as String?);
     return TableDoc(
+      module: 'employees',
+      needs: const {'employees:view'},
       title: 'أرصدة عُهد الموظفين',
       subtitle: 'حتى ${today()}',
       headers: const [
@@ -452,6 +461,8 @@ class _CT extends ConsumerState<CustodyTab> {
   TableDoc? _empDoc() {
     if (emp == null || moves.isEmpty) return null;
     return TableDoc(
+      module: 'employees',
+      needs: const {'employees:view'},
       title: 'كشف عهدة: ${moves.first['ename']}',
       subtitle: 'حتى ${today()}',
       headers: const [
@@ -482,171 +493,185 @@ class _CT extends ConsumerState<CustodyTab> {
     final s = ref.watch(sessionProvider)!;
     return AsyncBox<List<List<DRow>>>(
       future: f,
-      builder: (_, d) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (s.can('treasury:add')) ...[
-                FilledButton.icon(
-                  onPressed: () => _simple('issue'),
-                  icon: const Icon(Icons.north_east),
-                  label: const Text('صرف عهدة'),
-                ),
-                FilledButton.icon(
-                  onPressed: () => _settle(),
-                  icon: const Icon(Icons.fact_check_outlined),
-                  label: const Text('تصفية عهدة (مصاريف + إرجاع)'),
-                ),
-                OutlinedButton(
-                  onPressed: () => _simple('return'),
-                  child: const Text('إرجاع مبلغ للصندوق'),
-                ),
-                OutlinedButton(
-                  onPressed: () => _simple('reimburse'),
-                  child: const Text('تعويض الموظف'),
-                ),
-              ],
-              ExportBar(doc: _doc),
-            ],
-          ),
-          gap(6),
-          const Text(
-            'العهدة: مبلغ تسلّمه للموظف ليشتري به للمركز؛ عند عودته تُسجّل مشترياته كمصاريف ويُعاد المتبقي للصندوق.',
-            style: TextStyle(color: C.muted, fontSize: 12),
-          ),
-          gap(),
-          SizedBox(
-            height: 220,
-            child: DataGrid(
-              cols: const [
-                Col('الموظف', 'name', flex: 2),
-                Col('العملة', 'cur'),
-                Col('المصروف له', 'issued', type: CT.money, curKey: 'cur'),
-                Col('المُنفق', 'spent', type: CT.money, curKey: 'cur'),
-                Col('المُعاد', 'returned', type: CT.money, curKey: 'cur'),
-                Col('المُعوَّض', 'reimbursed', type: CT.money, curKey: 'cur'),
-                Col(
-                  'الرصيد (بيد الموظف)',
-                  'bal',
-                  type: CT.money,
-                  curKey: 'cur',
-                ),
-              ],
-              rows: d[0],
-              empty: 'لا توجد عُهد بعد',
-              onOpen: (r) {
-                emp = r['id'] as int;
-                reload();
-              },
-              menu: [
-                MenuAct(
-                  'تصفية عهدة هذا الموظف',
-                  (r) => _settle(
-                    preEmp: r['id'] as int,
-                    preCur: r['cur'] as String,
-                  ),
-                  icon: Icons.fact_check_outlined,
-                ),
-                MenuAct(
-                  'صرف عهدة جديدة له',
-                  (r) => _simple('issue', preEmp: r['id'] as int),
-                  icon: Icons.north_east,
-                ),
-              ],
-            ),
-          ),
-          gap(),
-          Row(
-            children: [
-              Text(
-                emp == null
-                    ? 'آخر الحركات (انقر مرتين على موظف لعرض كشفه)'
-                    : 'كشف عهدة: ${d[1].firstOrNull?['ename'] ?? ''}',
-                style: const TextStyle(fontWeight: FontWeight.w800),
-              ),
-              gap(),
-              if (emp != null) ...[
-                TextButton(
+      builder: (_, d) => MinHeight(
+        560,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (more)
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton(
                   onPressed: () {
-                    emp = null;
+                    shown += 500;
                     reload();
                   },
-                  child: const Text('عرض الكل'),
+                  child: const Text('عرض حركات أقدم'),
                 ),
-                ExportBar(doc: _empDoc),
-              ],
-            ],
-          ),
-          gap(6),
-          Expanded(
-            child: DataGrid(
-              cols: [
-                const Col('التاريخ', 'date'),
-                Col(
-                  'الرقم',
-                  'no',
-                  fmt: (r) => '${r['fiscal_year']}-${r['number']}',
-                ),
-                Col('الموظف', 'ename'),
-                Col(
-                  'الحركة',
-                  'kind',
-                  fmt: (r) => CustodyService.labels['${r['kind']}'] ?? '',
-                ),
-                Col(
-                  'المبلغ',
-                  'amount',
-                  type: CT.money,
-                  curKey: 'currency_code',
-                ),
-                const Col('العملة', 'currency_code'),
-                Col(
-                  'البيان',
-                  'description',
-                  flex: 3,
-                  fmt: (r) =>
-                      '${r['xname'] ?? ''} ${r['description'] ?? ''}'.trim(),
-                ),
-                Col(
-                  'الحالة',
-                  'status',
-                  fmt: (r) => r['status'] == 'posted' ? 'مرحّل' : 'ملغى',
-                ),
-              ],
-              rows: d[1],
-              empty: 'لا توجد حركات',
-              menu: [
-                if (s.can('treasury:cancel'))
-                  MenuAct(
-                    'إلغاء الحركة',
-                    (r) async {
-                      if (!await confirm(
-                        context,
-                        'إلغاء هذه الحركة بقيد عكسي؟',
-                      ))
-                        return;
-                      if (!context.mounted) return;
-                      await guard(
-                        context,
-                        () => ref
-                            .read(servicesProvider)
-                            .custody
-                            .cancel(r['id'] as int, 'إلغاء يدوي'),
-                        ok: 'تم الإلغاء',
-                      );
-                      reload();
-                    },
-                    icon: Icons.block,
-                    when: (r) => r['status'] == 'posted',
+              ),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (s.can('custody.issue') || s.can('custody.settle')) ...[
+                  FilledButton.icon(
+                    onPressed: () => _simple('issue'),
+                    icon: const Icon(Icons.north_east),
+                    label: const Text('صرف عهدة'),
                   ),
+                  FilledButton.icon(
+                    onPressed: () => _settle(),
+                    icon: const Icon(Icons.fact_check_outlined),
+                    label: const Text('تصفية عهدة (مصاريف + إرجاع)'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () => _simple('return'),
+                    child: const Text('إرجاع مبلغ للصندوق'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () => _simple('reimburse'),
+                    child: const Text('تعويض الموظف'),
+                  ),
+                ],
+                ExportBar(doc: _doc),
               ],
             ),
-          ),
-        ],
+            gap(6),
+            const Text(
+              'العهدة: مبلغ تسلّمه للموظف ليشتري به للمركز؛ عند عودته تُسجّل مشترياته كمصاريف ويُعاد المتبقي للصندوق.',
+              style: TextStyle(color: C.muted, fontSize: 12),
+            ),
+            gap(),
+            SizedBox(
+              height: 220,
+              child: DataGrid(
+                cols: const [
+                  Col('الموظف', 'name', flex: 2),
+                  Col('العملة', 'cur'),
+                  Col('المصروف له', 'issued', type: CT.money, curKey: 'cur'),
+                  Col('المُنفق', 'spent', type: CT.money, curKey: 'cur'),
+                  Col('المُعاد', 'returned', type: CT.money, curKey: 'cur'),
+                  Col('المُعوَّض', 'reimbursed', type: CT.money, curKey: 'cur'),
+                  Col(
+                    'الرصيد (بيد الموظف)',
+                    'bal',
+                    type: CT.money,
+                    curKey: 'cur',
+                  ),
+                ],
+                rows: d[0],
+                empty: 'لا توجد عُهد بعد',
+                onOpen: (r) {
+                  emp = r['id'] as int;
+                  reload();
+                },
+                menu: [
+                  MenuAct(
+                    'تصفية عهدة هذا الموظف',
+                    (r) => _settle(
+                      preEmp: r['id'] as int,
+                      preCur: r['cur'] as String,
+                    ),
+                    icon: Icons.fact_check_outlined,
+                  ),
+                  MenuAct(
+                    'صرف عهدة جديدة له',
+                    (r) => _simple('issue', preEmp: r['id'] as int),
+                    icon: Icons.north_east,
+                  ),
+                ],
+              ),
+            ),
+            gap(),
+            Row(
+              children: [
+                Text(
+                  emp == null
+                      ? 'آخر الحركات (انقر مرتين على موظف لعرض كشفه)'
+                      : 'كشف عهدة: ${d[1].firstOrNull?['ename'] ?? ''}',
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                gap(),
+                if (emp != null) ...[
+                  TextButton(
+                    onPressed: () {
+                      emp = null;
+                      reload();
+                    },
+                    child: const Text('عرض الكل'),
+                  ),
+                  ExportBar(doc: _empDoc),
+                ],
+              ],
+            ),
+            gap(6),
+            Expanded(
+              child: DataGrid(
+                cols: [
+                  const Col('التاريخ', 'date'),
+                  Col(
+                    'الرقم',
+                    'no',
+                    fmt: (r) => '${r['fiscal_year']}-${r['number']}',
+                  ),
+                  Col('الموظف', 'ename'),
+                  Col(
+                    'الحركة',
+                    'kind',
+                    fmt: (r) => CustodyService.labels['${r['kind']}'] ?? '',
+                  ),
+                  Col(
+                    'المبلغ',
+                    'amount',
+                    type: CT.money,
+                    curKey: 'currency_code',
+                  ),
+                  const Col('العملة', 'currency_code'),
+                  Col(
+                    'البيان',
+                    'description',
+                    flex: 3,
+                    fmt: (r) =>
+                        '${r['xname'] ?? ''} ${r['description'] ?? ''}'.trim(),
+                  ),
+                  Col(
+                    'الحالة',
+                    'status',
+                    fmt: (r) => r['status'] == 'posted' ? 'مرحّل' : 'ملغى',
+                  ),
+                ],
+                rows: d[1],
+                empty: 'لا توجد حركات',
+                menu: [
+                  if (s.can('treasury:cancel'))
+                    MenuAct(
+                      'إلغاء الحركة',
+                      (r) async {
+                        if (!await confirm(
+                          context,
+                          'إلغاء هذه الحركة بقيد عكسي؟',
+                        ))
+                          return;
+                        if (!context.mounted) return;
+                        await guard(
+                          context,
+                          () => ref
+                              .read(servicesProvider)
+                              .custody
+                              .cancel(r['id'] as int, 'إلغاء يدوي'),
+                          ok: 'تم الإلغاء',
+                        );
+                        reload();
+                      },
+                      icon: Icons.block,
+                      when: (r) => r['status'] == 'posted',
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
