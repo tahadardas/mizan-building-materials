@@ -163,12 +163,35 @@ class GoodsReceiptService {
     required int itemValue,
     required String docNo,
   }) async {
-    final rs = await _open(invoiceId, productId);
+    var rs = await _open(invoiceId, productId);
+    // how much of each receipt this invoice may still bill: the stored
+    // allocation of its trip (drafts made before V7 have none: no limit)
+    final allocated = {
+      for (final r in await db.q(
+        'SELECT trip_id t, qty FROM trip_allocations WHERE invoice_id=?',
+        [invoiceId],
+      ))
+        r['t'] as int: r['qty'] as int,
+    };
+    final limit = <int, int>{};
+    for (final r in rs) {
+      var l = (r['qty_received'] as int) - (r['qty_invoiced'] as int);
+      if (allocated.isNotEmpty) {
+        final billed = await db.scalarInt(
+          "SELECT COALESCE(SUM(qty),0) FROM receipt_billings WHERE invoice_id=? AND receipt_id=? AND status='active'",
+          [invoiceId, r['id']],
+        );
+        final al = (allocated[r['trip_id']] ?? 0) - billed;
+        if (al < l) l = al;
+      }
+      limit[r['id'] as int] = l;
+    }
+    rs = [
+      for (final r in rs)
+        if (limit[r['id']]! > 0) r,
+    ];
     if (rs.isEmpty) return (qty: 0, actual: 0, prov: 0, cogs: 0, loss: 0);
-    final totalRem = rs.fold<int>(
-      0,
-      (a, r) => a + (r['qty_received'] as int) - (r['qty_invoiced'] as int),
-    );
+    final totalRem = rs.fold<int>(0, (a, r) => a + limit[r['id']]!);
     final cover = itemQty < totalRem ? itemQty : totalRem;
     final aCover = cover == itemQty
         ? itemValue
@@ -177,7 +200,7 @@ class GoodsReceiptService {
     var left = cover;
     for (final r in rs) {
       if (left <= 0) break;
-      final rem = (r['qty_received'] as int) - (r['qty_invoiced'] as int);
+      final rem = limit[r['id']]!;
       final q = rem < left ? rem : left;
       take.add((r, q));
       left -= q;

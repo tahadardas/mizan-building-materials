@@ -58,12 +58,7 @@ void main() {
         currency: 'USD',
         contactId: supp,
         items: [
-          ItemInput(
-            productId: gravel,
-            unitId: m3,
-            qty: d(q),
-            unitPrice: d(p),
-          ),
+          ItemInput(productId: gravel, unitId: m3, qty: d(q), unitPrice: d(p)),
         ],
         freightEquipmentId: eq,
         tripIds: [t],
@@ -73,7 +68,9 @@ void main() {
     await bill('4', '8', '2026-02-07');
     expect(await bal('2150'), 0);
     // 8-9 cement bought by the ton, sold by the bag
-    await sv.trading.saveAndPost(purchase(cement, ton, '2', '100', paid: '200'));
+    await sv.trading.saveAndPost(
+      purchase(cement, ton, '2', '100', paid: '200'),
+    );
     await sell(cement, bag, '10', '6', date: '2026-02-08');
     // 11-12 credit and partial sales
     await sv.trading.saveAndPost(
@@ -82,9 +79,18 @@ void main() {
       ], contact: cust),
     );
     final partial = await sv.trading.saveAndPost(
-      sale([
-        ItemInput(productId: sand, unitId: m3, qty: d('2'), unitPrice: d('12')),
-      ], paid: '10', contact: cust),
+      sale(
+        [
+          ItemInput(
+            productId: sand,
+            unitId: m3,
+            qty: d('2'),
+            unitPrice: d('12'),
+          ),
+        ],
+        paid: '10',
+        contact: cust,
+      ),
     );
     // 13 collect debt in SYP at another rate, 14 pay the supplier
     await sv.treasury.create(
@@ -121,9 +127,11 @@ void main() {
       cashboxId: usdBox,
     );
     // 20 a sale return
-    final item = (await db.q1('SELECT id FROM invoice_items WHERE invoice_id=?', [
-      partial,
-    ]))!['id'] as int;
+    final item =
+        (await db.q1('SELECT id FROM invoice_items WHERE invoice_id=?', [
+              partial,
+            ]))!['id']
+            as int;
     await sv.trading.saveAndPost(
       InvoiceInput(
         docType: 'sale_return',

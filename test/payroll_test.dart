@@ -175,26 +175,36 @@ void main() {
     expect(c.overtimePay, d('20')); // 8h x 2.5
   });
 
-  test('review: before hire not payable; a period is never posted twice', () async {
-    final emp = await weekly('120');
-    await db.upd("UPDATE employees SET hire_date='2026-03-09' WHERE id=?", [emp]);
-    await expectLater(
-      () => sv.payroll.setAttendance(emp, '2026-03-08', 'full'),
-      throwsA(isA<AppException>()),
-    );
-    await fullDays(emp, ['2026-03-09', '2026-03-10', '2026-03-11', '2026-03-12']);
-    final c = await sv.payroll.calculate(emp, '2026-03-07', '2026-03-13');
-    expect(c.base, d('80'));
-    expect(c.missingDates, isEmpty);
-    await sv.payroll.post(emp, '2026-03-07', '2026-03-13', rate: r1);
-    await expectLater(
-      () => sv.payroll.post(emp, '2026-03-09', '2026-03-12', rate: r1),
-      throwsA(isA<AppException>()),
-    );
-    // the snapshot keeps the wage used, whatever changes later
-    await db.upd('UPDATE employees SET wage=? WHERE id=?', [d('999'), emp]);
-    final e = await db.q1('SELECT wage_snapshot,net FROM payroll_entries');
-    expect(e!['wage_snapshot'], d('120'));
-    expect(e['net'], d('80'));
-  });
+  test(
+    'review: before hire not payable; a period is never posted twice',
+    () async {
+      final emp = await weekly('120');
+      await db.upd("UPDATE employees SET hire_date='2026-03-09' WHERE id=?", [
+        emp,
+      ]);
+      await expectLater(
+        () => sv.payroll.setAttendance(emp, '2026-03-08', 'full'),
+        throwsA(isA<AppException>()),
+      );
+      await fullDays(emp, [
+        '2026-03-09',
+        '2026-03-10',
+        '2026-03-11',
+        '2026-03-12',
+      ]);
+      final c = await sv.payroll.calculate(emp, '2026-03-07', '2026-03-13');
+      expect(c.base, d('80'));
+      expect(c.missingDates, isEmpty);
+      await sv.payroll.post(emp, '2026-03-07', '2026-03-13', rate: r1);
+      await expectLater(
+        () => sv.payroll.post(emp, '2026-03-09', '2026-03-12', rate: r1),
+        throwsA(isA<AppException>()),
+      );
+      // the snapshot keeps the wage used, whatever changes later
+      await db.upd('UPDATE employees SET wage=? WHERE id=?', [d('999'), emp]);
+      final e = await db.q1('SELECT wage_snapshot,net FROM payroll_entries');
+      expect(e!['wage_snapshot'], d('120'));
+      expect(e['net'], d('80'));
+    },
+  );
 }

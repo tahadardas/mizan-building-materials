@@ -325,6 +325,9 @@ class AppDatabase extends _$AppDatabase {
       'CREATE INDEX IF NOT EXISTS idx_cr_mov ON cost_reprices(movement_id)',
     );
     await customStatement(
+      'CREATE TABLE IF NOT EXISTS trip_allocations (id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL REFERENCES invoices(id), trip_id INTEGER NOT NULL REFERENCES equipment_trips(id), qty INTEGER NOT NULL CHECK(qty >= 0), UNIQUE(invoice_id, trip_id))',
+    );
+    await customStatement(
       "INSERT INTO migration_exceptions(kind,ref,detail,created_at) SELECT 'partial_billing_before_v7','trip:'||trip_id,'نقلة مفوترة جزئياً قبل الإصدار 1.3.2؛ راجع تكلفتها بعد إكمال الفوترة',? FROM goods_receipts WHERE status='partial'",
       [DateTime.now().toIso8601String()],
     );

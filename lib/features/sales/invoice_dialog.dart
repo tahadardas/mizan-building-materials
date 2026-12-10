@@ -112,6 +112,7 @@ class _S extends ConsumerState<InvoiceDialog> {
       alloc = 'value';
   int? contactId, boxId, carrierId, equipId;
   List<int> tripIds = [];
+  Map<int, int> tripQty = {}; // billed base quantity per selected trip
   bool wholesale = false, loading = true, busy = false;
   final lines = <_Line>[];
   DRow? original;
@@ -317,6 +318,13 @@ class _S extends ConsumerState<InvoiceDialog> {
         ))
           t['id'] as int,
       ];
+      tripQty = {
+        for (final t in await db.q(
+          'SELECT trip_id,qty FROM trip_allocations WHERE invoice_id=?',
+          [id],
+        ))
+          t['trip_id'] as int: t['qty'] as int,
+      };
     }
     final items = await db.q(
       'SELECT * FROM invoice_items WHERE invoice_id=? ORDER BY id',
@@ -500,7 +508,9 @@ class _S extends ConsumerState<InvoiceDialog> {
           ? moneyOf(freightPaid)
           : 0,
       freightEquipmentId: equipId,
-      tripIds: freightMode == 'own' ? tripIds : const [],
+      trips: freightMode == 'own'
+          ? [for (final t in tripIds) TripAllocation(t, tripQty[t])]
+          : const [],
       allocMethod: alloc,
       originalInvoiceId: widget.originalInvoiceId,
       requestKey: key,
@@ -609,13 +619,14 @@ class _S extends ConsumerState<InvoiceDialog> {
       toast(context, 'لا توجد نقلات واردة غير مرتبطة بهذه الآلية', error: true);
       return;
     }
+    final seeCost = ref.read(sessionProvider).allows('cost.view');
     final sel = {...tripIds};
     // billing quantity per trip (defaults to what is still unbilled)
     final qtyCtl = {
       for (final t in trips)
         t['id'] as int: TextEditingController(
           text: Fx.fmt(
-            t['qty_remaining'] as int,
+            tripQty[t['id']] ?? t['qty_remaining'] as int,
             Fx.qScale,
             trim: true,
           ).replaceAll(',', ''),
@@ -652,7 +663,7 @@ class _S extends ConsumerState<InvoiceDialog> {
                                 'نقلة #${t['id']}  •  ${t['date']}  •  ${(t['pname'] as String?) ?? 'بدون مادة'}  •  ${t['gstatus'] == 'partial' ? 'مفوترة جزئياً' : 'غير مفوترة'}',
                               ),
                               Text(
-                                'مستلم ${Fx.fmt(t['qty_received'] as int, Fx.qScale, trim: true)} • مفوتر ${Fx.fmt(t['qty_invoiced'] as int, Fx.qScale, trim: true)} • متبقٍ ${Fx.fmt(t['qty_remaining'] as int, Fx.qScale, trim: true)} • تكلفة مؤقتة متبقية ${Fx.fmt((t['remaining_unbilled_cost'] as int?) ?? 0, Fx.mScale, trim: true)} • أجرة غير محمّلة ${Fx.fmt(t['freight_rem'] as int, Fx.mScale, trim: true)}',
+                                'مستلم ${Fx.fmt(t['qty_received'] as int, Fx.qScale, trim: true)} • مفوتر ${Fx.fmt(t['qty_invoiced'] as int, Fx.qScale, trim: true)} • متبقٍ ${Fx.fmt(t['qty_remaining'] as int, Fx.qScale, trim: true)} ${seeCost ? ' • تكلفة مؤقتة متبقية ${Fx.fmt((t['remaining_unbilled_cost'] as int?) ?? 0, Fx.mScale, trim: true)}' : ''} • أجرة غير محمّلة ${Fx.fmt(t['freight_rem'] as int, Fx.mScale, trim: true)}',
                                 style: const TextStyle(fontSize: 12),
                               ),
                             ],
@@ -689,10 +700,21 @@ class _S extends ConsumerState<InvoiceDialog> {
     );
     if (ok != true) return;
     var total = 0;
+    final qtys = <int, int>{};
     for (final t in trips.where((t) => sel.contains(t['id'] as int))) {
       final rem = t['qty_remaining'] as int;
-      var q = Fx.parse(qtyCtl[t['id'] as int]!.text, Fx.qScale);
-      if (q <= 0 || q > rem) q = rem;
+      final q = Fx.tryParse(qtyCtl[t['id'] as int]!.text, Fx.qScale) ?? 0;
+      if (q <= 0 || q > rem) {
+        if (mounted) {
+          toast(
+            context,
+            'كمية الفوترة للنقلة #${t['id']} يجب ألا تتجاوز المتبقي ${Fx.qty(rem)}',
+            error: true,
+          );
+        }
+        return;
+      }
+      qtys[t['id'] as int] = q;
       total += EquipmentService.freightFor(
         t['trip_total'] as int,
         t['qty_received'] as int,
@@ -700,7 +722,8 @@ class _S extends ConsumerState<InvoiceDialog> {
         q,
       );
     }
-    tripIds = sel.toList();
+    tripIds = qtys.keys.toList();
+    tripQty = qtys;
     transport.text = Fx.fmt(total, Fx.mScale, trim: true).replaceAll(',', '');
     setState(() {});
   }

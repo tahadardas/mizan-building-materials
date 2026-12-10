@@ -69,3 +69,5 @@ CREATE TABLE layer_returns (id INTEGER PRIMARY KEY AUTOINCREMENT, layer_id INTEG
 -- V7: append-only corrections of a movement's effective value (re-costing)
 CREATE TABLE cost_reprices (id INTEGER PRIMARY KEY AUTOINCREMENT, movement_id INTEGER NOT NULL REFERENCES inventory_movements(id), delta INTEGER NOT NULL, source_type TEXT NOT NULL, source_id INTEGER NOT NULL, created_at TEXT NOT NULL);
 CREATE INDEX idx_cr_mov ON cost_reprices(movement_id);
+-- V7: quantity of each trip billed by a purchase invoice
+CREATE TABLE trip_allocations (id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL REFERENCES invoices(id), trip_id INTEGER NOT NULL REFERENCES equipment_trips(id), qty INTEGER NOT NULL CHECK(qty >= 0), UNIQUE(invoice_id, trip_id)) AS TripAllocationRow;

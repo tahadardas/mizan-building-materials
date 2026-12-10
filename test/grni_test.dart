@@ -576,4 +576,50 @@ void main() {
     expect(await bal('2150'), 0);
     await integrity();
   });
+
+  test('D03: the billed quantity of each trip is the user allocation', () async {
+    final a = await trip('30'), b = await trip('30');
+    InvoiceInput input(List<TripAllocation> t, {String key = 'k1'}) =>
+        InvoiceInput(
+          docType: 'purchase',
+          date: '2026-02-10',
+          currency: 'USD',
+          contactId: supp,
+          requestKey: key,
+          items: [
+            ItemInput(
+              productId: sand,
+              unitId: m3,
+              qty: d('30'),
+              unitPrice: d('8'),
+            ),
+          ],
+          trips: t,
+        );
+    await expectLater(
+      () => sv.trading.saveAndPost(
+        input([TripAllocation(a, d('20')), TripAllocation(b, d('20'))]),
+      ),
+      throwsA(isA<AppException>()),
+    );
+    await expectLater(
+      () => sv.trading.saveAndPost(input([TripAllocation(a, d('31'))])),
+      throwsA(isA<AppException>()),
+    );
+    // draft keeps the allocation, posting the draft uses it
+    final alloc = [TripAllocation(a, d('10')), TripAllocation(b, d('20'))];
+    final draft = await sv.trading.saveDraft(input(alloc));
+    final saved = await db.q(
+      'SELECT trip_id,qty FROM trip_allocations WHERE invoice_id=? ORDER BY trip_id',
+      [draft],
+    );
+    expect(saved.map((r) => r['qty']).toList(), [d('10'), d('20')]);
+    await sv.trading.updateDraft(draft, input(alloc), post: true);
+    final gr = await db.q(
+      'SELECT qty_received - qty_invoiced rem FROM goods_receipts ORDER BY trip_id',
+    );
+    expect(gr.map((r) => r['rem']).toList(), [d('20'), d('10')]);
+    expect(await stock(sand), d('60'));
+    await integrity();
+  });
 }

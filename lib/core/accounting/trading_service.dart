@@ -4,6 +4,7 @@ import '../database/app_database.dart';
 import '../fixed.dart';
 import '../permissions/permissions.dart';
 import 'accounting_service.dart';
+import 'equipment_service.dart';
 import 'inventory_service.dart';
 import 'goods_receipt_service.dart';
 import 'negative_stock_service.dart';
@@ -22,6 +23,14 @@ class ItemInput {
   final int qty; // scaled 1e4, in the transaction unit
   final int unitPrice; // scaled 1e4
   final int? originalItemId;
+}
+
+/// Quantity (base units) of a quarry trip billed by a purchase invoice;
+/// [billingQty] null means "everything still unbilled that the invoice covers".
+class TripAllocation {
+  const TripAllocation(this.tripId, [this.billingQty]);
+  final int tripId;
+  final int? billingQty;
 }
 
 class InvoiceInput {
@@ -48,8 +57,17 @@ class InvoiceInput {
     this.originalInvoiceId,
     this.requestKey,
     this.tripIds = const [],
+    this.trips = const [],
   });
   final List<int> tripIds;
+  final List<TripAllocation> trips;
+
+  /// Explicit allocations, then trips selected without a quantity.
+  List<TripAllocation> get allocations => [
+    ...trips,
+    for (final t in tripIds.toSet())
+      if (!trips.any((a) => a.tripId == t)) TripAllocation(t),
+  ];
   final String docType, date, currency;
   final int rate;
   final int? contactId,
@@ -89,7 +107,10 @@ class InvoiceInput {
             allocMethod,
             notes ?? '',
             originalInvoiceId,
-            [...tripIds]..sort(),
+            [
+              for (final a in allocations..sort((x, y) => x.tripId - y.tripId))
+                [a.tripId, a.billingQty],
+            ],
             [
               for (final i in items)
                 [
@@ -184,6 +205,7 @@ class TradingService {
         'UPDATE equipment_trips SET purchase_invoice_id=NULL WHERE purchase_invoice_id=?',
         [id],
       );
+      await db.upd('DELETE FROM trip_allocations WHERE invoice_id=?', [id]);
       await db.upd('DELETE FROM invoice_items WHERE invoice_id=?', [id]);
       await db.upd('DELETE FROM invoices WHERE id=?', [id]);
       final keep = acc.fiscalYear(i.date) == old!['fiscal_year']
@@ -518,7 +540,7 @@ class TradingService {
         ],
       );
     }
-    if (i.docType == 'purchase' && i.tripIds.isNotEmpty) {
+    if (i.docType == 'purchase' && i.allocations.isNotEmpty) {
       await _reserveTrips(id, i);
     }
     await acc.audit(
@@ -530,10 +552,24 @@ class TradingService {
     return id;
   }
 
-  /// Links ONLY the trips the user selected to this purchase invoice.
+  /// Links ONLY the trips the user selected to this purchase invoice and stores
+  /// how much of each one it bills. The own-transport charge is verified here
+  /// from those quantities, never trusted from the screen.
   Future<void> _reserveTrips(int invoiceId, InvoiceInput i) async {
-    final prods = i.items.map((e) => e.productId).toSet();
-    for (final tid in i.tripIds.toSet()) {
+    // base quantity of each product still available for allocation
+    final left = <int, int>{
+      for (final r in await db.q(
+        'SELECT product_id p, SUM(qty_base) q FROM invoice_items WHERE invoice_id=? GROUP BY product_id',
+        [invoiceId],
+      ))
+        r['p'] as int: r['q'] as int,
+    };
+    final prods = left.keys.toSet();
+    final seen = <int>{};
+    var freight = 0;
+    for (final al in i.allocations) {
+      final tid = al.tripId;
+      if (!seen.add(tid)) throw AppException('النقلة مكررة في التخصيص');
       final t = await db.q1('SELECT * FROM equipment_trips WHERE id=?', [tid]);
       if (t == null || t['stock_state'] == 'cancelled') {
         throw AppException('نقلة غير موجودة أو ملغاة');
@@ -541,7 +577,7 @@ class TradingService {
       if (t['kind'] != 'inbound')
         throw AppException('النقلة المختارة ليست واردة');
       final gr = await db.q1(
-        'SELECT status FROM goods_receipts WHERE trip_id=?',
+        'SELECT status,qty_received,qty_invoiced FROM goods_receipts WHERE trip_id=?',
         [tid],
       );
       if (t['purchase_invoice_id'] != null && gr?['status'] != 'partial') {
@@ -571,9 +607,39 @@ class TradingService {
       if (t['currency_code'] != null && t['currency_code'] != i.currency) {
         throw AppException('عملة تكلفة النقلة تختلف عن عملة الفاتورة');
       }
+      final rec = (gr?['qty_received'] as int?) ?? (t['qty_actual'] as int);
+      final done = (gr?['qty_invoiced'] as int?) ?? 0;
+      final pid = t['product_id'] as int?;
+      var q = al.billingQty ?? rec - done;
+      if (pid != null) {
+        final avail = left[pid] ?? 0;
+        if (al.billingQty == null && q > avail) q = avail;
+        if (al.billingQty != null && (q <= 0 || q > rec - done)) {
+          throw AppException(
+            'كمية الفوترة للنقلة #$tid يجب أن تكون بين صفر والمتبقي ${Fx.qty(rec - done)}',
+          );
+        }
+        if (q > avail) {
+          throw AppException(
+            'الكميات المخصصة من النقلات تتجاوز كمية المادة في الفاتورة',
+          );
+        }
+        left[pid] = avail - q;
+      }
+      final total = (t['trips_count'] as int) * (t['trip_cost'] as int);
+      freight += EquipmentService.freightFor(total, rec, done, q);
       await db.upd(
         'UPDATE equipment_trips SET purchase_invoice_id=? WHERE id=?',
         [invoiceId, tid],
+      );
+      await db.ins(
+        'INSERT INTO trip_allocations(invoice_id,trip_id,qty) VALUES(?,?,?)',
+        [invoiceId, tid, q],
+      );
+    }
+    if (i.freightMode == 'own' && i.freightAmount != freight) {
+      throw AppException(
+        'أجرة النقل لا تطابق الكميات المخصصة من النقلات (المطلوب ${Fx.fmt(freight, Fx.mScale, trim: true)})',
       );
     }
   }

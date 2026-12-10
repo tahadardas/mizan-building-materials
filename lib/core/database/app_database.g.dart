@@ -28240,6 +28240,309 @@ class CostRepricesCompanion extends UpdateCompanion<CostReprice> {
   }
 }
 
+class TripAllocations extends Table
+    with TableInfo<TripAllocations, TripAllocationRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  TripAllocations(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'PRIMARY KEY AUTOINCREMENT',
+  );
+  static const VerificationMeta _invoiceIdMeta = const VerificationMeta(
+    'invoiceId',
+  );
+  late final GeneratedColumn<int> invoiceId = GeneratedColumn<int>(
+    'invoice_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL REFERENCES invoices(id)',
+  );
+  static const VerificationMeta _tripIdMeta = const VerificationMeta('tripId');
+  late final GeneratedColumn<int> tripId = GeneratedColumn<int>(
+    'trip_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL REFERENCES equipment_trips(id)',
+  );
+  static const VerificationMeta _qtyMeta = const VerificationMeta('qty');
+  late final GeneratedColumn<int> qty = GeneratedColumn<int>(
+    'qty',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL CHECK (qty >= 0)',
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, invoiceId, tripId, qty];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'trip_allocations';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<TripAllocationRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('invoice_id')) {
+      context.handle(
+        _invoiceIdMeta,
+        invoiceId.isAcceptableOrUnknown(data['invoice_id']!, _invoiceIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_invoiceIdMeta);
+    }
+    if (data.containsKey('trip_id')) {
+      context.handle(
+        _tripIdMeta,
+        tripId.isAcceptableOrUnknown(data['trip_id']!, _tripIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_tripIdMeta);
+    }
+    if (data.containsKey('qty')) {
+      context.handle(
+        _qtyMeta,
+        qty.isAcceptableOrUnknown(data['qty']!, _qtyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_qtyMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {invoiceId, tripId},
+  ];
+  @override
+  TripAllocationRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return TripAllocationRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      invoiceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}invoice_id'],
+      )!,
+      tripId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}trip_id'],
+      )!,
+      qty: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}qty'],
+      )!,
+    );
+  }
+
+  @override
+  TripAllocations createAlias(String alias) {
+    return TripAllocations(attachedDatabase, alias);
+  }
+
+  @override
+  List<String> get customConstraints => const ['UNIQUE(invoice_id, trip_id)'];
+  @override
+  bool get dontWriteConstraints => true;
+}
+
+class TripAllocationRow extends DataClass
+    implements Insertable<TripAllocationRow> {
+  final int id;
+  final int invoiceId;
+  final int tripId;
+  final int qty;
+  const TripAllocationRow({
+    required this.id,
+    required this.invoiceId,
+    required this.tripId,
+    required this.qty,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['invoice_id'] = Variable<int>(invoiceId);
+    map['trip_id'] = Variable<int>(tripId);
+    map['qty'] = Variable<int>(qty);
+    return map;
+  }
+
+  TripAllocationsCompanion toCompanion(bool nullToAbsent) {
+    return TripAllocationsCompanion(
+      id: Value(id),
+      invoiceId: Value(invoiceId),
+      tripId: Value(tripId),
+      qty: Value(qty),
+    );
+  }
+
+  factory TripAllocationRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return TripAllocationRow(
+      id: serializer.fromJson<int>(json['id']),
+      invoiceId: serializer.fromJson<int>(json['invoice_id']),
+      tripId: serializer.fromJson<int>(json['trip_id']),
+      qty: serializer.fromJson<int>(json['qty']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'invoice_id': serializer.toJson<int>(invoiceId),
+      'trip_id': serializer.toJson<int>(tripId),
+      'qty': serializer.toJson<int>(qty),
+    };
+  }
+
+  TripAllocationRow copyWith({
+    int? id,
+    int? invoiceId,
+    int? tripId,
+    int? qty,
+  }) => TripAllocationRow(
+    id: id ?? this.id,
+    invoiceId: invoiceId ?? this.invoiceId,
+    tripId: tripId ?? this.tripId,
+    qty: qty ?? this.qty,
+  );
+  TripAllocationRow copyWithCompanion(TripAllocationsCompanion data) {
+    return TripAllocationRow(
+      id: data.id.present ? data.id.value : this.id,
+      invoiceId: data.invoiceId.present ? data.invoiceId.value : this.invoiceId,
+      tripId: data.tripId.present ? data.tripId.value : this.tripId,
+      qty: data.qty.present ? data.qty.value : this.qty,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TripAllocationRow(')
+          ..write('id: $id, ')
+          ..write('invoiceId: $invoiceId, ')
+          ..write('tripId: $tripId, ')
+          ..write('qty: $qty')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, invoiceId, tripId, qty);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is TripAllocationRow &&
+          other.id == this.id &&
+          other.invoiceId == this.invoiceId &&
+          other.tripId == this.tripId &&
+          other.qty == this.qty);
+}
+
+class TripAllocationsCompanion extends UpdateCompanion<TripAllocationRow> {
+  final Value<int> id;
+  final Value<int> invoiceId;
+  final Value<int> tripId;
+  final Value<int> qty;
+  const TripAllocationsCompanion({
+    this.id = const Value.absent(),
+    this.invoiceId = const Value.absent(),
+    this.tripId = const Value.absent(),
+    this.qty = const Value.absent(),
+  });
+  TripAllocationsCompanion.insert({
+    this.id = const Value.absent(),
+    required int invoiceId,
+    required int tripId,
+    required int qty,
+  }) : invoiceId = Value(invoiceId),
+       tripId = Value(tripId),
+       qty = Value(qty);
+  static Insertable<TripAllocationRow> custom({
+    Expression<int>? id,
+    Expression<int>? invoiceId,
+    Expression<int>? tripId,
+    Expression<int>? qty,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (invoiceId != null) 'invoice_id': invoiceId,
+      if (tripId != null) 'trip_id': tripId,
+      if (qty != null) 'qty': qty,
+    });
+  }
+
+  TripAllocationsCompanion copyWith({
+    Value<int>? id,
+    Value<int>? invoiceId,
+    Value<int>? tripId,
+    Value<int>? qty,
+  }) {
+    return TripAllocationsCompanion(
+      id: id ?? this.id,
+      invoiceId: invoiceId ?? this.invoiceId,
+      tripId: tripId ?? this.tripId,
+      qty: qty ?? this.qty,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (invoiceId.present) {
+      map['invoice_id'] = Variable<int>(invoiceId.value);
+    }
+    if (tripId.present) {
+      map['trip_id'] = Variable<int>(tripId.value);
+    }
+    if (qty.present) {
+      map['qty'] = Variable<int>(qty.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TripAllocationsCompanion(')
+          ..write('id: $id, ')
+          ..write('invoiceId: $invoiceId, ')
+          ..write('tripId: $tripId, ')
+          ..write('qty: $qty')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -28380,6 +28683,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_cr_mov',
     'CREATE INDEX idx_cr_mov ON cost_reprices (movement_id)',
   );
+  late final TripAllocations tripAllocations = TripAllocations(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -28453,6 +28757,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     layerReturns,
     costReprices,
     idxCrMov,
+    tripAllocations,
   ];
 }
 
@@ -39118,6 +39423,26 @@ final class $InvoicesReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<TripAllocations, List<TripAllocationRow>>
+  _tripAllocationsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.tripAllocations,
+    aliasName: 'invoices__id__trip_allocations__invoice_id',
+  );
+
+  $TripAllocationsProcessedTableManager get tripAllocationsRefs {
+    final manager = $TripAllocationsTableManager(
+      $_db,
+      $_db.tripAllocations,
+    ).filter((f) => f.invoiceId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _tripAllocationsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $InvoicesFilterComposer extends Composer<_$AppDatabase, Invoices> {
@@ -39479,6 +39804,31 @@ class $InvoicesFilterComposer extends Composer<_$AppDatabase, Invoices> {
           }) => $LayerReturnsFilterComposer(
             $db: $db,
             $table: $db.layerReturns,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> tripAllocationsRefs(
+    Expression<bool> Function($TripAllocationsFilterComposer f) f,
+  ) {
+    final $TripAllocationsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.tripAllocations,
+      getReferencedColumn: (t) => t.invoiceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $TripAllocationsFilterComposer(
+            $db: $db,
+            $table: $db.tripAllocations,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -40095,6 +40445,31 @@ class $InvoicesAnnotationComposer extends Composer<_$AppDatabase, Invoices> {
     );
     return f(composer);
   }
+
+  Expression<T> tripAllocationsRefs<T extends Object>(
+    Expression<T> Function($TripAllocationsAnnotationComposer a) f,
+  ) {
+    final $TripAllocationsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.tripAllocations,
+      getReferencedColumn: (t) => t.invoiceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $TripAllocationsAnnotationComposer(
+            $db: $db,
+            $table: $db.tripAllocations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $InvoicesTableManager
@@ -40120,6 +40495,7 @@ class $InvoicesTableManager
             bool negativeStockLayersRefs,
             bool receiptBillingsRefs,
             bool layerReturnsRefs,
+            bool tripAllocationsRefs,
           })
         > {
   $InvoicesTableManager(_$AppDatabase db, Invoices table)
@@ -40296,6 +40672,7 @@ class $InvoicesTableManager
                 negativeStockLayersRefs = false,
                 receiptBillingsRefs = false,
                 layerReturnsRefs = false,
+                tripAllocationsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
@@ -40304,6 +40681,7 @@ class $InvoicesTableManager
                     if (negativeStockLayersRefs) db.negativeStockLayers,
                     if (receiptBillingsRefs) db.receiptBillings,
                     if (layerReturnsRefs) db.layerReturns,
+                    if (tripAllocationsRefs) db.tripAllocations,
                   ],
                   addJoins:
                       <
@@ -40467,6 +40845,25 @@ class $InvoicesTableManager
                           referencedColumn: 'return_invoice_id',
                           typedResults: items,
                         ),
+                      if (tripAllocationsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          Invoice,
+                          Invoices,
+                          TripAllocationRow,
+                          TripAllocations
+                        >(
+                          currentTable: table,
+                          referencedTable: $InvoicesReferences
+                              ._tripAllocationsRefsTable(db),
+                          managerFromTypedResult: (p0) => $InvoicesReferences(
+                            db,
+                            table,
+                            p0,
+                          ).tripAllocationsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'invoice_id',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -40497,6 +40894,7 @@ typedef $InvoicesProcessedTableManager =
         bool negativeStockLayersRefs,
         bool receiptBillingsRefs,
         bool layerReturnsRefs,
+        bool tripAllocationsRefs,
       })
     >;
 typedef $InvoiceItemsCreateCompanionBuilder =
@@ -48209,6 +48607,26 @@ final class $EquipmentTripsReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<TripAllocations, List<TripAllocationRow>>
+  _tripAllocationsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.tripAllocations,
+    aliasName: 'equipment_trips__id__trip_allocations__trip_id',
+  );
+
+  $TripAllocationsProcessedTableManager get tripAllocationsRefs {
+    final manager = $TripAllocationsTableManager(
+      $_db,
+      $_db.tripAllocations,
+    ).filter((f) => f.tripId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _tripAllocationsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $EquipmentTripsFilterComposer
@@ -48406,6 +48824,31 @@ class $EquipmentTripsFilterComposer
           }) => $GoodsReceiptsFilterComposer(
             $db: $db,
             $table: $db.goodsReceipts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> tripAllocationsRefs(
+    Expression<bool> Function($TripAllocationsFilterComposer f) f,
+  ) {
+    final $TripAllocationsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.tripAllocations,
+      getReferencedColumn: (t) => t.tripId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $TripAllocationsFilterComposer(
+            $db: $db,
+            $table: $db.tripAllocations,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -48781,6 +49224,31 @@ class $EquipmentTripsAnnotationComposer
     );
     return f(composer);
   }
+
+  Expression<T> tripAllocationsRefs<T extends Object>(
+    Expression<T> Function($TripAllocationsAnnotationComposer a) f,
+  ) {
+    final $TripAllocationsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.tripAllocations,
+      getReferencedColumn: (t) => t.tripId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $TripAllocationsAnnotationComposer(
+            $db: $db,
+            $table: $db.tripAllocations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $EquipmentTripsTableManager
@@ -48803,6 +49271,7 @@ class $EquipmentTripsTableManager
             bool purchaseInvoiceId,
             bool saleInvoiceId,
             bool goodsReceiptsRefs,
+            bool tripAllocationsRefs,
           })
         > {
   $EquipmentTripsTableManager(_$AppDatabase db, EquipmentTrips table)
@@ -48904,11 +49373,13 @@ class $EquipmentTripsTableManager
                 purchaseInvoiceId = false,
                 saleInvoiceId = false,
                 goodsReceiptsRefs = false,
+                tripAllocationsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
                   explicitlyWatchedTables: [
                     if (goodsReceiptsRefs) db.goodsReceipts,
+                    if (tripAllocationsRefs) db.tripAllocations,
                   ],
                   addJoins:
                       <
@@ -49016,6 +49487,26 @@ class $EquipmentTripsTableManager
                           referencedColumn: 'trip_id',
                           typedResults: items,
                         ),
+                      if (tripAllocationsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          EquipmentTrip,
+                          EquipmentTrips,
+                          TripAllocationRow,
+                          TripAllocations
+                        >(
+                          currentTable: table,
+                          referencedTable: $EquipmentTripsReferences
+                              ._tripAllocationsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $EquipmentTripsReferences(
+                                db,
+                                table,
+                                p0,
+                              ).tripAllocationsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'trip_id',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -49043,6 +49534,7 @@ typedef $EquipmentTripsProcessedTableManager =
         bool purchaseInvoiceId,
         bool saleInvoiceId,
         bool goodsReceiptsRefs,
+        bool tripAllocationsRefs,
       })
     >;
 typedef $EquipmentExpensesCreateCompanionBuilder =
@@ -55471,6 +55963,384 @@ typedef $CostRepricesProcessedTableManager =
       CostReprice,
       PrefetchHooks Function({bool movementId})
     >;
+typedef $TripAllocationsCreateCompanionBuilder =
+    TripAllocationsCompanion Function({
+      Value<int> id,
+      required int invoiceId,
+      required int tripId,
+      required int qty,
+    });
+typedef $TripAllocationsUpdateCompanionBuilder =
+    TripAllocationsCompanion Function({
+      Value<int> id,
+      Value<int> invoiceId,
+      Value<int> tripId,
+      Value<int> qty,
+    });
+
+final class $TripAllocationsReferences
+    extends BaseReferences<_$AppDatabase, TripAllocations, TripAllocationRow> {
+  $TripAllocationsReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static Invoices _invoiceIdTable(_$AppDatabase db) =>
+      db.invoices.createAlias('trip_allocations__invoice_id__invoices__id');
+
+  $InvoicesProcessedTableManager get invoiceId {
+    final $_column = $_itemColumn<int>('invoice_id')!;
+
+    final manager = $InvoicesTableManager(
+      $_db,
+      $_db.invoices,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_invoiceIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static EquipmentTrips _tripIdTable(_$AppDatabase db) => db.equipmentTrips
+      .createAlias('trip_allocations__trip_id__equipment_trips__id');
+
+  $EquipmentTripsProcessedTableManager get tripId {
+    final $_column = $_itemColumn<int>('trip_id')!;
+
+    final manager = $EquipmentTripsTableManager(
+      $_db,
+      $_db.equipmentTrips,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_tripIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $TripAllocationsFilterComposer
+    extends Composer<_$AppDatabase, TripAllocations> {
+  $TripAllocationsFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get qty => $composableBuilder(
+    column: $table.qty,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $InvoicesFilterComposer get invoiceId {
+    final $InvoicesFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.invoiceId,
+      referencedTable: $db.invoices,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoicesFilterComposer(
+            $db: $db,
+            $table: $db.invoices,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $EquipmentTripsFilterComposer get tripId {
+    final $EquipmentTripsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.tripId,
+      referencedTable: $db.equipmentTrips,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $EquipmentTripsFilterComposer(
+            $db: $db,
+            $table: $db.equipmentTrips,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $TripAllocationsOrderingComposer
+    extends Composer<_$AppDatabase, TripAllocations> {
+  $TripAllocationsOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get qty => $composableBuilder(
+    column: $table.qty,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $InvoicesOrderingComposer get invoiceId {
+    final $InvoicesOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.invoiceId,
+      referencedTable: $db.invoices,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoicesOrderingComposer(
+            $db: $db,
+            $table: $db.invoices,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $EquipmentTripsOrderingComposer get tripId {
+    final $EquipmentTripsOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.tripId,
+      referencedTable: $db.equipmentTrips,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $EquipmentTripsOrderingComposer(
+            $db: $db,
+            $table: $db.equipmentTrips,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $TripAllocationsAnnotationComposer
+    extends Composer<_$AppDatabase, TripAllocations> {
+  $TripAllocationsAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get qty =>
+      $composableBuilder(column: $table.qty, builder: (column) => column);
+
+  $InvoicesAnnotationComposer get invoiceId {
+    final $InvoicesAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.invoiceId,
+      referencedTable: $db.invoices,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $InvoicesAnnotationComposer(
+            $db: $db,
+            $table: $db.invoices,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $EquipmentTripsAnnotationComposer get tripId {
+    final $EquipmentTripsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.tripId,
+      referencedTable: $db.equipmentTrips,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $EquipmentTripsAnnotationComposer(
+            $db: $db,
+            $table: $db.equipmentTrips,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $TripAllocationsTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          TripAllocations,
+          TripAllocationRow,
+          $TripAllocationsFilterComposer,
+          $TripAllocationsOrderingComposer,
+          $TripAllocationsAnnotationComposer,
+          $TripAllocationsCreateCompanionBuilder,
+          $TripAllocationsUpdateCompanionBuilder,
+          (TripAllocationRow, $TripAllocationsReferences),
+          TripAllocationRow,
+          PrefetchHooks Function({bool invoiceId, bool tripId})
+        > {
+  $TripAllocationsTableManager(_$AppDatabase db, TripAllocations table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $TripAllocationsFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $TripAllocationsOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $TripAllocationsAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> invoiceId = const Value.absent(),
+                Value<int> tripId = const Value.absent(),
+                Value<int> qty = const Value.absent(),
+              }) => TripAllocationsCompanion(
+                id: id,
+                invoiceId: invoiceId,
+                tripId: tripId,
+                qty: qty,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int invoiceId,
+                required int tripId,
+                required int qty,
+              }) => TripAllocationsCompanion.insert(
+                id: id,
+                invoiceId: invoiceId,
+                tripId: tripId,
+                qty: qty,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<TripAllocations, TripAllocationRow>(table),
+                  $TripAllocationsReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({invoiceId = false, tripId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (invoiceId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.invoiceId,
+                                referencedTable: $TripAllocationsReferences
+                                    ._invoiceIdTable(db),
+                                referencedColumn: $TripAllocationsReferences
+                                    ._invoiceIdTable(db)
+                                    .id,
+                              )
+                              as T;
+                    }
+                    if (tripId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.tripId,
+                                referencedTable: $TripAllocationsReferences
+                                    ._tripIdTable(db),
+                                referencedColumn: $TripAllocationsReferences
+                                    ._tripIdTable(db)
+                                    .id,
+                              )
+                              as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $TripAllocationsProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      TripAllocations,
+      TripAllocationRow,
+      $TripAllocationsFilterComposer,
+      $TripAllocationsOrderingComposer,
+      $TripAllocationsAnnotationComposer,
+      $TripAllocationsCreateCompanionBuilder,
+      $TripAllocationsUpdateCompanionBuilder,
+      (TripAllocationRow, $TripAllocationsReferences),
+      TripAllocationRow,
+      PrefetchHooks Function({bool invoiceId, bool tripId})
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -55564,4 +56434,6 @@ class $AppDatabaseManager {
       $LayerReturnsTableManager(_db, _db.layerReturns);
   $CostRepricesTableManager get costReprices =>
       $CostRepricesTableManager(_db, _db.costReprices);
+  $TripAllocationsTableManager get tripAllocations =>
+      $TripAllocationsTableManager(_db, _db.tripAllocations);
 }
