@@ -146,7 +146,6 @@ Future<void> seedFoundation(AppDatabase db) async {
     'backup_keep': '14',
     'backup_on_exit': '1',
     'backup_daily': '1',
-    'allow_negative_stock': '0',
     'last_backup_at': '',
     'last_change_at': '',
     'fiscal_year_start_month': '1',

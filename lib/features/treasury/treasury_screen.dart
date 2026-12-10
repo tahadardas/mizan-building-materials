@@ -404,7 +404,7 @@ class _CS extends ConsumerState<_Closing> {
       .read(servicesProvider)
       .db
       .q(
-        "SELECT c.id,c.name,c.currency_code cur,COALESCE((SELECT SUM(debit_orig-credit_orig) FROM journal_lines WHERE cashbox_id=c.id),0) bal,(SELECT actual_balance FROM cash_closings WHERE cashbox_id=c.id ORDER BY date DESC LIMIT 1) last_actual,(SELECT date FROM cash_closings WHERE cashbox_id=c.id ORDER BY date DESC LIMIT 1) last_date FROM cashboxes c WHERE c.active=1",
+        "SELECT c.id,c.name,c.currency_code cur,COALESCE((SELECT SUM(debit_orig-credit_orig) FROM journal_lines WHERE cashbox_id=c.id),0) bal,(SELECT id FROM cash_closings WHERE cashbox_id=c.id AND status='active' ORDER BY date DESC LIMIT 1) last_id,(SELECT actual_balance FROM cash_closings WHERE cashbox_id=c.id AND status='active' ORDER BY date DESC LIMIT 1) last_actual,(SELECT book_balance FROM cash_closings WHERE cashbox_id=c.id AND status='active' ORDER BY date DESC LIMIT 1) last_book,(SELECT diff FROM cash_closings WHERE cashbox_id=c.id AND status='active' ORDER BY date DESC LIMIT 1) last_diff,(SELECT reason FROM cash_closings WHERE cashbox_id=c.id AND status='active' ORDER BY date DESC LIMIT 1) last_reason,(SELECT v.fiscal_year||'-'||v.number FROM cash_closings k JOIN vouchers v ON v.id=k.adjustment_voucher_id WHERE k.cashbox_id=c.id AND k.status='active' ORDER BY k.date DESC LIMIT 1) last_voucher,(SELECT u.username FROM cash_closings k LEFT JOIN users u ON u.id=k.user_id WHERE k.cashbox_id=c.id AND k.status='active' ORDER BY k.date DESC LIMIT 1) last_user,(SELECT date FROM cash_closings WHERE cashbox_id=c.id AND status='active' ORDER BY date DESC LIMIT 1) last_date FROM cashboxes c WHERE c.active=1",
       );
 
   Future<void> _close(DRow b) async {
@@ -469,6 +469,45 @@ class _CS extends ConsumerState<_Closing> {
     }
   }
 
+  Future<void> _cancelClosing(DRow b) async {
+    final rc = TextEditingController();
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (dc) => AlertDialog(
+        title: Text('إلغاء إغلاق ${b['name']} بتاريخ ${b['last_date']}'),
+        content: TextField(
+          controller: rc,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'سبب إلغاء الإغلاق (إلزامي)',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dc),
+            child: const Text('رجوع'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dc, rc.text.trim()),
+            child: const Text('إلغاء الإغلاق'),
+          ),
+        ],
+      ),
+    );
+    if (reason == null || reason.isEmpty || !mounted) return;
+    if (await guard(
+      context,
+      () => ref
+          .read(servicesProvider)
+          .treasury
+          .cancelClosing(b['last_id'] as int, reason),
+      ok: 'أُلغي الإغلاق وسند التسوية المرتبط به',
+    )) {
+      ref.read(tickProvider.notifier).bump();
+      setState(() => f = _load());
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -524,13 +563,43 @@ class _CS extends ConsumerState<_Closing> {
                         ),
                         gap(),
                         Expanded(
-                          child: Text(
-                            b['last_date'] == null
-                                ? 'لم يُغلق بعد'
-                                : 'آخر إغلاق: ${b['last_date']}',
-                            style: const TextStyle(color: C.muted),
-                          ),
+                          flex: 2,
+                          child: b['last_date'] == null
+                              ? const Text(
+                                  'لم يُغلق بعد',
+                                  style: TextStyle(color: C.muted),
+                                )
+                              : Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'آخر إغلاق فعّال: ${b['last_date']} — دفتري ${fmtMoney(b['last_book'] as int, b['cur'] as String)} / فعلي ${fmtMoney(b['last_actual'] as int, b['cur'] as String)} / فرق ${fmtMoney(b['last_diff'] as int, b['cur'] as String)}',
+                                      style: const TextStyle(
+                                        color: C.muted,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                    if ((b['last_reason'] as String?)
+                                            ?.isNotEmpty ==
+                                        true)
+                                      Text(
+                                        'السبب: ${b['last_reason']}',
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                    Text(
+                                      '${b['last_voucher'] != null ? 'سند التسوية ${b['last_voucher']} — ' : ''}المستخدم: ${b['last_user'] ?? '-'}',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                  ],
+                                ),
                         ),
+                        if (b['last_id'] != null) ...[
+                          gap(),
+                          OutlinedButton(
+                            onPressed: () => _cancelClosing(b),
+                            child: const Text('إلغاء الإغلاق'),
+                          ),
+                        ],
                       ],
                     ),
                   ),

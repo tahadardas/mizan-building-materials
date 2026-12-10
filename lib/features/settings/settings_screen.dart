@@ -138,7 +138,7 @@ class _CS extends ConsumerState<_Center> {
                   TF(name, 'اسم المركز'),
                   gap(),
                   const Text(
-                    'ميزان — الإصدار 1.3.0 (قاعدة البيانات v5)',
+                    'ميزان — الإصدار 1.3.1 (قاعدة البيانات v6)',
                     style: TextStyle(fontSize: 12, color: Colors.black54),
                   ),
                   gap(),

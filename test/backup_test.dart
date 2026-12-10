@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/core/accounting/accounting_service.dart';
 import 'package:mizan/core/backup/backup_service.dart';
 import 'package:mizan/core/database/app_database.dart';
-import 'core_test.dart' hide main;
 
 void main() {
   test(

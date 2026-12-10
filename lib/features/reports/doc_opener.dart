@@ -9,9 +9,7 @@ import '../../core/permissions/permissions.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/doc_preview.dart';
 import '../../core/widgets/fields.dart';
-import '../equipment/equipment_dialogs.dart';
 import '../sales/invoice_dialog.dart';
-import '../treasury/voucher_dialog.dart';
 import '../sales/invoice_doc.dart';
 
 const _labels = {
@@ -78,7 +76,7 @@ Future<List<(String, String)>> _readable(
 ) async {
   final db = w.read(servicesProvider).db;
   final out = <(String, String)>[];
-  final cur = (r['currency_code'] ?? '') as Object;
+  final cur = (r['currency_code'] ?? '');
   for (final e in r.entries) {
     final v = e.value;
     if (v == null || '$v'.isEmpty) continue;

@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/core/accounting/treasury_service.dart';
 import 'package:mizan/core/accounting/accounting_service.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
-import 'package:mizan/core/fixed.dart';
 import 'core_test.dart' hide main;
 
 void main() {
@@ -269,54 +268,77 @@ void main() {
     },
   );
 
-  test('D01-D04 C07: three partial returns of one item sum exactly to the original', () async {
-    await sv.trading.saveAndPost(purchase(sand, m3, '30', '5', paid: '150'));
-    final inv = await sv.trading.saveAndPost(
-      InvoiceInput(
-        docType: 'sale',
-        date: '2026-02-02',
+  test(
+    'D01-D04 C07: three partial returns of one item sum exactly to the original',
+    () async {
+      await sv.trading.saveAndPost(purchase(sand, m3, '30', '5', paid: '150'));
+      final inv = await sv.trading.saveAndPost(
+        InvoiceInput(
+          docType: 'sale',
+          date: '2026-02-02',
+          currency: 'USD',
+          cashboxId: usdBox,
+          paid: d('29'),
+          contactId: cust,
+          discount: d('1'),
+          items: [
+            ItemInput(
+              productId: sand,
+              unitId: m3,
+              qty: d('3'),
+              unitPrice: d('10'),
+            ),
+          ],
+        ),
+      );
+      await sv.treasury.create(
+        VoucherInput(
+          type: 'capital',
+          date: '2026-02-02',
+          cashboxId: usdBox,
+          amount: d('100'),
+        ),
+      );
+      final item =
+          (await db.q1('SELECT id FROM invoice_items WHERE invoice_id=?', [
+                inv,
+              ]))!['id']
+              as int;
+      InvoiceInput r(String paid) => InvoiceInput(
+        docType: 'sale_return',
+        date: '2026-02-03',
         currency: 'USD',
         cashboxId: usdBox,
-        paid: d('29'),
-        contactId: cust,
-        discount: d('1'),
+        paid: d(paid),
+        originalInvoiceId: inv,
         items: [
-          ItemInput(productId: sand, unitId: m3, qty: d('3'), unitPrice: d('10')),
+          ItemInput(
+            productId: sand,
+            unitId: m3,
+            qty: d('1'),
+            unitPrice: d('10'),
+            originalItemId: item,
+          ),
         ],
-      ),
-    );
-    await sv.treasury.create(
-      VoucherInput(type: 'capital', date: '2026-02-02', cashboxId: usdBox, amount: d('100')),
-    );
-    final item = (await db.q1('SELECT id FROM invoice_items WHERE invoice_id=?', [inv]))!['id'] as int;
-    InvoiceInput r(String paid) => InvoiceInput(
-      docType: 'sale_return',
-      date: '2026-02-03',
-      currency: 'USD',
-      cashboxId: usdBox,
-      paid: d(paid),
-      originalInvoiceId: inv,
-      items: [
-        ItemInput(productId: sand, unitId: m3, qty: d('1'), unitPrice: d('10'), originalItemId: item),
-      ],
-    );
-    final a = await sv.trading.saveDraft(r('0'));
-    final b = await sv.trading.saveDraft(r('0'));
-    final c = await sv.trading.saveDraft(r('0'));
-    await sv.trading.postDraft(a);
-    await sv.trading.postDraft(b);
-    await sv.trading.postDraft(c);
-    final sums = await db.q1(
-      "SELECT SUM(ii.alloc_discount) d, SUM(ii.line_total) l FROM invoice_items ii JOIN invoices v ON v.id=ii.invoice_id WHERE ii.original_item_id=? AND v.status='posted'",
-      [item],
-    );
-    expect(sums!['d'], d('1'));
-    expect(sums['l'], d('30'));
-    // a fourth return exceeds the original
-    await expectLater(
-      () => sv.trading.saveAndPost(r('0')),
-      throwsA(isA<AppException>()),
-    );
-    await expectBalanced();
-  });
+      );
+      final a = await sv.trading.saveDraft(r('0'));
+      final b = await sv.trading.saveDraft(r('0'));
+      final c = await sv.trading.saveDraft(r('0'));
+      await sv.trading.postDraft(a);
+      await sv.trading.postDraft(b);
+      await sv.trading.postDraft(c);
+      final sums = await db.q1(
+        "SELECT SUM(ii.alloc_discount) d, SUM(ii.line_total) l FROM invoice_items ii JOIN invoices v ON v.id=ii.invoice_id WHERE ii.original_item_id=? AND v.status='posted'",
+        [item],
+      );
+      expect(sums!['d'], d('1'));
+      expect(sums['l'], d('30'));
+      // a fourth return exceeds the original
+      await expectLater(
+        () => sv.trading.saveAndPost(r('0')),
+        throwsA(isA<AppException>()),
+      );
+      await expectBalanced();
+    },
+  );
 }

@@ -2,12 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/widgets/common.dart';
-import '../../core/widgets/doc_preview.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
 import '../reports/doc_opener.dart';
 import '../sales/invoice_dialog.dart';
-import '../sales/invoice_doc.dart';
 
 /// Invoice list for one type (sale or purchase) incl. its returns.
 class InvoicesScreen extends ConsumerStatefulWidget {

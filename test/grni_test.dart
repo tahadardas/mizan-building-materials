@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mizan/core/accounting/accounting_service.dart' show AppException;
+import 'package:mizan/core/accounting/accounting_service.dart'
+    show AppException;
 import 'package:mizan/core/accounting/equipment_service.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/core/fixed.dart';
@@ -222,68 +223,83 @@ void main() {
 
   // ---- V1.3.1 C02: actual below provisional ----
   for (final sold in ['0', '4', '10']) {
-    test('C02: provisional 80, invoice 50, sold $sold before billing', () async {
-      final t = await sv.equipment.addTrip(
-        equipmentId: await trailer(),
-        date: '2026-02-01',
-        kind: 'inbound',
-        productId: sand,
-        qtyActual: d('10'),
-        estUnitCost: d('8'),
-      );
-      expect(await bal('2150'), -d('80'));
-      if (sold != '0') await sell(sand, m3, sold, '20', date: '2026-02-05');
-      await billTrips([t], '10', '5', date: '2026-02-10'); // 50 actual
-      final left = 10 - int.parse(sold);
-      expect(await stock(sand), d('$left'));
-      expect(await sv_(sand), d('${left * 5}'));
-      expect(await bal('2150'), 0);
-      expect(await bal('5100'), d('${int.parse(sold) * 5}'));
-      expect(await sv.accounting.partyBalance('2100', supp, 'USD'), -d('50'));
-      await integrity();
-    });
+    test(
+      'C02: provisional 80, invoice 50, sold $sold before billing',
+      () async {
+        final t = await sv.equipment.addTrip(
+          equipmentId: await trailer(),
+          date: '2026-02-01',
+          kind: 'inbound',
+          productId: sand,
+          qtyActual: d('10'),
+          estUnitCost: d('8'),
+        );
+        expect(await bal('2150'), -d('80'));
+        if (sold != '0') await sell(sand, m3, sold, '20', date: '2026-02-05');
+        await billTrips([t], '10', '5', date: '2026-02-10'); // 50 actual
+        final left = 10 - int.parse(sold);
+        expect(await stock(sand), d('$left'));
+        expect(await sv_(sand), d('${left * 5}'));
+        expect(await bal('2150'), 0);
+        expect(await bal('5100'), d('${int.parse(sold) * 5}'));
+        expect(await sv.accounting.partyBalance('2100', supp, 'USD'), -d('50'));
+        await integrity();
+      },
+    );
   }
 
   // ---- V1.3.1 C03: partial billing in the selection workflow ----
-  test('C03 A08/A09: 30m trip billed 20 then 10; freight once; list updates', () async {
-    final eq = await trailer();
-    final t = await sv.equipment.addTrip(
-      equipmentId: eq,
-      date: '2026-02-01',
-      kind: 'inbound',
-      productId: sand,
-      qtyActual: d('30'),
-      tripCost: d('90'),
-      currency: 'USD',
-      estUnitCost: d('5'),
-    );
-    var l = await sv.equipment.selectableTrips(eq, 'USD', '2026-02-10');
-    expect(l.length, 1);
-    expect(l[0]['qty_remaining'], d('30'));
-    expect(l[0]['freight_rem'], d('90'));
-    await billTrips([t], '20', '5', date: '2026-02-10');
-    l = await sv.equipment.selectableTrips(eq, 'USD', '2026-02-11');
-    expect(l.length, 1, reason: 'partially invoiced trip stays selectable');
-    expect(l[0]['qty_remaining'], d('10'));
-    expect(l[0]['freight_rem'], d('30'));
-    expect(l[0]['gstatus'], 'partial');
-    await billTrips([t], '10', '5', date: '2026-02-11');
-    expect(await stock(sand), d('30'));
-    expect(await bal('2150'), 0);
-    l = await sv.equipment.selectableTrips(eq, 'USD', '2026-02-12');
-    expect(l, isEmpty);
-    expect(
-      EquipmentService.freightFor(d('100'), d('3'), 0, d('1')) +
-          EquipmentService.freightFor(d('100'), d('3'), d('1'), d('1')) +
-          EquipmentService.freightFor(d('100'), d('3'), d('2'), d('1')),
-      d('100'),
-    );
-    await integrity();
-  });
+  test(
+    'C03 A08/A09: 30m trip billed 20 then 10; freight once; list updates',
+    () async {
+      final eq = await trailer();
+      final t = await sv.equipment.addTrip(
+        equipmentId: eq,
+        date: '2026-02-01',
+        kind: 'inbound',
+        productId: sand,
+        qtyActual: d('30'),
+        tripCost: d('90'),
+        currency: 'USD',
+        estUnitCost: d('5'),
+      );
+      var l = await sv.equipment.selectableTrips(eq, 'USD', '2026-02-10');
+      expect(l.length, 1);
+      expect(l[0]['qty_remaining'], d('30'));
+      expect(l[0]['freight_rem'], d('90'));
+      await billTrips([t], '20', '5', date: '2026-02-10');
+      l = await sv.equipment.selectableTrips(eq, 'USD', '2026-02-11');
+      expect(l.length, 1, reason: 'partially invoiced trip stays selectable');
+      expect(l[0]['qty_remaining'], d('10'));
+      expect(l[0]['freight_rem'], d('30'));
+      expect(l[0]['gstatus'], 'partial');
+      await billTrips([t], '10', '5', date: '2026-02-11');
+      expect(await stock(sand), d('30'));
+      expect(await bal('2150'), 0);
+      l = await sv.equipment.selectableTrips(eq, 'USD', '2026-02-12');
+      expect(l, isEmpty);
+      expect(
+        EquipmentService.freightFor(d('100'), d('3'), 0, d('1')) +
+            EquipmentService.freightFor(d('100'), d('3'), d('1'), d('1')) +
+            EquipmentService.freightFor(d('100'), d('3'), d('2'), d('1')),
+        d('100'),
+      );
+      await integrity();
+    },
+  );
 
   // ---- V1.3.1 C04: historical re-costing with returns / interleaved buys ----
-  Future<void> ret(int inv, String q, String price, {String date = '2026-02-06'}) async {
-    final item = (await db.q1('SELECT id FROM invoice_items WHERE invoice_id=?', [inv]))!['id'] as int;
+  Future<void> ret(
+    int inv,
+    String q,
+    String price, {
+    String date = '2026-02-06',
+  }) async {
+    final item =
+        (await db.q1('SELECT id FROM invoice_items WHERE invoice_id=?', [
+              inv,
+            ]))!['id']
+            as int;
     await sv.trading.saveAndPost(
       InvoiceInput(
         docType: 'sale_return',
@@ -305,38 +321,47 @@ void main() {
     );
   }
 
-  test('B02 C04: receive 10@5, sell 10, return 5, bill 80 → stock 5 value 40 net COGS 40', () async {
-    final t = await trip('10', date: '2026-02-01');
-    final si = await sell(sand, m3, '10', '20', date: '2026-02-05');
-    await ret(si, '5', '20');
-    expect(await stock(sand), d('5'));
-    expect(await sv_(sand), d('25'));
-    await billTrips([t], '10', '8', date: '2026-02-10');
-    expect(await stock(sand), d('5'));
-    expect(await sv_(sand), d('40'));
-    expect(await bal('5100'), d('40'));
-    expect(await bal('2150'), 0);
-    await integrity();
-  });
+  test(
+    'B02 C04: receive 10@5, sell 10, return 5, bill 80 → stock 5 value 40 net COGS 40',
+    () async {
+      final t = await trip('10', date: '2026-02-01');
+      final si = await sell(sand, m3, '10', '20', date: '2026-02-05');
+      await ret(si, '5', '20');
+      expect(await stock(sand), d('5'));
+      expect(await sv_(sand), d('25'));
+      await billTrips([t], '10', '8', date: '2026-02-10');
+      expect(await stock(sand), d('5'));
+      expect(await sv_(sand), d('40'));
+      expect(await bal('5100'), d('40'));
+      expect(await bal('2150'), 0);
+      await integrity();
+    },
+  );
 
-  test('B03 C04: interleaved purchase/sales then bill first receipt @8', () async {
-    final t = await trip('10', date: '2026-02-01'); // prov 5
-    await sell(sand, m3, '4', '20', date: '2026-02-02'); // @5 =20
-    await buy(sand, m3, '10', '9', date: '2026-02-03');
-    await sell(sand, m3, '6', '20', date: '2026-02-04');
-    final cogsBefore = await bal('5100');
-    final valBefore = await sv_(sand);
-    await billTrips([t], '10', '8', date: '2026-02-10'); // +30 total
-    // total cost of ownership must be conserved: stock + COGS == purchases
-    final purchases = d('80') + d('90');
-    expect((await sv_(sand)) + (await bal('5100')), purchases);
-    expect(await bal('5100') - cogsBefore + (await sv_(sand) - valBefore), d('30'));
-    expect(await stock(sand), d('10'));
-    // second billing of nothing left: no duplicate adjustment
-    final n = await db.scalarInt('SELECT COUNT(*) FROM cost_adjustments');
-    expect(n, greaterThan(0));
-    await integrity();
-  });
+  test(
+    'B03 C04: interleaved purchase/sales then bill first receipt @8',
+    () async {
+      final t = await trip('10', date: '2026-02-01'); // prov 5
+      await sell(sand, m3, '4', '20', date: '2026-02-02'); // @5 =20
+      await buy(sand, m3, '10', '9', date: '2026-02-03');
+      await sell(sand, m3, '6', '20', date: '2026-02-04');
+      final cogsBefore = await bal('5100');
+      final valBefore = await sv_(sand);
+      await billTrips([t], '10', '8', date: '2026-02-10'); // +30 total
+      // total cost of ownership must be conserved: stock + COGS == purchases
+      final purchases = d('80') + d('90');
+      expect((await sv_(sand)) + (await bal('5100')), purchases);
+      expect(
+        await bal('5100') - cogsBefore + (await sv_(sand) - valBefore),
+        d('30'),
+      );
+      expect(await stock(sand), d('10'));
+      // second billing of nothing left: no duplicate adjustment
+      final n = await db.scalarInt('SELECT COUNT(*) FROM cost_adjustments');
+      expect(n, greaterThan(0));
+      await integrity();
+    },
+  );
 
   test('B04 C04: waste between receipt and billing goes to 5600', () async {
     final t = await trip('10', date: '2026-02-01');
@@ -365,22 +390,30 @@ void main() {
       "SELECT DISTINCT date FROM cost_adjustments WHERE source_type='invoice' AND source_id=?",
       [i],
     );
-    expect(adjDates.every((r) => r['date'] == '2026-02-10' || r['date'] == '2026-02-20'), isTrue);
+    expect(
+      adjDates.every(
+        (r) => r['date'] == '2026-02-10' || r['date'] == '2026-02-20',
+      ),
+      isTrue,
+    );
     expect(await bal('2150'), -d('50'));
     expect(await sv_(sand), d('50'));
     await integrity();
   });
 
-  test('B08 C05: cancel refused when later sales were priced on the re-costed stock', () async {
-    final t = await trip('10', date: '2026-02-01');
-    final i = await billTrips([t], '10', '8', date: '2026-02-10');
-    await sell(sand, m3, '2', '20', date: '2026-02-12');
-    await expectLater(
-      () => sv.trading.cancel(i, 'x', reverseDate: '2026-02-20'),
-      throwsA(isA<AppException>()),
-    );
-    expect(await bal('2150'), 0, reason: 'nothing changed');
-  });
+  test(
+    'B08 C05: cancel refused when later sales were priced on the re-costed stock',
+    () async {
+      final t = await trip('10', date: '2026-02-01');
+      final i = await billTrips([t], '10', '8', date: '2026-02-10');
+      await sell(sand, m3, '2', '20', date: '2026-02-12');
+      await expectLater(
+        () => sv.trading.cancel(i, 'x', reverseDate: '2026-02-20'),
+        throwsA(isA<AppException>()),
+      );
+      expect(await bal('2150'), 0, reason: 'nothing changed');
+    },
+  );
 
   test('B08 C05: sale cancel refused after a later cost adjustment', () async {
     final t = await trip('10', date: '2026-02-01');
@@ -406,32 +439,37 @@ void main() {
     );
   });
 
-  test('E04 C09: legacy zero-cost trip is billed through the safe receipt path', () async {
-    final eq = await trailer();
-    final tid = await db.ins(
-      "INSERT INTO equipment_trips(equipment_id,date,kind,product_id,qty_actual,stock_state,currency_code) VALUES(?,'2026-02-01','inbound',?,?,'received','USD')",
-      [eq, sand, d('10')],
-    );
-    await db.ins(
-      "INSERT INTO inventory_movements(product_id,date,type,qty_base,unit_cost_base,value_base,source_type,source_id,ts) VALUES(?,'2026-02-01','purchase',?,0,0,'trip',?,'x')",
-      [sand, d('10'), tid],
-    );
-    await db.upd(
-      'INSERT INTO stock_balances(product_id,qty,value_base) VALUES(?,?,0) ON CONFLICT(product_id) DO UPDATE SET qty=excluded.qty,value_base=0',
-      [sand, d('10')],
-    );
-    await sv.accounting.setSetting('allow_negative_stock', '1');
-    await sell(sand, m3, '4', '20', date: '2026-02-05'); // legacy cost 0
-    expect(await bal('5100'), 0);
-    await billTrips([tid], '10', '8', date: '2026-02-10');
-    // 80 actual: 4 sold units carry 32, 6 in stock carry 48; qty never doubled
-    expect(await stock(sand), d('6'));
-    expect(await sv_(sand), d('48'));
-    expect(await bal('5100'), d('32'));
-    expect(
-      await db.scalarInt("SELECT COUNT(*) FROM inventory_movements WHERE type='reversal'"),
-      0,
-    );
-    await integrity();
-  });
+  test(
+    'E04 C09: legacy zero-cost trip is billed through the safe receipt path',
+    () async {
+      final eq = await trailer();
+      final tid = await db.ins(
+        "INSERT INTO equipment_trips(equipment_id,date,kind,product_id,qty_actual,stock_state,currency_code) VALUES(?,'2026-02-01','inbound',?,?,'received','USD')",
+        [eq, sand, d('10')],
+      );
+      await db.ins(
+        "INSERT INTO inventory_movements(product_id,date,type,qty_base,unit_cost_base,value_base,source_type,source_id,ts) VALUES(?,'2026-02-01','purchase',?,0,0,'trip',?,'x')",
+        [sand, d('10'), tid],
+      );
+      await db.upd(
+        'INSERT INTO stock_balances(product_id,qty,value_base) VALUES(?,?,0) ON CONFLICT(product_id) DO UPDATE SET qty=excluded.qty,value_base=0',
+        [sand, d('10')],
+      );
+      await sv.accounting.setSetting('allow_negative_stock', '1');
+      await sell(sand, m3, '4', '20', date: '2026-02-05'); // legacy cost 0
+      expect(await bal('5100'), 0);
+      await billTrips([tid], '10', '8', date: '2026-02-10');
+      // 80 actual: 4 sold units carry 32, 6 in stock carry 48; qty never doubled
+      expect(await stock(sand), d('6'));
+      expect(await sv_(sand), d('48'));
+      expect(await bal('5100'), d('32'));
+      expect(
+        await db.scalarInt(
+          "SELECT COUNT(*) FROM inventory_movements WHERE type='reversal'",
+        ),
+        0,
+      );
+      await integrity();
+    },
+  );
 }

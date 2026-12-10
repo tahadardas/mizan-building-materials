@@ -90,42 +90,64 @@ void main() {
     },
   );
 
-  test('E04 C09: V5 database with a zero-cost legacy trip is adopted as a settleable receipt', () async {
-    final dir = await Directory.systemTemp.createTemp('mzv6');
-    final f = File('${dir.path}/m.db');
-    var d = await AppDatabase.open(f);
-    await d.q('SELECT 1');
-    await d.customStatement("INSERT INTO units(name) VALUES('م3')");
-    await d.customStatement("INSERT INTO products(code,name,base_unit_id) VALUES('P1','رمل',1)");
-    await d.customStatement("INSERT INTO equipment(code,name) VALUES('E1','تريلا')");
-    await d.customStatement(
-      "INSERT INTO equipment_trips(equipment_id,date,kind,product_id,qty_actual,stock_state) VALUES(1,'2026-02-02','inbound',1,100000,'received')",
-    );
-    await d.customStatement(
-      "INSERT INTO inventory_movements(product_id,date,type,qty_base,unit_cost_base,value_base,source_type,source_id,ts) VALUES(1,'2026-02-02','purchase',100000,0,0,'trip',1,'x')",
-    );
-    await d.customStatement("INSERT INTO stock_balances(product_id,qty,value_base) VALUES(1,100000,0)");
-    await d.customStatement('ALTER TABLE inventory_movements DROP COLUMN source_item_id');
-    await d.customStatement('ALTER TABLE inventory_movements DROP COLUMN cost_basis');
-    await d.customStatement('ALTER TABLE inventory_movements DROP COLUMN reverses_id');
-    await d.customStatement('PRAGMA user_version = 5');
-    await d.close();
-    d = await AppDatabase.open(f);
-    final gr = await d.q1('SELECT * FROM goods_receipts');
-    expect(gr, isNotNull);
-    expect(gr!['trip_id'], 1);
-    expect(gr['qty_received'], 100000);
-    expect(gr['status'], 'unbilled');
-    // quantity untouched: no reversal / re-entry
-    expect((await d.q1('SELECT COUNT(*) n FROM inventory_movements'))!['n'], 1);
-    final ex = await d.q("SELECT status FROM migration_exceptions WHERE kind='legacy_trip_zero_cost'");
-    expect(ex.every((e) => e['status'] == 'resolved'), isTrue);
-    await d.q('SELECT source_item_id,cost_basis,reverses_id FROM inventory_movements');
-    expect((await d.q('PRAGMA integrity_check')).first.values.first, 'ok');
-    expect(await d.q('PRAGMA foreign_key_check'), isEmpty);
-    await d.close();
-    try {
-      await dir.delete(recursive: true);
-    } catch (_) {}
-  });
+  test(
+    'E04 C09: V5 database with a zero-cost legacy trip is adopted as a settleable receipt',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('mzv6');
+      final f = File('${dir.path}/m.db');
+      var d = await AppDatabase.open(f);
+      await d.q('SELECT 1');
+      await d.customStatement("INSERT INTO units(name) VALUES('م3')");
+      await d.customStatement(
+        "INSERT INTO products(code,name,base_unit_id) VALUES('P1','رمل',1)",
+      );
+      await d.customStatement(
+        "INSERT INTO equipment(code,name) VALUES('E1','تريلا')",
+      );
+      await d.customStatement(
+        "INSERT INTO equipment_trips(equipment_id,date,kind,product_id,qty_actual,stock_state) VALUES(1,'2026-02-02','inbound',1,100000,'received')",
+      );
+      await d.customStatement(
+        "INSERT INTO inventory_movements(product_id,date,type,qty_base,unit_cost_base,value_base,source_type,source_id,ts) VALUES(1,'2026-02-02','purchase',100000,0,0,'trip',1,'x')",
+      );
+      await d.customStatement(
+        "INSERT INTO stock_balances(product_id,qty,value_base) VALUES(1,100000,0)",
+      );
+      await d.customStatement(
+        'ALTER TABLE inventory_movements DROP COLUMN source_item_id',
+      );
+      await d.customStatement(
+        'ALTER TABLE inventory_movements DROP COLUMN cost_basis',
+      );
+      await d.customStatement(
+        'ALTER TABLE inventory_movements DROP COLUMN reverses_id',
+      );
+      await d.customStatement('PRAGMA user_version = 5');
+      await d.close();
+      d = await AppDatabase.open(f);
+      final gr = await d.q1('SELECT * FROM goods_receipts');
+      expect(gr, isNotNull);
+      expect(gr!['trip_id'], 1);
+      expect(gr['qty_received'], 100000);
+      expect(gr['status'], 'unbilled');
+      // quantity untouched: no reversal / re-entry
+      expect(
+        (await d.q1('SELECT COUNT(*) n FROM inventory_movements'))!['n'],
+        1,
+      );
+      final ex = await d.q(
+        "SELECT status FROM migration_exceptions WHERE kind='legacy_trip_zero_cost'",
+      );
+      expect(ex.every((e) => e['status'] == 'resolved'), isTrue);
+      await d.q(
+        'SELECT source_item_id,cost_basis,reverses_id FROM inventory_movements',
+      );
+      expect((await d.q('PRAGMA integrity_check')).first.values.first, 'ok');
+      expect(await d.q('PRAGMA foreign_key_check'), isEmpty);
+      await d.close();
+      try {
+        await dir.delete(recursive: true);
+      } catch (_) {}
+    },
+  );
 }

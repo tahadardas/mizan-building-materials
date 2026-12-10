@@ -518,6 +518,22 @@ class _S extends ConsumerState<InvoiceDialog> {
     );
   }
 
+  /// A negative sale of a product with no cost history needs an authorised
+  /// estimate: ask once, remember it for the line and retry (the failed attempt
+  /// was rolled back as a whole).
+  Future<void> _withEstimate(Future<void> Function() f) async {
+    while (true) {
+      try {
+        await f();
+        return;
+      } on NeedEstimatedCost catch (e) {
+        final v = await _askEstimate(e);
+        if (v == null) throw AppException('لم تُحدَّد التكلفة التقديرية');
+        est[e.productId] = v;
+      }
+    }
+  }
+
   Future<String?> _askReason() async {
     final c = TextEditingController();
     final r = await showDialog<String>(
@@ -551,7 +567,7 @@ class _S extends ConsumerState<InvoiceDialog> {
     int? id;
     final ok = await guard(
       context,
-      () async {
+      () => _withEstimate(() async {
         final inp = _input();
         if (widget.editId != null && widget.correct) {
           final why = await _askReason();
@@ -564,7 +580,7 @@ class _S extends ConsumerState<InvoiceDialog> {
               ? await sv.trading.saveAndPost(inp)
               : await sv.trading.saveDraft(inp);
         }
-      },
+      }),
       ok: widget.correct
           ? 'تم تصحيح المستند'
           : (post ? 'تم ترحيل المستند' : 'تم حفظ المسودة'),

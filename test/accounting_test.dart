@@ -18,6 +18,7 @@ void main() {
   setUp(setup);
   tearDown(() => db.close());
 
+  // ignore: unused_element
   Future<void> exch({
     required String syp,
     required String rate,
@@ -362,112 +363,137 @@ void main() {
           ))!['b']
           as int;
 
-  test('C01/C14 C06: full SYP box spent at a lower rate → book 0, fx loss 20', () async {
-    await sv.treasury.create(
-      VoucherInput(
-        type: 'capital',
-        date: '2026-02-01',
-        cashboxId: sypBox,
-        amount: d('1000000'),
-        rate: Fx.parse('0.0001', Fx.rScale),
-      ),
-    );
-    expect(await acct('1010'), d('100') + d('10000'));
-    await sv.treasury.create(
-      VoucherInput(
-        type: 'drawing',
-        date: '2026-02-05',
-        cashboxId: sypBox,
-        amount: d('1000000'),
-        rate: Fx.parse('0.00008', Fx.rScale),
-      ),
-    );
-    expect(await cash(sypBox), 0);
-    final book = await db.q1(
-      "SELECT COALESCE(SUM(l.debit_base-l.credit_base),0) b FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.code='1010' AND l.cashbox_id=?",
-      [sypBox],
-    );
-    expect(book!['b'], 0, reason: 'no book value may remain in an empty box');
-    expect(await acct('5500'), d('20'));
-    await expectBalanced();
-  });
-
-  test('C02 C06: spending more than the box holds is refused (also with override)', () async {
-    await sv.treasury.create(
-      VoucherInput(
-        type: 'capital',
-        date: '2026-02-01',
-        cashboxId: sypBox,
-        amount: d('1000'),
-        rate: Fx.parse('0.0001', Fx.rScale),
-      ),
-    );
-    await expectLater(
-      () => sv.treasury.create(
+  test(
+    'C01/C14 C06: full SYP box spent at a lower rate → book 0, fx loss 20',
+    () async {
+      await sv.treasury.create(
         VoucherInput(
-          type: 'drawing',
-          date: '2026-02-02',
+          type: 'capital',
+          date: '2026-02-01',
           cashboxId: sypBox,
-          amount: d('1001'),
+          amount: d('1000000'),
           rate: Fx.parse('0.0001', Fx.rScale),
         ),
-      ),
-      throwsA(isA<AppException>()),
-    );
-    // back-dated payment must not overdraw the box as of that date
-    await expectLater(
-      () => sv.treasury.create(
+      );
+      expect(await acct('1010'), d('100') + d('10000'));
+      await sv.treasury.create(
         VoucherInput(
           type: 'drawing',
-          date: '2026-01-15',
+          date: '2026-02-05',
           cashboxId: sypBox,
-          amount: d('10'),
+          amount: d('1000000'),
+          rate: Fx.parse('0.00008', Fx.rScale),
+        ),
+      );
+      expect(await cash(sypBox), 0);
+      final book = await db.q1(
+        "SELECT COALESCE(SUM(l.debit_base-l.credit_base),0) b FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.code='1010' AND l.cashbox_id=?",
+        [sypBox],
+      );
+      expect(book!['b'], 0, reason: 'no book value may remain in an empty box');
+      expect(await acct('5500'), d('20'));
+      await expectBalanced();
+    },
+  );
+
+  test(
+    'C02 C06: spending more than the box holds is refused (also with override)',
+    () async {
+      await sv.treasury.create(
+        VoucherInput(
+          type: 'capital',
+          date: '2026-02-01',
+          cashboxId: sypBox,
+          amount: d('1000'),
           rate: Fx.parse('0.0001', Fx.rScale),
         ),
-      ),
-      throwsA(isA<AppException>()),
-    );
-    expect(await cash(sypBox), d('1000'));
-  });
+      );
+      await expectLater(
+        () => sv.treasury.create(
+          VoucherInput(
+            type: 'drawing',
+            date: '2026-02-02',
+            cashboxId: sypBox,
+            amount: d('1001'),
+            rate: Fx.parse('0.0001', Fx.rScale),
+          ),
+        ),
+        throwsA(isA<AppException>()),
+      );
+      // back-dated payment must not overdraw the box as of that date
+      await expectLater(
+        () => sv.treasury.create(
+          VoucherInput(
+            type: 'drawing',
+            date: '2026-01-15',
+            cashboxId: sypBox,
+            amount: d('10'),
+            rate: Fx.parse('0.0001', Fx.rScale),
+          ),
+        ),
+        throwsA(isA<AppException>()),
+      );
+      expect(await cash(sypBox), d('1000'));
+    },
+  );
 
-  test('D05/D09 C08: sales report ties to the ledger and survives a later cancellation', () async {
-    await sv.trading.saveAndPost(purchase(sand, m3, '100', '8', paid: '800'));
-    final s1 = await sv.trading.saveAndPost(
-      InvoiceInput(
-        docType: 'sale',
-        date: '2026-02-05',
-        currency: 'USD',
-        cashboxId: usdBox,
-        paid: d('108'),
-        discount: d('12'),
-        items: [ItemInput(productId: sand, unitId: m3, qty: d('10'), unitPrice: d('12'))],
-      ),
-    );
-    final def = reportDefs.firstWhere((r) => r.id == 'sales_monthly');
-    RData res = await def.build(sv, RParams(from: '2026-02-01', to: '2026-02-28'));
-    expect(res.totals!.last, fmtMoney(d('108'), null));
-    // ledger: revenue 4100 (credit) equals the net sales in the report
-    expect(await acct('4100'), -d('108'));
-    // cancel in March: February still shows the invoice, March shows the reversal
-    await sv.trading.cancel(s1, 'x', reverseDate: '2026-03-10');
-    res = await def.build(sv, RParams(from: '2026-02-01', to: '2026-02-28'));
-    expect(res.totals!.last, fmtMoney(d('108'), null));
-    res = await def.build(sv, RParams(from: '2026-03-01', to: '2026-03-31'));
-    expect(res.totals!.last, fmtMoney(-d('108'), null));
-    final all = await def.build(sv, RParams(from: '2026-02-01', to: '2026-03-31'));
-    expect(all.rows, isEmpty);
-    expect(await acct('4100'), 0);
-  });
+  test(
+    'D05/D09 C08: sales report ties to the ledger and survives a later cancellation',
+    () async {
+      await sv.trading.saveAndPost(purchase(sand, m3, '100', '8', paid: '800'));
+      final s1 = await sv.trading.saveAndPost(
+        InvoiceInput(
+          docType: 'sale',
+          date: '2026-02-05',
+          currency: 'USD',
+          cashboxId: usdBox,
+          paid: d('108'),
+          discount: d('12'),
+          items: [
+            ItemInput(
+              productId: sand,
+              unitId: m3,
+              qty: d('10'),
+              unitPrice: d('12'),
+            ),
+          ],
+        ),
+      );
+      final def = reportDefs.firstWhere((r) => r.id == 'sales_monthly');
+      RData res = await def.build(
+        sv,
+        RParams(from: '2026-02-01', to: '2026-02-28'),
+      );
+      expect(res.totals!.last, fmtMoney(d('108'), null));
+      // ledger: revenue 4100 (credit) equals the net sales in the report
+      expect(await acct('4100'), -d('108'));
+      // cancel in March: February still shows the invoice, March shows the reversal
+      await sv.trading.cancel(s1, 'x', reverseDate: '2026-03-10');
+      res = await def.build(sv, RParams(from: '2026-02-01', to: '2026-02-28'));
+      expect(res.totals!.last, fmtMoney(d('108'), null));
+      res = await def.build(sv, RParams(from: '2026-03-01', to: '2026-03-31'));
+      expect(res.totals!.last, fmtMoney(-d('108'), null));
+      final all = await def.build(
+        sv,
+        RParams(from: '2026-02-01', to: '2026-03-31'),
+      );
+      expect(all.rows, isEmpty);
+      expect(await acct('4100'), 0);
+    },
+  );
 
-  test('C09 period close: negative stock without a layer is a hard stop', () async {
-    await db.upd(
-      'INSERT INTO stock_balances(product_id,qty,value_base) VALUES(?,?,0) ON CONFLICT(product_id) DO UPDATE SET qty=excluded.qty',
-      [sand, -d('3')],
-    );
-    await expectLater(
-      () => sv.accounting.closePeriod('2026-03-01'),
-      throwsA(isA<AppException>()),
-    );
-    expect(await sv.accounting.setting('closed_through'), '');
-  });
+  test(
+    'C09 period close: negative stock without a layer is a hard stop',
+    () async {
+      await db.upd(
+        'INSERT INTO stock_balances(product_id,qty,value_base) VALUES(?,?,0) ON CONFLICT(product_id) DO UPDATE SET qty=excluded.qty',
+        [sand, -d('3')],
+      );
+      await expectLater(
+        () => sv.accounting.closePeriod('2026-03-01'),
+        throwsA(isA<AppException>()),
+      );
+      expect(await sv.accounting.setting('closed_through'), '');
+    },
+  );
 }
