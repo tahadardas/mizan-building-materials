@@ -706,4 +706,19 @@ void main() {
       expect(await status(), 'مؤكدة');
     },
   );
+
+  test('the return preview equals what posting records', () async {
+    await buy(sand, m3, '10', '5');
+    await sell(sand, m3, '3', '10', date: '2026-02-02');
+    final inv = await id('SELECT MAX(id) FROM invoices');
+    final item = await id('SELECT MAX(id) FROM invoice_items');
+    for (final q in ['1', '2']) {
+      final p = await sv.trading.returnPreview(item, d(q), 2);
+      await ret(inv, q, '10', date: '2026-02-03');
+      final r = (await db.q1(
+        'SELECT line_total, alloc_discount FROM invoice_items ORDER BY id DESC',
+      ))!;
+      expect((p.lt, p.disc), (r['line_total'], r['alloc_discount']));
+    }
+  });
 }

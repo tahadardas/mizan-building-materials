@@ -956,6 +956,30 @@ class TradingService {
   }
 
   /// Sums of what earlier POSTED returns already took from an original item.
+  /// What a return of [qty] (in the original line's unit) will post for that
+  /// line: the same share rules as posting, over what was already returned.
+  Future<({int lt, int disc})> returnPreview(
+    int originalItemId,
+    int qty,
+    int decimals,
+  ) async {
+    final oi = await db.q1('SELECT * FROM invoice_items WHERE id=?', [
+      originalItemId,
+    ]);
+    if (oi == null || qty <= 0) return (lt: 0, disc: 0);
+    final qb = InventoryService.convert(qty, oi['factor'] as int);
+    final p = await _priorReturns(originalItemId);
+    final sh = _returnShare(
+      oi,
+      qb,
+      p.qty,
+      p.disc,
+      p.lt,
+      Fx.roundMoney(Fx.lineTotal(qty, oi['unit_price'] as int), decimals),
+    );
+    return (lt: sh.lt, disc: sh.disc);
+  }
+
   Future<({int qty, int disc, int lt})> _priorReturns(int origItemId) async {
     final r = await db.q1(
       "SELECT COALESCE(SUM(ii.qty_base),0) q, COALESCE(SUM(ii.alloc_discount),0) d, COALESCE(SUM(ii.line_total),0) l FROM invoice_items ii JOIN invoices v ON v.id=ii.invoice_id WHERE ii.original_item_id=? AND v.status='posted'",

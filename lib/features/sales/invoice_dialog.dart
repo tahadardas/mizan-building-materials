@@ -15,6 +15,7 @@ import '../../core/printing/export_service.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 import 'invoice_doc.dart';
+import '../../core/accounting/invoice_calc.dart';
 
 /// New invoice form (sale / purchase / returns). Existing documents open in view mode.
 Future<bool?> showInvoiceDialog(
@@ -71,7 +72,25 @@ class _Line {
   int? maxQty;
   final TextEditingController qty, price;
   List<Opt> units = [];
-  String stock = '';
+  Map<int, int> factors = {};
+  int? stockBase;
+  String baseUnit = '';
+  ({int lt, int disc})? ret; // what a return line will post
+  final focus = FocusNode();
+
+  void dispose() {
+    focus.dispose();
+    qty.dispose();
+    price.dispose();
+  }
+}
+
+class _LineMark extends StatelessWidget {
+  const _LineMark(this.index, {super.key, required this.child});
+  final int index;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => child;
 }
 
 class InvoiceDialog extends ConsumerStatefulWidget {
@@ -94,6 +113,14 @@ class InvoiceDialog extends ConsumerStatefulWidget {
 }
 
 class _S extends ConsumerState<InvoiceDialog> {
+  @override
+  void dispose() {
+    for (final l in lines) {
+      l.dispose();
+    }
+    super.dispose();
+  }
+
   final date = TextEditingController(text: today()),
       rate = TextEditingController(text: '1'),
       suppRef = TextEditingController(),
@@ -168,10 +195,165 @@ class _S extends ConsumerState<InvoiceDialog> {
       await _loadForEdit(srcId, copy: widget.editId == null);
     await _onCur(cur, keepRate: srcId != null);
     if (!isReturn && lines.isEmpty) lines.add(_Line());
+    if (widget.correct && widget.editId != null) {
+      for (final r in await db.q(
+        'SELECT product_id, SUM(qty_base) q FROM invoice_items WHERE invoice_id=? GROUP BY product_id',
+        [widget.editId],
+      )) {
+        originalQty[r['product_id'] as int] = r['q'] as int;
+      }
+    }
+    for (final l in lines) {
+      await _loadStock(l);
+    }
+    await _loadParty();
+    _clean = _snapshot();
     if (mounted) setState(() => loading = false);
+    // a new invoice starts in its first field (autofocus loses to the dialog's
+    // own key scope, which grabbed it while loading)
+    if (srcId == null && !isReturn) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && lines.isNotEmpty) lines.first.focus.requestFocus();
+      });
+    }
   }
 
   List<Opt> carriers = [];
+
+  /// Base quantities of the posted document being corrected, per product.
+  final originalQty = <int, int>{};
+
+  /// The party's balances before this document.
+  int receivable = 0, payable = 0;
+
+  /// The form as loaded, to ask before throwing away typed work.
+  String _clean = '';
+
+  Future<void> _loadStock(_Line l) async {
+    final pid = l.productId;
+    if (pid == null) return;
+    final sv = ref.read(servicesProvider);
+    l.factors = {
+      for (final r in await sv.db.q(
+        'SELECT unit_id, factor FROM product_units WHERE product_id=?',
+        [pid],
+      ))
+        r['unit_id'] as int: r['factor'] as int,
+    };
+    l.stockBase = (await sv.inventory.balance(pid)).qty;
+    final u = await sv.db.q1(
+      'SELECT u.name FROM products p JOIN units u ON u.id=p.base_unit_id WHERE p.id=?',
+      [pid],
+    );
+    l.baseUnit = '${u?['name'] ?? ''}';
+  }
+
+  Future<void> _loadParty() async {
+    var r = 0, p = 0;
+    final cid = contactId;
+    if (cid != null) {
+      for (final row in await ref.read(servicesProvider).db.q(
+        "SELECT a.code, SUM(l.debit_orig-l.credit_orig) v FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE l.contact_id=? AND l.currency_code=? AND a.code IN ('1200','2100') AND NOT (e.source_type='invoice' AND e.source_id=?) GROUP BY a.code",
+        [cid, cur, widget.correct ? widget.editId : -1],
+      )) {
+        if (row['code'] == '1200') r = row['v'] as int;
+        if (row['code'] == '2100') p = -(row['v'] as int);
+      }
+    }
+    if (mounted) {
+      setState(() {
+        receivable = r;
+        payable = p;
+      });
+    }
+  }
+
+  int _qtyBase(_Line l) {
+    final f = l.factors[l.unitId];
+    return f == null ? 0 : InventoryService.convert(qtyOf(l.qty), f);
+  }
+
+  /// "متوفر → المتوقع" of the line's product, over all its lines.
+  (String, bool)? _stockNote(_Line l) {
+    final now = l.stockBase;
+    if (now == null || l.productId == null) return null;
+    final after = expectedStock(
+      docType: widget.docType,
+      current: now,
+      original: originalQty[l.productId] ?? 0,
+      lineQtyBase: [
+        for (final x in lines)
+          if (x.productId == l.productId) _qtyBase(x),
+      ],
+    );
+    return (
+      'المتوفر ${Fx.qty(now)} ← المتوقع بعد الحفظ ${Fx.qty(after)} ${l.baseUnit}'
+          '${after < 0 ? ' (سالب)' : ''}',
+      after < 0,
+    );
+  }
+
+  Future<void> _previewReturn(_Line l) async {
+    if (!isReturn || l.originalItemId == null) return;
+    try {
+      l.ret = await ref
+          .read(servicesProvider)
+          .trading
+          .returnPreview(l.originalItemId!, qtyOf(l.qty), dec);
+    } catch (_) {
+      l.ret = null; // over the returnable quantity: posting will say so
+    }
+    if (mounted) setState(() {});
+  }
+
+  String _snapshot() => [
+    contactId,
+    discount.text,
+    transport.text,
+    paid.text,
+    notes.text,
+    suppRef.text,
+    for (final l in lines)
+      '${l.productId}:${l.unitId}:${l.qty.text}:${l.price.text}',
+  ].join('|');
+
+  Future<void> _close() async {
+    if (loading || _snapshot() == _clean) {
+      Navigator.pop(context);
+      return;
+    }
+    final leave = await confirm(
+      context,
+      'توجد تعديلات غير محفوظة. هل تريد إغلاق الفاتورة وتجاهلها؟',
+    );
+    if (leave && mounted) Navigator.pop(context);
+  }
+
+  void _addLine() {
+    // never pile up empty lines
+    if (lines.isNotEmpty && lines.last.productId == null) {
+      lines.last.focus.requestFocus();
+      return;
+    }
+    final l = _Line();
+    setState(() => lines.add(l));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) l.focus.requestFocus();
+    });
+  }
+
+  void _removeLine(int i) {
+    if (isReturn || lines.length < 2) return;
+    final l = lines.removeAt(i);
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) => l.dispose());
+  }
+
+  void _removeFocusedLine() {
+    final f = FocusManager.instance.primaryFocus?.context;
+    final i = f?.findAncestorWidgetOfExactType<_LineMark>()?.index;
+    if (i != null && i < lines.length) _removeLine(i);
+  }
 
   /// Historical FX: when the date changes, use the rate in force that day.
   Future<void> _onDate() async {
@@ -405,6 +587,7 @@ class _S extends ConsumerState<InvoiceDialog> {
       boxId = bs.isEmpty ? null : bs.first.id as int;
     }
     if (mounted) setState(() {});
+    if (!loading) await _loadParty();
   }
 
   Future<void> _onProduct(_Line l, Opt? o) async {
@@ -428,12 +611,7 @@ class _S extends ConsumerState<InvoiceDialog> {
               as int;
     }
     await _refreshPrice(l);
-    final b = await ref.read(servicesProvider).inventory.balance(l.productId!);
-    final bu = await db.q1(
-      'SELECT u.name FROM products p JOIN units u ON u.id=p.base_unit_id WHERE p.id=?',
-      [l.productId],
-    );
-    l.stock = 'المتوفر: ${Fx.qty(b.qty)} ${bu?['name'] ?? ''}';
+    await _loadStock(l);
     if (mounted) setState(() {});
   }
 
@@ -452,18 +630,11 @@ class _S extends ConsumerState<InvoiceDialog> {
   }
 
   int _lineTotal(_Line l) =>
+      l.ret?.lt ??
       Fx.roundMoney(Fx.lineTotal(qtyOf(l.qty), moneyOf(l.price)), dec);
   int get subtotal => lines.fold(0, (a, l) => a + _lineTotal(l));
   int get discountV {
-    if (isReturn && original != null) {
-      final os = original!['subtotal'] as int;
-      return os == 0
-          ? 0
-          : Fx.roundMoney(
-              Fx.mulDiv(original!['discount'] as int, subtotal, os),
-              dec,
-            );
-    }
+    if (isReturn) return lines.fold(0, (a, l) => a + (l.ret?.disc ?? 0));
     return moneyOf(discount);
   }
 
@@ -728,109 +899,234 @@ class _S extends ConsumerState<InvoiceDialog> {
     setState(() {});
   }
 
+  /// Always visible under the lines: what will be posted and where the party
+  /// stands before and after it.
+  Widget _totalsBar() {
+    final filled = lines.where((l) => qtyOf(l.qty) > 0).toList();
+    final perUnit = <String, int>{};
+    for (final l in filled) {
+      final u = l.units.where((o) => o.id == l.unitId).firstOrNull?.label;
+      if (u != null) perUnit[u] = (perUnit[u] ?? 0) + qtyOf(l.qty);
+    }
+    Widget item(String label, String value, {bool big = false, Color? color}) =>
+        Text.rich(
+          TextSpan(
+            text: '$label: ',
+            style: const TextStyle(color: C.muted, fontSize: 13),
+            children: [
+              TextSpan(
+                // isolated so a minus sign stays on its number
+                text: '\u2068$value\u2069',
+                style: TextStyle(
+                  color: color ?? C.text,
+                  fontSize: big ? 18 : 14,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        );
+    final shipping = widget.docType == 'sale' && transportMode == 'separate';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      color: C.bg,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 18,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              item('البنود', '${filled.length}'),
+              for (final e in perUnit.entries) item(e.key, Fx.qty(e.value)),
+              item('المجموع', fmtMoney(subtotal, cur)),
+              item('الخصم', fmtMoney(discountV, cur)),
+              if (shipping) item('النقل', fmtMoney(transportV, cur)),
+              item(
+                'الإجمالي',
+                '${fmtMoney(total, cur)} $cur',
+                big: true,
+                color: C.primary,
+              ),
+              item('المدفوع', fmtMoney(moneyOf(paid), cur)),
+              item(
+                'المتبقي',
+                fmtMoney(remaining, cur),
+                color: remaining > 0 ? C.danger : C.success,
+              ),
+            ],
+          ),
+          if (contactId != null) _partyLine(),
+        ],
+      ),
+    );
+  }
+
+  Widget _partyLine() {
+    final sales = widget.docType.startsWith('sale');
+    final delta = isReturn ? -remaining : remaining;
+    final r = receivable + (sales ? delta : 0);
+    final p = payable + (sales ? 0 : delta);
+    // each account keeps its own side; they are never netted silently
+    String side(int v, {required bool ours}) => v == 0
+        ? 'لا يوجد رصيد'
+        : '${fmtMoney(v.abs(), cur)} ${(v > 0) == ours ? 'لنا' : 'علينا'}';
+    return Text(
+      [
+        if (sales || receivable != 0)
+          'كزبون: السابق ${side(receivable, ours: true)} ← المتوقع ${side(r, ours: true)}',
+        if (!sales || payable != 0)
+          'كمورد: السابق ${side(payable, ours: false)} ← المتوقع ${side(p, ours: false)}',
+        'العملة $cur',
+      ].join('   •   '),
+      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+    );
+  }
+
   Widget _lineRow(int i) {
     final l = lines[i];
     final pname =
         products.where((p) => p.id == l.productId).firstOrNull?.label ?? '';
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 26,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text('${i + 1}'),
-            ),
-          ),
-          Expanded(
-            flex: 4,
-            child: isReturn
-                ? Padding(
+    final note = isReturn ? null : _stockNote(l);
+    return _LineMark(
+      i,
+      key: ObjectKey(l),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 26,
+                  child: Padding(
                     padding: const EdgeInsets.only(top: 12),
-                    child: Text(pname),
-                  )
-                : Picker(
-                    label: 'المادة',
-                    options: products,
-                    value: l.productId,
-                    autofocus: i == 0 && lines.length == 1,
-                    onChanged: (o) => _onProduct(l, o),
+                    child: Text('${i + 1}'),
                   ),
-          ),
-          gap(6),
-          SizedBox(
-            width: 120,
-            child: isReturn
-                ? Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(l.units.firstOrNull?.label ?? ''),
-                  )
-                : DD(
-                    label: 'الوحدة',
-                    options: l.units,
-                    value: l.unitId,
-                    onChanged: (v) async {
-                      l.unitId = v as int?;
-                      await _refreshPrice(l);
+                ),
+                Expanded(
+                  flex: 4,
+                  child: isReturn
+                      ? Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text(pname),
+                        )
+                      : Picker(
+                          label: 'المادة',
+                          options: products,
+                          value: l.productId,
+                          autofocus: i == 0 && lines.length == 1,
+                          focusNode: l.focus,
+                          onChanged: (o) => _onProduct(l, o),
+                        ),
+                ),
+                gap(6),
+                SizedBox(
+                  width: 120,
+                  child: isReturn
+                      ? Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text(l.units.firstOrNull?.label ?? ''),
+                        )
+                      : DD(
+                          label: 'الوحدة',
+                          options: l.units,
+                          value: l.unitId,
+                          onChanged: (v) async {
+                            l.unitId = v as int?;
+                            await _refreshPrice(l);
+                            setState(() {});
+                          },
+                        ),
+                ),
+                gap(6),
+                SizedBox(
+                  width: 110,
+                  child: TF(
+                    l.qty,
+                    isReturn ? 'الكمية (≤${Fx.qty(l.maxQty ?? 0)})' : 'الكمية',
+                    num: true,
+                    onChanged: (_) {
                       setState(() {});
+                      _previewReturn(l);
                     },
                   ),
-          ),
-          gap(6),
-          SizedBox(
-            width: 110,
-            child: TF(
-              l.qty,
-              isReturn ? 'الكمية (≤${Fx.qty(l.maxQty ?? 0)})' : 'الكمية',
-              num: true,
-              onChanged: (_) => setState(() {}),
+                ),
+                gap(6),
+                SizedBox(
+                  width: 110,
+                  child: TF(
+                    l.price,
+                    'السعر',
+                    num: true,
+                    readOnly: isReturn,
+                    onChanged: (_) => setState(() {}),
+                    // Enter on a complete line goes to the next line's product
+                    onSubmit: () {
+                      if (isReturn ||
+                          l.productId == null ||
+                          qtyOf(l.qty) <= 0) {
+                        FocusScope.of(context).nextFocus();
+                      } else if (i == lines.length - 1) {
+                        _addLine();
+                      } else {
+                        lines[i + 1].focus.requestFocus();
+                      }
+                    },
+                  ),
+                ),
+                gap(6),
+                SizedBox(
+                  width: 110,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text(
+                        fmtMoney(_lineTotal(l), cur),
+                        textAlign: TextAlign.end,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 36,
+                  child: isReturn
+                      ? null
+                      : ExcludeFocus(
+                          child: IconButton(
+                            tooltip: 'حذف البند (Ctrl+Delete)',
+                            onPressed: lines.length > 1
+                                ? () => _removeLine(i)
+                                : null,
+                            icon: const Icon(
+                              Icons.close,
+                              size: 18,
+                              color: C.danger,
+                            ),
+                          ),
+                        ),
+                ),
+              ],
             ),
-          ),
-          gap(6),
-          SizedBox(
-            width: 110,
-            child: TF(
-              l.price,
-              'السعر',
-              num: true,
-              readOnly: isReturn,
-              onChanged: (_) => setState(() {}),
-              onSubmit: () {
-                if (!isReturn && i == lines.length - 1 && qtyOf(l.qty) > 0)
-                  setState(() => lines.add(_Line()));
-                FocusScope.of(context).nextFocus();
-              },
-            ),
-          ),
-          gap(6),
-          SizedBox(
-            width: 110,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Directionality(
-                textDirection: TextDirection.ltr,
+            if (note != null)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 26, top: 2),
                 child: Text(
-                  fmtMoney(_lineTotal(l), cur),
-                  textAlign: TextAlign.end,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+                  note.$1,
+                  style: TextStyle(
+                    color: note.$2 ? C.danger : C.muted,
+                    fontSize: 12,
+                    fontWeight: note.$2 ? FontWeight.w700 : null,
+                  ),
                 ),
               ),
-            ),
-          ),
-          SizedBox(
-            width: 36,
-            child: isReturn
-                ? null
-                : IconButton(
-                    onPressed: lines.length > 1
-                        ? () => setState(() => lines.removeAt(i))
-                        : null,
-                    icon: const Icon(Icons.close, size: 18, color: C.danger),
-                  ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -847,8 +1143,11 @@ class _S extends ConsumerState<InvoiceDialog> {
             _save(),
         const SingleActivator(LogicalKeyboardKey.keyP, control: true): () =>
             _save(print: true),
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            Navigator.pop(context),
+        const SingleActivator(LogicalKeyboardKey.escape): _close,
+        if (!isReturn)
+          const SingleActivator(LogicalKeyboardKey.insert): _addLine,
+        const SingleActivator(LogicalKeyboardKey.delete, control: true):
+            _removeFocusedLine,
       },
       child: Dialog(
         insetPadding: const EdgeInsets.all(16),
@@ -928,6 +1227,7 @@ class _S extends ConsumerState<InvoiceDialog> {
                                     value: contactId,
                                     onChanged: (o) {
                                       setState(() => contactId = o?.id as int?);
+                                      _loadParty();
                                       // The invoice follows the account's currency.
                                       final c = o?.extra as String?;
                                       if (c != null &&
@@ -991,23 +1291,9 @@ class _S extends ConsumerState<InvoiceDialog> {
                                 _lineRow(i),
                               if (!isReturn)
                                 TextButton.icon(
-                                  onPressed: () =>
-                                      setState(() => lines.add(_Line())),
+                                  onPressed: _addLine,
                                   icon: const Icon(Icons.add),
-                                  label: const Text('إضافة بند'),
-                                ),
-                              for (final l
-                                  in lines
-                                      .where(
-                                        (l) => l.stock.isNotEmpty && !isReturn,
-                                      )
-                                      .take(3))
-                                Text(
-                                  '${products.where((p) => p.id == l.productId).firstOrNull?.label.split('  ').first}: ${l.stock}',
-                                  style: const TextStyle(
-                                    color: C.muted,
-                                    fontSize: 12,
-                                  ),
+                                  label: const Text('إضافة بند (Insert)'),
                                 ),
                             ],
                           ),
@@ -1160,30 +1446,10 @@ class _S extends ConsumerState<InvoiceDialog> {
                           ),
                           gap(),
                           Expanded(child: TF(notes, 'ملاحظات')),
-                          gap(16),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(
-                                'الإجمالي: ${fmtMoney(total, cur)} $cur',
-                                style: const TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w800,
-                                  color: C.primary,
-                                ),
-                              ),
-                              Text(
-                                'المتبقي: ${fmtMoney(remaining, cur)}',
-                                style: TextStyle(
-                                  color: remaining > 0 ? C.danger : C.success,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              if (isSale && canCost) const SizedBox.shrink(),
-                            ],
-                          ),
                         ],
                       ),
+                      gap(8),
+                      _totalsBar(),
                       gap(8),
                       Wrap(
                         spacing: 10,
@@ -1204,7 +1470,7 @@ class _S extends ConsumerState<InvoiceDialog> {
                             child: const Text('حفظ كمسودة'),
                           ),
                           OutlinedButton(
-                            onPressed: () => Navigator.pop(context),
+                            onPressed: _close,
                             child: const Text('إغلاق (Esc)'),
                           ),
                         ],

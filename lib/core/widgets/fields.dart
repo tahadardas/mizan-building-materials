@@ -73,7 +73,23 @@ class TF extends StatelessWidget {
   final FocusNode? focusNode;
 
   @override
-  Widget build(BuildContext context) => TextField(
+  Widget build(BuildContext context) => num && !readOnly
+      ? Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onFocusChange: (has) {
+            if (has && !HardwareKeyboard.instance.physicalKeysPressed.isEmpty) {
+              ctl.selection = TextSelection(
+                baseOffset: 0,
+                extentOffset: ctl.text.length,
+              );
+            }
+          },
+          child: _field(context),
+        )
+      : _field(context);
+
+  Widget _field(BuildContext context) => TextField(
     controller: ctl,
     focusNode: focusNode,
     readOnly: readOnly,
@@ -239,7 +255,9 @@ class Picker extends StatefulWidget {
     this.value,
     required this.onChanged,
     this.autofocus = false,
+    this.focusNode,
   });
+  final FocusNode? focusNode;
   final String label;
   final List<Opt> options;
   final Object? value;
@@ -259,7 +277,7 @@ class _PickerState extends State<Picker> {
   void initState() {
     super.initState();
     _c = TextEditingController();
-    _f = FocusNode();
+    _f = widget.focusNode ?? FocusNode();
     _sync();
   }
 
@@ -278,7 +296,7 @@ class _PickerState extends State<Picker> {
   @override
   void dispose() {
     _c.dispose();
-    _f.dispose();
+    if (widget.focusNode == null) _f.dispose();
     super.dispose();
   }
 
