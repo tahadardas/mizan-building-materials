@@ -138,13 +138,14 @@ class AccountingService {
     })
   >
   openBalances(String through) async {
+    // from the dated movement ledger, never from today's layer/receipt status
     final n = await db.q1(
-      "SELECT COUNT(DISTINCT product_id) p, COALESCE(SUM(remaining_negative_qty),0) q, COALESCE(SUM(remaining_provisional_cost),0) c FROM negative_stock_layers WHERE status IN ('open','partial') AND sale_date<=?",
+      'SELECT COUNT(*) p, COALESCE(-SUM(q),0) q, COALESCE(-SUM(v),0) c FROM (SELECT product_id, SUM(qty_base) q, SUM(value_base) v FROM inventory_movements WHERE date<=? GROUP BY product_id HAVING q<0)',
       [through],
     );
     final u = await db.q1(
-      "SELECT COUNT(*) n, COALESCE(SUM(remaining_unbilled_cost),0) v FROM goods_receipts WHERE status IN ('unbilled','partial') AND receipt_date<=?",
-      [through],
+      'SELECT COUNT(*) n, COALESCE(SUM(v),0) v FROM ($_receiptsAsOf) WHERE q>0',
+      List.filled(5, through),
     );
     return (
       negProducts: n!['p'] as int,
@@ -153,6 +154,39 @@ class AccountingService {
       unbilled: u!['n'] as int,
       unbilledValue: u['v'] as int,
     );
+  }
+
+  /// Per goods receipt: quantity [q] and provisional value [v] still unbilled
+  /// at a date (cancellations and billings dated later do not count).
+  static const _receiptsAsOf =
+      "SELECT g.qty_received - COALESCE(SUM(b.qty),0) q, g.provisional_cost - COALESCE(SUM(b.provisional_cost),0) v FROM goods_receipts g "
+      "LEFT JOIN (SELECT rb.receipt_id, rb.qty, rb.provisional_cost FROM receipt_billings rb JOIN invoices i ON i.id=rb.invoice_id WHERE i.date<=? "
+      "AND NOT EXISTS(SELECT 1 FROM journal_entries r WHERE r.source_type='invoice' AND r.source_id=i.id AND r.kind='reversal' AND r.date<=?) "
+      "AND (rb.status='active' OR EXISTS(SELECT 1 FROM journal_entries r WHERE r.source_type='invoice' AND r.source_id=i.id AND r.kind='reversal' AND r.date>?))) b ON b.receipt_id=g.id "
+      "WHERE g.receipt_date<=? AND NOT EXISTS(SELECT 1 FROM journal_entries r WHERE r.source_type='trip' AND r.source_id=g.trip_id AND r.kind='reversal' AND r.date<=?) "
+      "GROUP BY g.id";
+
+  /// Products whose open negative layers AT [through] do not equal their
+  /// negative stock at that date.
+  Future<List<String>> layerMismatchAsOf(String through) async {
+    String reversedBy(String type, String id) =>
+        "EXISTS(SELECT 1 FROM inventory_movements x WHERE x.type='reversal' AND x.source_type=$type AND x.source_id=$id AND x.date<=?)";
+    final rows = await db.q(
+      """SELECT p.name FROM products p
+         LEFT JOIN (SELECT product_id, SUM(qty_base) q FROM inventory_movements WHERE date<=? GROUP BY product_id) m ON m.product_id=p.id
+         LEFT JOIN (
+           SELECT l.product_id, SUM(l.original_negative_qty
+             - COALESCE((SELECT SUM(s.qty) FROM negative_stock_settlements s WHERE s.layer_id=l.id
+                 AND COALESCE((SELECT MIN(i.date) FROM inventory_movements i WHERE i.source_type=s.in_source_type AND i.source_id=s.in_source_id),substr(s.settled_at,1,10))<=?
+                 AND NOT ${reversedBy('s.in_source_type', 's.in_source_id')}),0)
+             - COALESCE((SELECT SUM(y.qty) FROM layer_returns y JOIN invoices v ON v.id=y.return_invoice_id WHERE y.layer_id=l.id AND v.date<=?
+                 AND NOT ${reversedBy("'invoice'", 'v.id')}),0)) q
+           FROM negative_stock_layers l WHERE l.sale_date<=? AND NOT ${reversedBy("'invoice'", 'l.source_invoice_id')}
+           GROUP BY l.product_id) x ON x.product_id=p.id
+         WHERE COALESCE(x.q,0) <> MAX(0,-COALESCE(m.q,0))""",
+      List.filled(7, through),
+    );
+    return [for (final r in rows) '${r['name']}'];
   }
 
   /// [acknowledgeOpen]: a manager's explicit confirmation that open negative
@@ -205,40 +239,46 @@ class AccountingService {
         'قيمة المخزون لا تطابق الحساب 1100؛ شغّل فحص سلامة النظام قبل الإغلاق',
       );
     }
-    // Both directions: open layer quantity must equal max(0, -stock) for every
-    // product (a negative balance without a layer is as wrong as a layer
-    // larger than the negative balance). Products with movements AFTER the
-    // closing date cannot be judged from today's balances and are skipped.
-    final badLayers = await db.scalarInt(
-      """SELECT COUNT(*) FROM products p
+    // today: open layer quantity must equal max(0, -stock) for every product
+    final badLayers = await db.scalarInt("""SELECT COUNT(*) FROM products p
          LEFT JOIN stock_balances b ON b.product_id=p.id
          LEFT JOIN (SELECT product_id, SUM(remaining_negative_qty) q FROM negative_stock_layers WHERE status IN ('open','partial') GROUP BY product_id) x ON x.product_id=p.id
-         WHERE COALESCE(x.q,0) <> MAX(0,-COALESCE(b.qty,0))
-           AND NOT EXISTS(SELECT 1 FROM inventory_movements m WHERE m.product_id=p.id AND m.date>?)""",
-      [through],
-    );
+         WHERE COALESCE(x.q,0) <> MAX(0,-COALESCE(b.qty,0))""");
     if (badLayers > 0) {
       throw AppException(
         'كميات الطبقات السالبة لا تطابق الأرصدة السالبة في $badLayers مادة؛ شغّل فحص سلامة النظام',
       );
     }
-    // unbilled receipts (as of the closing date) must equal GRNI 2150
-    final grniRow = await db.q1(
-      "SELECT COALESCE(SUM(l.debit_base-l.credit_base),0) b FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE a.code='2150' AND e.date<=?",
-      [through],
-    );
-    final grniLedger = -(grniRow!['b'] as int);
-    final recvProv = await db.scalarInt(
-      "SELECT COALESCE(SUM(provisional_cost),0) FROM goods_receipts WHERE receipt_date<=? AND status<>'cancelled'",
-      [through],
-    );
-    final billedProv = await db.scalarInt(
-      "SELECT COALESCE(SUM(rb.provisional_cost),0) FROM receipt_billings rb JOIN invoices v ON v.id=rb.invoice_id JOIN goods_receipts g ON g.id=rb.receipt_id WHERE rb.status='active' AND v.date<=? AND g.receipt_date<=?",
-      [through, through],
-    );
-    if (grniLedger != recvProv - billedProv) {
+    final badThen = await layerMismatchAsOf(through);
+    if (badThen.isNotEmpty) {
       throw AppException(
-        'الاستلامات غير المفوترة (${Fx.money(recvProv - billedProv)}) لا تطابق الحساب 2150 (${Fx.money(grniLedger)}) حتى $through؛ شغّل فحص سلامة النظام',
+        'تعذر إثبات المخزون السالب بتاريخ $through للمواد: ${badThen.join('، ')}',
+      );
+    }
+    // stock value and GRNI as of the closing date must match the ledger
+    Future<int> ledgerAsOf(String code) async =>
+        (await db.q1(
+              'SELECT COALESCE(SUM(l.debit_base-l.credit_base),0) b FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE a.code=? AND e.date<=?',
+              [code, through],
+            ))!['b']
+            as int;
+    final stockThen = await db.scalarInt(
+      'SELECT COALESCE(SUM(value_base),0) FROM inventory_movements WHERE date<=?',
+      [through],
+    );
+    if (stockThen != await ledgerAsOf('1100')) {
+      throw AppException(
+        'قيمة المخزون بتاريخ $through لا تطابق الحساب 1100؛ شغّل فحص سلامة النظام',
+      );
+    }
+    final grniLedger = -await ledgerAsOf('2150');
+    final unbilled = await db.scalarInt(
+      'SELECT COALESCE(SUM(v),0) FROM ($_receiptsAsOf)',
+      List.filled(5, through),
+    );
+    if (grniLedger != unbilled) {
+      throw AppException(
+        'الاستلامات غير المفوترة (${Fx.money(unbilled)}) لا تطابق الحساب 2150 (${Fx.money(grniLedger)}) حتى $through؛ شغّل فحص سلامة النظام',
       );
     }
     final o = await openBalances(through);

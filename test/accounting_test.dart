@@ -693,4 +693,66 @@ void main() {
       );
     },
   );
+
+  test('D08: closing sees what was open AT the closing date', () async {
+    await sv.accounting.setSetting('allow_negative_stock', '1');
+    await sv.trading.saveAndPost(purchase(sand, m3, '1', '5', paid: '5'));
+    InvoiceInput s(String q, String date) => InvoiceInput(
+      docType: 'sale',
+      date: date,
+      currency: 'USD',
+      cashboxId: usdBox,
+      paid: d(q) * 9,
+      items: [
+        ItemInput(productId: sand, unitId: m3, qty: d(q), unitPrice: d('9')),
+      ],
+    );
+    await sv.trading.saveAndPost(s('3', '2026-03-01'));
+    final tr = await id("SELECT id FROM equipment WHERE name='التريلا'");
+    final t = await sv.equipment.addTrip(
+      equipmentId: tr,
+      date: '2026-03-02',
+      kind: 'inbound',
+      productId: gravel,
+      qtyActual: d('4'),
+      estUnitCost: d('5'),
+    );
+    await sv.trading.saveAndPost(
+      InvoiceInput(
+        docType: 'purchase',
+        date: '2026-03-05',
+        currency: 'USD',
+        contactId: supp,
+        items: [
+          ItemInput(
+            productId: sand,
+            unitId: m3,
+            qty: d('5'),
+            unitPrice: d('6'),
+          ),
+          ItemInput(
+            productId: gravel,
+            unitId: m3,
+            qty: d('4'),
+            unitPrice: d('6'),
+          ),
+        ],
+        tripIds: [t],
+      ),
+    );
+    final o = await sv.accounting.openBalances('2026-03-03');
+    expect(o.negProducts, 1);
+    expect(o.negQty, d('2'));
+    expect(o.negCost, d('10'));
+    expect(o.unbilled, 1);
+    expect(o.unbilledValue, d('20'));
+    await expectLater(
+      () => sv.accounting.closePeriod('2026-03-03'),
+      throwsA(isA<OpenBalancesException>()),
+    );
+    await sv.accounting.closePeriod('2026-03-03', acknowledgeOpen: true);
+    final now = await sv.accounting.openBalances('2026-03-05');
+    expect(now.negProducts, 0);
+    expect(now.unbilled, 0);
+  });
 }
