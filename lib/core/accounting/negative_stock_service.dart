@@ -241,7 +241,14 @@ class NegativeStockService {
       );
     }
     final c = c1 + c2;
-    return (c: c < 0 ? 0 : c, r1: r1, c1: c1, r2: r2, c2: c2);
+    if (c1 < 0 || c2 < 0) {
+      // never "fixed" by clamping to zero: the original item's cost data is
+      // inconsistent (e.g. adjustments exceeding the recorded cost)
+      throw AppException(
+        'تكلفة المرتجع سالبة: بيانات تكلفة البند الأصلي غير متسقة. راجع تسويات التكلفة (شاشة سلامة النظام) قبل الإرجاع.',
+      );
+    }
+    return (c: c, r1: r1, c1: c1, r2: r2, c2: c2);
   }
 
   /// Cancelling a return gives back what it took from the item's own layer.

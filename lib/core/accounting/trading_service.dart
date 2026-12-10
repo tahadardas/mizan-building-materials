@@ -316,6 +316,7 @@ class TradingService {
           })
         >[];
     final retSum = <int, int>{};
+    final retDisc = <int, int>{}, retLt = <int, int>{};
     for (final it in i.items) {
       if (it.qty <= 0) throw AppException('الكمية يجب أن تكون أكبر من صفر');
       if (it.unitPrice < 0) throw AppException('السعر لا يمكن أن يكون سالباً');
@@ -353,10 +354,19 @@ class TradingService {
           );
         }
         final price = oi['unit_price'] as int;
-        final lt = Fx.roundMoney(Fx.lineTotal(it.qty, price), dec);
-        final disc = (oi['qty_base'] as int) == 0
-            ? 0
-            : Fx.mulDiv(oi['alloc_discount'] as int, qb, oi['qty_base'] as int);
+        final prs = await _priorReturns(oi['id'] as int);
+        final sh = _returnShare(
+          oi,
+          qb,
+          prs.qty + (acc2 - qb),
+          prs.disc + (retDisc[oi['id'] as int] ?? 0),
+          prs.lt + (retLt[oi['id'] as int] ?? 0),
+          Fx.roundMoney(Fx.lineTotal(it.qty, price), dec),
+        );
+        retDisc[oi['id'] as int] = (retDisc[oi['id'] as int] ?? 0) + sh.disc;
+        retLt[oi['id'] as int] = (retLt[oi['id'] as int] ?? 0) + sh.lt;
+        final lt = sh.lt;
+        final disc = sh.disc;
         sub += lt;
         lines.add((
           it: it,
@@ -585,11 +595,11 @@ class TradingService {
   }
 
   Future<void> _post(int id) async {
-    final h = await db.q1('SELECT * FROM invoices WHERE id=?', [id]);
+    var h = await db.q1('SELECT * FROM invoices WHERE id=?', [id]);
     if (h == null) throw AppException('الفاتورة غير موجودة');
     if (h['status'] != 'draft')
       throw AppException('المستند مرحّل أو ملغى مسبقاً');
-    final items = await db.q(
+    var items = await db.q(
       'SELECT * FROM invoice_items WHERE invoice_id=? ORDER BY id',
       [id],
     );
@@ -597,6 +607,13 @@ class TradingService {
     await acc.checkPeriodOpen(date);
     final type = h['doc_type'] as String;
     final no = '${h['fiscal_year']}-${h['number']}';
+    if (type == 'sale_return' || type == 'purchase_return') {
+      h = await _revalidateReturn(h, items);
+      items = await db.q(
+        'SELECT * FROM invoice_items WHERE invoice_id=? ORDER BY id',
+        [id],
+      );
+    }
     switch (type) {
       case 'purchase':
         await _postPurchase(h, items, no);
@@ -885,6 +902,104 @@ class TradingService {
     if (o['currency_code'] != h['currency_code'] || o['rate'] != h['rate'])
       throw AppException('عملة وسعر صرف المرتجع يجب أن تطابق الفاتورة الأصلية');
     return o;
+  }
+
+  /// Sums of what earlier POSTED returns already took from an original item.
+  Future<({int qty, int disc, int lt})> _priorReturns(int origItemId) async {
+    final r = await db.q1(
+      "SELECT COALESCE(SUM(ii.qty_base),0) q, COALESCE(SUM(ii.alloc_discount),0) d, COALESCE(SUM(ii.line_total),0) l FROM invoice_items ii JOIN invoices v ON v.id=ii.invoice_id WHERE ii.original_item_id=? AND v.status='posted'",
+      [origItemId],
+    );
+    return (qty: r!['q'] as int, disc: r['d'] as int, lt: r['l'] as int);
+  }
+
+  /// Discount and value of a (partial) return, from what REMAINS of the
+  /// original item: the last return takes the exact remainder, earlier ones the
+  /// cumulative pro-rata share, so the sum of all returns equals the original
+  /// and never exceeds it (rounding is settled deterministically).
+  ({int disc, int lt}) _returnShare(
+    DRow oi,
+    int qb,
+    int priorQty,
+    int priorDisc,
+    int priorLt,
+    int lt0,
+  ) {
+    final total = oi['qty_base'] as int;
+    final origDisc = oi['alloc_discount'] as int;
+    final origLt = oi['line_total'] as int;
+    var lt = lt0;
+    int disc;
+    if (priorQty + qb >= total) {
+      disc = origDisc - priorDisc;
+      lt = origLt - priorLt;
+    } else {
+      int cum(int q) => total == 0 ? 0 : Fx.mulDiv(origDisc, q, total);
+      disc = cum(priorQty + qb) - priorDisc;
+      final maxD = origDisc - priorDisc;
+      if (disc < 0) disc = 0;
+      if (disc > maxD) disc = maxD;
+    }
+    if (lt < 0 || priorLt + lt > origLt) {
+      throw AppException('قيمة المرتجع تتجاوز قيمة البند الأصلي');
+    }
+    if (disc > lt) disc = lt;
+    return (disc: disc, lt: lt);
+  }
+
+  /// Re-validates a return draft at posting time against what other returns
+  /// have posted since it was saved; allocations are recomputed in place.
+  Future<DRow> _revalidateReturn(DRow h, List<DRow> items) async {
+    final o = await db.q1('SELECT * FROM invoices WHERE id=?', [
+      h['original_invoice_id'],
+    ]);
+    if (o == null) return h;
+    var discTotal = 0, subTotal = 0;
+    final sameQ = <int, int>{}, sameD = <int, int>{}, sameL = <int, int>{};
+    for (final it in items) {
+      final oid = it['original_item_id'] as int;
+      final oi = await _origItem(it, o['id'] as int);
+      final prs = await _priorReturns(oid);
+      final cur = it['qty_base'] as int;
+      final price = oi['unit_price'] as int;
+      final lt0 = it['line_total'] as int;
+      final sh = _returnShare(
+        oi,
+        cur,
+        prs.qty + (sameQ[oid] ?? 0),
+        prs.disc + (sameD[oid] ?? 0),
+        prs.lt + (sameL[oid] ?? 0),
+        lt0 > 0 ? lt0 : Fx.roundMoney(Fx.lineTotal(it['qty'] as int, price), 2),
+      );
+      sameQ[oid] = (sameQ[oid] ?? 0) + cur;
+      sameD[oid] = (sameD[oid] ?? 0) + sh.disc;
+      sameL[oid] = (sameL[oid] ?? 0) + sh.lt;
+      discTotal += sh.disc;
+      subTotal += sh.lt;
+      if (sh.disc != it['alloc_discount'] || sh.lt != lt0) {
+        await db.upd(
+          'UPDATE invoice_items SET alloc_discount=?, line_total=? WHERE id=?',
+          [sh.disc, sh.lt, it['id']],
+        );
+      }
+    }
+    if (discTotal != h['discount'] || subTotal != h['subtotal']) {
+      final newTotal = subTotal - discTotal;
+      final oldTotal = h['total'] as int;
+      final extra = oldTotal - (h['subtotal'] as int) + (h['discount'] as int);
+      final total = newTotal + extra;
+      if ((h['paid'] as int) > total) {
+        throw AppException(
+          'تغيّرت قيمة المرتجع بسبب مرتجعات أخرى رُحّلت؛ أعد فتح المسودة وصحّح المبلغ المدفوع',
+        );
+      }
+      await db.upd(
+        'UPDATE invoices SET subtotal=?, discount=?, total=?, remaining=? WHERE id=?',
+        [subTotal, discTotal, total, total - (h['paid'] as int), h['id']],
+      );
+      return (await db.q1('SELECT * FROM invoices WHERE id=?', [h['id']]))!;
+    }
+    return h;
   }
 
   Future<DRow> _origItem(DRow it, int origInvoice) async {
