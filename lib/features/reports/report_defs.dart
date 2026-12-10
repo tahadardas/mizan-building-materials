@@ -57,48 +57,107 @@ String _like(RParams p) => '%${p.q.trim()}%';
 String _cur(RParams p, String col) =>
     p.cur.isEmpty ? '' : " AND $col='${p.cur.replaceAll("'", '')}'";
 
+/// Posted documents of [type] and its returns whose accounting effect falls in
+/// [from, to]: a cancellation only removes a document from the period in which
+/// its reversal entry is dated, so an old invoice cancelled later still shows
+/// in its own period. Returns carry sign -1. All base-currency amounts are
+/// exact fixed-point (never SQL REAL).
+Future<List<DRow>> _docs(
+  Services sv,
+  RParams p,
+  String type, {
+  String extraWhere = '',
+}) async {
+  final rows = await sv.db.q(
+    """SELECT v.*, c.name cname,
+         (SELECT MIN(r.date) FROM journal_entries r WHERE r.source_type='invoice' AND r.source_id=v.id AND r.kind='reversal') rev_date
+       FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id
+       WHERE v.doc_type IN (?,?) AND v.status IN ('posted','cancelled')${_cur(p, 'v.currency_code')}$extraWhere
+         AND ((v.date BETWEEN ? AND ?) OR (v.date < ? AND EXISTS(SELECT 1 FROM journal_entries r WHERE r.source_type='invoice' AND r.source_id=v.id AND r.kind='reversal' AND r.date BETWEEN ? AND ?)))""",
+    [type, '${type}_return', p.from, p.to, p.from, p.from, p.to],
+  );
+  final out = <DRow>[];
+  for (final r in rows) {
+    final rev = r['rev_date'] as String?;
+    final sign = (r['doc_type'] as String).endsWith('_return') ? -1 : 1;
+    final inRange =
+        (r['date'] as String).compareTo(p.from) >= 0 &&
+        (r['date'] as String).compareTo(p.to) <= 0;
+    final revIn =
+        rev != null && rev.compareTo(p.from) >= 0 && rev.compareTo(p.to) <= 0;
+    // in range and not reversed by `to`  -> +doc ; before range, reversed in
+    // range -> -doc ; in range and reversed in range -> nets to zero (skipped)
+    if (inRange && rev == null) {
+      out.add({...r, 'sign': sign});
+    } else if (inRange && rev != null && rev.compareTo(p.to) > 0) {
+      out.add({...r, 'sign': sign});
+    } else if (!inRange && revIn) {
+      out.add({...r, 'sign': -sign});
+    }
+  }
+  return out;
+}
+
 Future<RData> _salesByPeriod(
   Services sv,
   RParams p,
   String type,
   int len,
 ) async {
-  final rows = await sv.db.q(
-    "SELECT SUBSTR(date,1,$len) per, currency_code cur, COUNT(*) n, SUM(total) total, SUM(paid) paid, SUM(remaining) rem, CAST(ROUND(SUM(total*1.0*rate/10000000000)) AS INTEGER) base FROM invoices WHERE doc_type=? AND status='posted' AND date BETWEEN ? AND ?${_cur(p, 'currency_code')} GROUP BY per,cur ORDER BY per DESC,cur",
-    [type, p.from, p.to],
-  );
+  final docs = await _docs(sv, p, type);
+  final agg = <String, Map<String, int>>{};
+  for (final r in docs) {
+    final sg = r['sign'] as int;
+    final k =
+        '${(r['date'] as String).substring(0, len)}|${r['currency_code']}';
+    final m = agg.putIfAbsent(
+      k,
+      () => {'n': 0, 't': 0, 'p': 0, 'r': 0, 'b': 0},
+    );
+    if (sg > 0) m['n'] = m['n']! + 1;
+    m['t'] = m['t']! + sg * (r['total'] as int);
+    m['p'] = m['p']! + sg * (r['paid'] as int);
+    m['r'] = m['r']! + sg * (r['remaining'] as int);
+    m['b'] = m['b']! + sg * Fx.toBase(r['total'] as int, r['rate'] as int);
+  }
+  final keys = agg.keys.toList()
+    ..sort((a, b) {
+      final pa = a.split('|'), pb = b.split('|');
+      final c = pb[0].compareTo(pa[0]);
+      return c != 0 ? c : pa[1].compareTo(pb[1]);
+    });
   final base = await sv.accounting.baseCurrency();
   return RData(
     [
       'الفترة',
       'العملة',
       'عدد الفواتير',
-      'الإجمالي',
+      'الصافي بعد المرتجعات',
       'المدفوع',
       'المتبقي',
       'بالعملة المحاسبية ($base)',
     ],
     [
-      for (final r in rows)
+      for (final k in keys)
         [
-          '${r['per']}',
-          '${r['cur']}',
-          '${r['n']}',
-          _m(r['total'], r['cur']),
-          _m(r['paid'], r['cur']),
-          _m(r['rem'], r['cur']),
-          _m(r['base']),
+          k.split('|')[0],
+          k.split('|')[1],
+          '${agg[k]!['n']}',
+          _m(agg[k]!['t'], k.split('|')[1]),
+          _m(agg[k]!['p'], k.split('|')[1]),
+          _m(agg[k]!['r'], k.split('|')[1]),
+          _m(agg[k]!['b']),
         ],
     ],
     numeric: {2, 3, 4, 5, 6},
     totals: [
       'الإجمالي المحاسبي',
       '',
-      '${rows.fold<int>(0, (a, r) => a + (r['n'] as int))}',
+      '${agg.values.fold<int>(0, (a, m) => a + m['n']!)}',
       '',
       '',
       '',
-      _m(rows.fold<int>(0, (a, r) => a + (r['base'] as int))),
+      _m(agg.values.fold<int>(0, (a, m) => a + m['b']!)),
     ],
   );
 }
@@ -110,10 +169,51 @@ Future<RData> _byItem(
   String groupSql,
   String nameHeader,
 ) async {
-  final rows = await sv.db.q(
-    "SELECT $groupSql gname, v.currency_code cur, SUM(i.qty_base) q, SUM(i.line_total) amt, CAST(ROUND(SUM(i.line_total*1.0*v.rate/10000000000)) AS INTEGER) base FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN products p ON p.id=i.product_id LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.doc_type=? AND v.status='posted' AND v.date BETWEEN ? AND ? AND $groupSql LIKE ?${_cur(p, 'v.currency_code')} GROUP BY gname,cur ORDER BY base DESC",
-    [type, p.from, p.to, _like(p)],
-  );
+  final like = _like(p).replaceAll('%', '').toLowerCase();
+  final docs = await _docs(sv, p, type);
+  final agg = <String, Map<String, int>>{};
+  for (final v in docs) {
+    final its = await sv.db.q(
+      'SELECT i.*, pr.name pname FROM invoice_items i JOIN products pr ON pr.id=i.product_id WHERE i.invoice_id=? ORDER BY i.id',
+      [v['id']],
+    );
+    if (its.isEmpty) continue;
+    final sg = v['sign'] as int;
+    final nets = [
+      for (final i in its)
+        (i['line_total'] as int) - (i['alloc_discount'] as int),
+    ];
+    // item bases add up to the document's base value exactly
+    final docNet = nets.fold<int>(0, (a, b) => a + b);
+    final shares = Fx.largestRemainder(
+      Fx.toBase(docNet, v['rate'] as int),
+      nets,
+    );
+    final isCust = groupSql.contains('c.name');
+    for (var k = 0; k < its.length; k++) {
+      final g = isCust
+          ? ((v['cname'] as String?) ?? (type == 'sale' ? 'نقدي' : 'بدون مورد'))
+          : '${its[k]['pname']}';
+      if (like.isNotEmpty && !g.toLowerCase().contains(like)) continue;
+      final key = '$g|${v['currency_code']}';
+      final m = agg.putIfAbsent(key, () => {'q': 0, 'a': 0, 'b': 0});
+      m['q'] = m['q']! + sg * (its[k]['qty_base'] as int);
+      m['a'] = m['a']! + sg * nets[k];
+      m['b'] = m['b']! + sg * shares[k];
+    }
+  }
+  final keys = agg.keys.toList()
+    ..sort((a, b) => agg[b]!['b']!.compareTo(agg[a]!['b']!));
+  final rows = [
+    for (final k in keys)
+      {
+        'gname': k.split('|')[0],
+        'cur': k.split('|')[1],
+        'q': agg[k]!['q'],
+        'amt': agg[k]!['a'],
+        'base': agg[k]!['b'],
+      },
+  ];
   return RData(
     [
       nameHeader,

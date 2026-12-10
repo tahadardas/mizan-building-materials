@@ -2,6 +2,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/core/accounting/accounting_service.dart';
 import 'package:mizan/core/accounting/treasury_service.dart';
 import 'package:mizan/core/fixed.dart';
+import 'package:mizan/core/widgets/common.dart' show fmtMoney;
+import 'package:mizan/core/accounting/trading_service.dart';
+import 'package:mizan/features/reports/report_defs.dart';
 import 'core_test.dart' hide main;
 
 Future<int> bal(String code) async =>
@@ -425,5 +428,34 @@ void main() {
       throwsA(isA<AppException>()),
     );
     expect(await cash(sypBox), d('1000'));
+  });
+
+  test('D05/D09 C08: sales report ties to the ledger and survives a later cancellation', () async {
+    await sv.trading.saveAndPost(purchase(sand, m3, '100', '8', paid: '800'));
+    final s1 = await sv.trading.saveAndPost(
+      InvoiceInput(
+        docType: 'sale',
+        date: '2026-02-05',
+        currency: 'USD',
+        cashboxId: usdBox,
+        paid: d('108'),
+        discount: d('12'),
+        items: [ItemInput(productId: sand, unitId: m3, qty: d('10'), unitPrice: d('12'))],
+      ),
+    );
+    final def = reportDefs.firstWhere((r) => r.id == 'sales_monthly');
+    RData res = await def.build(sv, RParams(from: '2026-02-01', to: '2026-02-28'));
+    expect(res.totals!.last, fmtMoney(d('108'), null));
+    // ledger: revenue 4100 (credit) equals the net sales in the report
+    expect(await acct('4100'), -d('108'));
+    // cancel in March: February still shows the invoice, March shows the reversal
+    await sv.trading.cancel(s1, 'x', reverseDate: '2026-03-10');
+    res = await def.build(sv, RParams(from: '2026-02-01', to: '2026-02-28'));
+    expect(res.totals!.last, fmtMoney(d('108'), null));
+    res = await def.build(sv, RParams(from: '2026-03-01', to: '2026-03-31'));
+    expect(res.totals!.last, fmtMoney(-d('108'), null));
+    final all = await def.build(sv, RParams(from: '2026-02-01', to: '2026-03-31'));
+    expect(all.rows, isEmpty);
+    expect(await acct('4100'), 0);
   });
 }
