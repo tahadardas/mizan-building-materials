@@ -87,6 +87,8 @@ class _S extends ConsumerState<ReportsScreen> {
       totals: d.totals,
       numeric: d.numeric,
       landscape: d.headers.length > 6,
+      module: 'reports',
+      needs: {cur!.needs},
     );
   }
 
@@ -241,6 +243,8 @@ class _S extends ConsumerState<ReportsScreen> {
                       child: d == null
                           ? const SizedBox()
                           : DataGrid(
+                              copyModule: 'reports',
+                              copyNeeds: {cur!.needs},
                               onOpen: d.refs == null
                                   ? null
                                   : (r) async {

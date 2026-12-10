@@ -419,6 +419,8 @@ class _CT extends ConsumerState<CustodyTab> {
     if (balances.isEmpty) return null;
     String m(Object? v, Object? c) => fmtMoney(v as int, c as String?);
     return TableDoc(
+      module: 'employees',
+      needs: const {'employees:view'},
       title: 'أرصدة عُهد الموظفين',
       subtitle: 'حتى ${today()}',
       headers: const [
@@ -452,6 +454,8 @@ class _CT extends ConsumerState<CustodyTab> {
   TableDoc? _empDoc() {
     if (emp == null || moves.isEmpty) return null;
     return TableDoc(
+      module: 'employees',
+      needs: const {'employees:view'},
       title: 'كشف عهدة: ${moves.first['ename']}',
       subtitle: 'حتى ${today()}',
       headers: const [

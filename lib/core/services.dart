@@ -1,5 +1,8 @@
 import 'dart:io';
 import 'accounting/accounting_service.dart';
+import 'permissions/document_access.dart';
+import 'printing/export_service.dart';
+import 'widgets/grid.dart';
 import 'accounting/custody_service.dart';
 import 'accounting/equipment_service.dart';
 import 'accounting/goods_receipt_service.dart';
@@ -57,6 +60,28 @@ class Services {
     products = ProductService(db, accounting, () => session);
     auth = AuthService(db);
     accounting.sessionValidator = auth.validate;
+    DataGrid.copyAuthorizer = (module, needs) async {
+      final s = session;
+      if (s == null) throw AppException('سجّل الدخول أولاً');
+      await auth.validate(s);
+      DocumentAccessPolicy.ensureAction(
+        s,
+        'copy',
+        module: module,
+        needs: needs,
+      );
+    };
+    ExportService.authorizer = (d, action) async {
+      final s = session;
+      if (s == null) throw AppException('سجّل الدخول أولاً');
+      await auth.validate(s);
+      DocumentAccessPolicy.ensureAction(
+        s,
+        action,
+        module: d.module,
+        needs: d.needs,
+      );
+    };
     master = MasterService(db, accounting, () => session);
     backup = BackupService(db, accounting, dataDir);
   }

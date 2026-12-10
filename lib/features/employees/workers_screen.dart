@@ -466,6 +466,8 @@ class _ES extends ConsumerState<_EmpStatement> {
   TableDoc? _doc() => rows.isEmpty
       ? null
       : TableDoc(
+          module: 'employees',
+          needs: const {'employees:view'},
           title: 'كشف حساب عامل: $name',
           headers: const [
             'التاريخ',

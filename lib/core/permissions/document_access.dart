@@ -71,4 +71,51 @@ class DocumentAccessPolicy {
 
   static void ensureViewPerm(Session? s, String kind, {String? docType}) =>
       s.need(viewPermission(kind, docType: docType));
+
+  /// Module of a document kind (for print/export rights).
+  static String moduleOf(String kind, {String? docType}) =>
+      viewPermission(kind, docType: docType).split(':').first;
+
+  /// Export (PDF/Excel/copy) right of a module; modules without their own
+  /// export right (payroll, equipment, employees) fall back to print.
+  static String exportPermission(String module) =>
+      const {'payroll', 'equipment', 'employees'}.contains(module)
+      ? '$module:print'
+      : '$module:export';
+
+  static void ensureExport(Session? s, String kind, {String? docType}) {
+    ensureViewPerm(s, kind, docType: docType);
+    s.need(exportPermission(moduleOf(kind, docType: docType)));
+  }
+
+  static void ensureCopy(Session? s, String kind, {String? docType}) =>
+      ensureExport(s, kind, docType: docType);
+
+  static void ensureCostView(Session? s) => s.need('cost.view');
+
+  static void ensureProfitView(Session? s) => s.need('profit.view');
+
+  /// Single decision for an already built document: the view/cost/profit
+  /// rights it was built under PLUS the right for the action
+  /// (`print` | `export` | `copy`), checked against the live session at the
+  /// moment of execution.
+  static void ensureAction(
+    Session? s,
+    String action, {
+    String? module,
+    Set<String> needs = const {},
+  }) {
+    for (final n in needs) {
+      s.need(n);
+    }
+    if (module == null) return;
+    switch (action) {
+      case 'print':
+        s.need('$module:print');
+      case 'export' || 'copy':
+        s.need(exportPermission(module));
+      default:
+        throw ArgumentError(action);
+    }
+  }
 }

@@ -78,6 +78,8 @@ class DocPreview extends StatelessWidget {
                 gap(8),
                 Expanded(
                   child: DataGrid(
+                    copyModule: doc.module,
+                    copyNeeds: doc.needs,
                     cols: cols,
                     rows: [for (final r in doc.rows) toRow(r)],
                     footer: doc.totals == null ? null : toRow(doc.totals!),

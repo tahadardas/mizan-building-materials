@@ -5,6 +5,8 @@ import 'package:mizan/core/accounting/treasury_service.dart';
 import 'package:mizan/core/fixed.dart';
 import 'package:mizan/core/permissions/document_access.dart';
 import 'package:mizan/core/permissions/permissions.dart';
+import 'package:mizan/core/printing/export_service.dart';
+import 'package:mizan/core/widgets/grid.dart';
 import 'package:mizan/features/reports/doc_opener.dart';
 import 'core_test.dart' hide main;
 
@@ -195,6 +197,36 @@ void main() {
       );
     },
   );
+
+  test('F03-F08 C10: print/export/copy are authorised at execution time', () async {
+    final seller = await userWith('البائع', 'seller9');
+    sv.session = seller;
+    final saleDoc = TableDoc(title: 's', headers: const ['a'], rows: const [], module: 'sales', needs: {'sales:view'});
+    final purDoc = TableDoc(title: 'p', headers: const ['a'], rows: const [], module: 'purchases', needs: {'purchases:view'});
+    final repDoc = TableDoc(title: 'r', headers: const ['a'], rows: const [], module: 'reports', needs: {'cost.view'});
+    // the seller may print a sale, but not export it (no sales:export)
+    await ExportService.authorizer!(saleDoc, 'print');
+    await expectLater(ExportService.authorizer!(saleDoc, 'export'), throwsA(isA<PermissionDenied>()));
+    await expectLater(ExportService.authorizer!(saleDoc, 'copy'), throwsA(isA<PermissionDenied>()));
+    // purchases / cost reports: nothing at all
+    for (final a in ['print', 'export', 'copy']) {
+      await expectLater(ExportService.authorizer!(purDoc, a), throwsA(isA<PermissionDenied>()));
+      await expectLater(ExportService.authorizer!(repDoc, a), throwsA(isA<PermissionDenied>()));
+    }
+    await expectLater(ExportService.print(purDoc), throwsA(isA<PermissionDenied>()));
+    await expectLater(ExportService.savePdf(repDoc, 'x'), throwsA(isA<PermissionDenied>()));
+    await expectLater(ExportService.saveXlsx(purDoc, 'x'), throwsA(isA<PermissionDenied>()));
+    await expectLater(ExportService.copyText(repDoc), throwsA(isA<PermissionDenied>()));
+    await expectLater(DataGrid.copyAuthorizer!('reports', {'profit.view'}), throwsA(isA<PermissionDenied>()));
+    // revoked right is honoured although the window/session object is old
+    sv.session = seller;
+    await sv.db.upd("DELETE FROM role_permissions WHERE permission='sales:print' AND role_id=?", [seller.roleId]);
+    await expectLater(ExportService.authorizer!(saleDoc, 'print'), throwsA(anything));
+    // the manager can do everything
+    sv.session = await sv.auth.loadSession(1);
+    await ExportService.authorizer!(purDoc, 'export');
+    await ExportService.authorizer!(repDoc, 'copy');
+  });
 }
 
 Session await_(Session s) => s;

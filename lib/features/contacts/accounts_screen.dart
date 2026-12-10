@@ -463,6 +463,7 @@ class _SV extends ConsumerState<StatementView> {
     if (rows.isEmpty) return null;
     String m(int v) => fmtMoney(v, cur);
     return TableDoc(
+      needs: const {'contacts:view'},
       title: 'كشف حساب: $name',
       subtitle:
           '${account == '1200' ? 'زبون' : 'مورد'} - الرصيد الموجب: عليه لنا - العملة $cur - من ${from.text} إلى ${to.text}',
