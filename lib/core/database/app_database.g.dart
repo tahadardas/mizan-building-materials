@@ -11167,6 +11167,39 @@ class InventoryMovements extends Table
     requiredDuringInsert: true,
     $customConstraints: 'NOT NULL',
   );
+  static const VerificationMeta _sourceItemIdMeta = const VerificationMeta(
+    'sourceItemId',
+  );
+  late final GeneratedColumn<int> sourceItemId = GeneratedColumn<int>(
+    'source_item_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  static const VerificationMeta _costBasisMeta = const VerificationMeta(
+    'costBasis',
+  );
+  late final GeneratedColumn<String> costBasis = GeneratedColumn<String>(
+    'cost_basis',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  static const VerificationMeta _reversesIdMeta = const VerificationMeta(
+    'reversesId',
+  );
+  late final GeneratedColumn<int> reversesId = GeneratedColumn<int>(
+    'reverses_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -11182,6 +11215,9 @@ class InventoryMovements extends Table
     notes,
     userId,
     ts,
+    sourceItemId,
+    costBasis,
+    reversesId,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -11284,6 +11320,27 @@ class InventoryMovements extends Table
     } else if (isInserting) {
       context.missing(_tsMeta);
     }
+    if (data.containsKey('source_item_id')) {
+      context.handle(
+        _sourceItemIdMeta,
+        sourceItemId.isAcceptableOrUnknown(
+          data['source_item_id']!,
+          _sourceItemIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('cost_basis')) {
+      context.handle(
+        _costBasisMeta,
+        costBasis.isAcceptableOrUnknown(data['cost_basis']!, _costBasisMeta),
+      );
+    }
+    if (data.containsKey('reverses_id')) {
+      context.handle(
+        _reversesIdMeta,
+        reversesId.isAcceptableOrUnknown(data['reverses_id']!, _reversesIdMeta),
+      );
+    }
     return context;
   }
 
@@ -11345,6 +11402,18 @@ class InventoryMovements extends Table
         DriftSqlType.string,
         data['${effectivePrefix}ts'],
       )!,
+      sourceItemId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}source_item_id'],
+      ),
+      costBasis: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cost_basis'],
+      ),
+      reversesId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}reverses_id'],
+      ),
     );
   }
 
@@ -11372,6 +11441,9 @@ class InventoryMovement extends DataClass
   final String? notes;
   final int? userId;
   final String ts;
+  final int? sourceItemId;
+  final String? costBasis;
+  final int? reversesId;
   const InventoryMovement({
     required this.id,
     required this.productId,
@@ -11386,6 +11458,9 @@ class InventoryMovement extends DataClass
     this.notes,
     this.userId,
     required this.ts,
+    this.sourceItemId,
+    this.costBasis,
+    this.reversesId,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -11409,6 +11484,15 @@ class InventoryMovement extends DataClass
       map['user_id'] = Variable<int>(userId);
     }
     map['ts'] = Variable<String>(ts);
+    if (!nullToAbsent || sourceItemId != null) {
+      map['source_item_id'] = Variable<int>(sourceItemId);
+    }
+    if (!nullToAbsent || costBasis != null) {
+      map['cost_basis'] = Variable<String>(costBasis);
+    }
+    if (!nullToAbsent || reversesId != null) {
+      map['reverses_id'] = Variable<int>(reversesId);
+    }
     return map;
   }
 
@@ -11433,6 +11517,15 @@ class InventoryMovement extends DataClass
           ? const Value.absent()
           : Value(userId),
       ts: Value(ts),
+      sourceItemId: sourceItemId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sourceItemId),
+      costBasis: costBasis == null && nullToAbsent
+          ? const Value.absent()
+          : Value(costBasis),
+      reversesId: reversesId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(reversesId),
     );
   }
 
@@ -11455,6 +11548,9 @@ class InventoryMovement extends DataClass
       notes: serializer.fromJson<String?>(json['notes']),
       userId: serializer.fromJson<int?>(json['user_id']),
       ts: serializer.fromJson<String>(json['ts']),
+      sourceItemId: serializer.fromJson<int?>(json['source_item_id']),
+      costBasis: serializer.fromJson<String?>(json['cost_basis']),
+      reversesId: serializer.fromJson<int?>(json['reverses_id']),
     );
   }
   @override
@@ -11474,6 +11570,9 @@ class InventoryMovement extends DataClass
       'notes': serializer.toJson<String?>(notes),
       'user_id': serializer.toJson<int?>(userId),
       'ts': serializer.toJson<String>(ts),
+      'source_item_id': serializer.toJson<int?>(sourceItemId),
+      'cost_basis': serializer.toJson<String?>(costBasis),
+      'reverses_id': serializer.toJson<int?>(reversesId),
     };
   }
 
@@ -11491,6 +11590,9 @@ class InventoryMovement extends DataClass
     Value<String?> notes = const Value.absent(),
     Value<int?> userId = const Value.absent(),
     String? ts,
+    Value<int?> sourceItemId = const Value.absent(),
+    Value<String?> costBasis = const Value.absent(),
+    Value<int?> reversesId = const Value.absent(),
   }) => InventoryMovement(
     id: id ?? this.id,
     productId: productId ?? this.productId,
@@ -11505,6 +11607,9 @@ class InventoryMovement extends DataClass
     notes: notes.present ? notes.value : this.notes,
     userId: userId.present ? userId.value : this.userId,
     ts: ts ?? this.ts,
+    sourceItemId: sourceItemId.present ? sourceItemId.value : this.sourceItemId,
+    costBasis: costBasis.present ? costBasis.value : this.costBasis,
+    reversesId: reversesId.present ? reversesId.value : this.reversesId,
   );
   InventoryMovement copyWithCompanion(InventoryMovementsCompanion data) {
     return InventoryMovement(
@@ -11525,6 +11630,13 @@ class InventoryMovement extends DataClass
       notes: data.notes.present ? data.notes.value : this.notes,
       userId: data.userId.present ? data.userId.value : this.userId,
       ts: data.ts.present ? data.ts.value : this.ts,
+      sourceItemId: data.sourceItemId.present
+          ? data.sourceItemId.value
+          : this.sourceItemId,
+      costBasis: data.costBasis.present ? data.costBasis.value : this.costBasis,
+      reversesId: data.reversesId.present
+          ? data.reversesId.value
+          : this.reversesId,
     );
   }
 
@@ -11543,7 +11655,10 @@ class InventoryMovement extends DataClass
           ..write('docNo: $docNo, ')
           ..write('notes: $notes, ')
           ..write('userId: $userId, ')
-          ..write('ts: $ts')
+          ..write('ts: $ts, ')
+          ..write('sourceItemId: $sourceItemId, ')
+          ..write('costBasis: $costBasis, ')
+          ..write('reversesId: $reversesId')
           ..write(')'))
         .toString();
   }
@@ -11563,6 +11678,9 @@ class InventoryMovement extends DataClass
     notes,
     userId,
     ts,
+    sourceItemId,
+    costBasis,
+    reversesId,
   );
   @override
   bool operator ==(Object other) =>
@@ -11580,7 +11698,10 @@ class InventoryMovement extends DataClass
           other.docNo == this.docNo &&
           other.notes == this.notes &&
           other.userId == this.userId &&
-          other.ts == this.ts);
+          other.ts == this.ts &&
+          other.sourceItemId == this.sourceItemId &&
+          other.costBasis == this.costBasis &&
+          other.reversesId == this.reversesId);
 }
 
 class InventoryMovementsCompanion extends UpdateCompanion<InventoryMovement> {
@@ -11597,6 +11718,9 @@ class InventoryMovementsCompanion extends UpdateCompanion<InventoryMovement> {
   final Value<String?> notes;
   final Value<int?> userId;
   final Value<String> ts;
+  final Value<int?> sourceItemId;
+  final Value<String?> costBasis;
+  final Value<int?> reversesId;
   const InventoryMovementsCompanion({
     this.id = const Value.absent(),
     this.productId = const Value.absent(),
@@ -11611,6 +11735,9 @@ class InventoryMovementsCompanion extends UpdateCompanion<InventoryMovement> {
     this.notes = const Value.absent(),
     this.userId = const Value.absent(),
     this.ts = const Value.absent(),
+    this.sourceItemId = const Value.absent(),
+    this.costBasis = const Value.absent(),
+    this.reversesId = const Value.absent(),
   });
   InventoryMovementsCompanion.insert({
     this.id = const Value.absent(),
@@ -11626,6 +11753,9 @@ class InventoryMovementsCompanion extends UpdateCompanion<InventoryMovement> {
     this.notes = const Value.absent(),
     this.userId = const Value.absent(),
     required String ts,
+    this.sourceItemId = const Value.absent(),
+    this.costBasis = const Value.absent(),
+    this.reversesId = const Value.absent(),
   }) : productId = Value(productId),
        date = Value(date),
        type = Value(type),
@@ -11647,6 +11777,9 @@ class InventoryMovementsCompanion extends UpdateCompanion<InventoryMovement> {
     Expression<String>? notes,
     Expression<int>? userId,
     Expression<String>? ts,
+    Expression<int>? sourceItemId,
+    Expression<String>? costBasis,
+    Expression<int>? reversesId,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -11662,6 +11795,9 @@ class InventoryMovementsCompanion extends UpdateCompanion<InventoryMovement> {
       if (notes != null) 'notes': notes,
       if (userId != null) 'user_id': userId,
       if (ts != null) 'ts': ts,
+      if (sourceItemId != null) 'source_item_id': sourceItemId,
+      if (costBasis != null) 'cost_basis': costBasis,
+      if (reversesId != null) 'reverses_id': reversesId,
     });
   }
 
@@ -11679,6 +11815,9 @@ class InventoryMovementsCompanion extends UpdateCompanion<InventoryMovement> {
     Value<String?>? notes,
     Value<int?>? userId,
     Value<String>? ts,
+    Value<int?>? sourceItemId,
+    Value<String?>? costBasis,
+    Value<int?>? reversesId,
   }) {
     return InventoryMovementsCompanion(
       id: id ?? this.id,
@@ -11694,6 +11833,9 @@ class InventoryMovementsCompanion extends UpdateCompanion<InventoryMovement> {
       notes: notes ?? this.notes,
       userId: userId ?? this.userId,
       ts: ts ?? this.ts,
+      sourceItemId: sourceItemId ?? this.sourceItemId,
+      costBasis: costBasis ?? this.costBasis,
+      reversesId: reversesId ?? this.reversesId,
     );
   }
 
@@ -11739,6 +11881,15 @@ class InventoryMovementsCompanion extends UpdateCompanion<InventoryMovement> {
     if (ts.present) {
       map['ts'] = Variable<String>(ts.value);
     }
+    if (sourceItemId.present) {
+      map['source_item_id'] = Variable<int>(sourceItemId.value);
+    }
+    if (costBasis.present) {
+      map['cost_basis'] = Variable<String>(costBasis.value);
+    }
+    if (reversesId.present) {
+      map['reverses_id'] = Variable<int>(reversesId.value);
+    }
     return map;
   }
 
@@ -11757,7 +11908,10 @@ class InventoryMovementsCompanion extends UpdateCompanion<InventoryMovement> {
           ..write('docNo: $docNo, ')
           ..write('notes: $notes, ')
           ..write('userId: $userId, ')
-          ..write('ts: $ts')
+          ..write('ts: $ts, ')
+          ..write('sourceItemId: $sourceItemId, ')
+          ..write('costBasis: $costBasis, ')
+          ..write('reversesId: $reversesId')
           ..write(')'))
         .toString();
   }
@@ -40927,6 +41081,9 @@ typedef $InventoryMovementsCreateCompanionBuilder =
       Value<String?> notes,
       Value<int?> userId,
       required String ts,
+      Value<int?> sourceItemId,
+      Value<String?> costBasis,
+      Value<int?> reversesId,
     });
 typedef $InventoryMovementsUpdateCompanionBuilder =
     InventoryMovementsCompanion Function({
@@ -40943,6 +41100,9 @@ typedef $InventoryMovementsUpdateCompanionBuilder =
       Value<String?> notes,
       Value<int?> userId,
       Value<String> ts,
+      Value<int?> sourceItemId,
+      Value<String?> costBasis,
+      Value<int?> reversesId,
     });
 
 final class $InventoryMovementsReferences
@@ -41034,6 +41194,21 @@ class $InventoryMovementsFilterComposer
 
   ColumnFilters<String> get ts => $composableBuilder(
     column: $table.ts,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sourceItemId => $composableBuilder(
+    column: $table.sourceItemId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get costBasis => $composableBuilder(
+    column: $table.costBasis,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get reversesId => $composableBuilder(
+    column: $table.reversesId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -41130,6 +41305,21 @@ class $InventoryMovementsOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get sourceItemId => $composableBuilder(
+    column: $table.sourceItemId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get costBasis => $composableBuilder(
+    column: $table.costBasis,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get reversesId => $composableBuilder(
+    column: $table.reversesId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $ProductsOrderingComposer get productId {
     final $ProductsOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -41203,6 +41393,19 @@ class $InventoryMovementsAnnotationComposer
   GeneratedColumn<String> get ts =>
       $composableBuilder(column: $table.ts, builder: (column) => column);
 
+  GeneratedColumn<int> get sourceItemId => $composableBuilder(
+    column: $table.sourceItemId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get costBasis =>
+      $composableBuilder(column: $table.costBasis, builder: (column) => column);
+
+  GeneratedColumn<int> get reversesId => $composableBuilder(
+    column: $table.reversesId,
+    builder: (column) => column,
+  );
+
   $ProductsAnnotationComposer get productId {
     final $ProductsAnnotationComposer composer = $composerBuilder(
       composer: this,
@@ -41268,6 +41471,9 @@ class $InventoryMovementsTableManager
                 Value<String?> notes = const Value.absent(),
                 Value<int?> userId = const Value.absent(),
                 Value<String> ts = const Value.absent(),
+                Value<int?> sourceItemId = const Value.absent(),
+                Value<String?> costBasis = const Value.absent(),
+                Value<int?> reversesId = const Value.absent(),
               }) => InventoryMovementsCompanion(
                 id: id,
                 productId: productId,
@@ -41282,6 +41488,9 @@ class $InventoryMovementsTableManager
                 notes: notes,
                 userId: userId,
                 ts: ts,
+                sourceItemId: sourceItemId,
+                costBasis: costBasis,
+                reversesId: reversesId,
               ),
           createCompanionCallback:
               ({
@@ -41298,6 +41507,9 @@ class $InventoryMovementsTableManager
                 Value<String?> notes = const Value.absent(),
                 Value<int?> userId = const Value.absent(),
                 required String ts,
+                Value<int?> sourceItemId = const Value.absent(),
+                Value<String?> costBasis = const Value.absent(),
+                Value<int?> reversesId = const Value.absent(),
               }) => InventoryMovementsCompanion.insert(
                 id: id,
                 productId: productId,
@@ -41312,6 +41524,9 @@ class $InventoryMovementsTableManager
                 notes: notes,
                 userId: userId,
                 ts: ts,
+                sourceItemId: sourceItemId,
+                costBasis: costBasis,
+                reversesId: reversesId,
               ),
           withReferenceMapper: (p0) => p0
               .map(

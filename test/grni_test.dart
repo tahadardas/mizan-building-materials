@@ -164,4 +164,81 @@ void main() {
       await integrity();
     },
   );
+
+  // ---- V1.3.1 C01: trips that covered negative sales ----
+  for (final c in [
+    ('8', 80), // higher
+    ('3', 30), // lower
+    ('5', 50), // same
+  ]) {
+    test('A01-A03 C01: trip covering negative sale billed @${c.$1}', () async {
+      await sv.accounting.setSetting('allow_negative_stock', '1');
+      await buy(sand, m3, '1', '5');
+      // sell 11 (1 in stock + 10 negative @5), trip 10 @5 provisional
+      await sell(sand, m3, '11', '20', date: '2026-02-02');
+      final t = await trip('10', date: '2026-02-03');
+      expect(await stock(sand), 0);
+      expect(await sv_(sand), 0);
+      final cogs0 = await bal('5100');
+      await billTrips([t], '10', c.$1, date: '2026-02-10');
+      expect(await stock(sand), 0);
+      expect(await sv_(sand), 0, reason: 'stock value must stay zero');
+      expect(await bal('5100'), cogs0 + d('${c.$2}') - d('50'));
+      expect(await bal('2150'), 0);
+      expect(
+        await sv.accounting.partyBalance('2100', supp, 'USD'),
+        -d('${c.$2}'),
+      );
+      await integrity();
+    });
+  }
+
+  test('A05/A06 C01: covered + positive, billed on two invoices', () async {
+    await sv.accounting.setSetting('allow_negative_stock', '1');
+    await buy(sand, m3, '1', '5');
+    await sell(sand, m3, '5', '20', date: '2026-02-02'); // 4 negative @5
+    final t = await trip('10', date: '2026-02-03'); // 4 covered + 6 stock
+    expect(await stock(sand), d('6'));
+    final cogs0 = await bal('5100'); // 25
+    await billTrips([t], '6', '8', date: '2026-02-10'); // 4 covered + 2 pos
+    // covered 4 units: +12 COGS; 2 positive units stay in stock at 8
+    expect(await bal('5100'), cogs0 + d('12'));
+    expect(await bal('2150'), -d('20')); // 4 units @5 still unbilled
+    await billTrips([t], '4', '6', date: '2026-02-11'); // positive only
+    expect(await bal('2150'), 0);
+    expect(await stock(sand), d('6'));
+    final adj = await sv.db.scalarInt(
+      "SELECT COALESCE(SUM(amount),0) FROM cost_adjustments WHERE source_type='invoice'",
+    );
+    expect(adj, d('12'));
+    final dup = await sv.db.scalarInt(
+      "SELECT COUNT(*) FROM cost_adjustments WHERE source_type='invoice' GROUP BY invoice_item_id,source_id HAVING COUNT(*)>1",
+    );
+    expect(dup, 0);
+    await integrity();
+  });
+
+  // ---- V1.3.1 C02: actual below provisional ----
+  for (final sold in ['0', '4', '10']) {
+    test('C02: provisional 80, invoice 50, sold $sold before billing', () async {
+      final t = await sv.equipment.addTrip(
+        equipmentId: await trailer(),
+        date: '2026-02-01',
+        kind: 'inbound',
+        productId: sand,
+        qtyActual: d('10'),
+        estUnitCost: d('8'),
+      );
+      expect(await bal('2150'), -d('80'));
+      if (sold != '0') await sell(sand, m3, sold, '20', date: '2026-02-05');
+      await billTrips([t], '10', '5', date: '2026-02-10'); // 50 actual
+      final left = 10 - int.parse(sold);
+      expect(await stock(sand), d('$left'));
+      expect(await sv_(sand), d('${left * 5}'));
+      expect(await bal('2150'), 0);
+      expect(await bal('5100'), d('${int.parse(sold) * 5}'));
+      expect(await sv.accounting.partyBalance('2100', supp, 'USD'), -d('50'));
+      await integrity();
+    });
+  }
 }

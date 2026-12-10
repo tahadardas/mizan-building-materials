@@ -141,6 +141,9 @@ class NegativeStockService {
         );
       }
     }
+    // Each settlement above already recorded its OWN cost_diff and cost
+    // adjustment, so opposite per-layer differences are never lost. Only the
+    // net ledger effect is zero here, hence no journal entry / value move.
     if (diffSum == 0) return;
     // value-only movement (reprices the negative quantity to the actual cost)
     await inv.adjustValue(

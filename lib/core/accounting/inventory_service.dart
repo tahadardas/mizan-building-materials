@@ -84,9 +84,13 @@ class InventoryService {
     String? notes,
     bool allowNegative = false,
     int? estUnitCost,
+    int? sourceItemId,
+    int? reversesId,
+    String? costBasis,
     void Function(int uncoveredQty, int uncoveredCost, String costSource)?
     onUncovered,
   }) async {
+    var basis = costBasis;
     if (qtyBase == 0) throw AppException('كمية صفرية');
     final b = await balance(productId);
     final allowNeg =
@@ -101,6 +105,7 @@ class InventoryService {
       final out = -qtyBase;
       if (costOverrideValue != null) {
         value = costOverrideValue;
+        basis ??= 'original_cost';
       } else if (allowNeg && out > b.qty) {
         // Covered part at the running average; the uncovered part at the last
         // reliable cost (or an authorized estimate) as a PROVISIONAL cost.
@@ -119,6 +124,7 @@ class InventoryService {
         }
         final unc = Fx.mulDiv(last, out - covered, Fx.qScale);
         value = (covered > 0 ? b.value : 0) + unc;
+        basis ??= src == 'estimated' ? 'manual_estimate' : 'provisional_negative';
         onUncovered?.call(out - covered, unc, src);
       } else if (b.qty > 0 && out >= b.qty) {
         value = b.value; // clears residual rounding
@@ -168,7 +174,7 @@ class InventoryService {
     );
     final unitCost = Fx.mulDiv(value, Fx.qScale, qtyBase.abs());
     await db.ins(
-      'INSERT INTO inventory_movements(product_id,date,type,qty_base,unit_cost_base,value_base,source_type,source_id,doc_no,notes,user_id,ts) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO inventory_movements(product_id,date,type,qty_base,unit_cost_base,value_base,source_type,source_id,doc_no,notes,user_id,ts,source_item_id,cost_basis,reverses_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       [
         productId,
         date,
@@ -182,6 +188,12 @@ class InventoryService {
         notes,
         acc.userId,
         DateTime.now().toIso8601String(),
+        sourceItemId,
+        basis ??
+            (qtyBase > 0
+                ? (type == 'reversal' ? 'reversal' : 'actual_purchase')
+                : (type == 'reversal' ? 'reversal' : 'moving_average')),
+        reversesId,
       ],
     );
     return value;
@@ -197,6 +209,7 @@ class InventoryService {
     required int sourceId,
     String? docNo,
     String? notes,
+    int? reversesId,
   }) async {
     if (delta == 0) return;
     final b = await balance(productId);
@@ -205,7 +218,7 @@ class InventoryService {
       [productId, b.qty, b.value + delta],
     );
     await db.ins(
-      "INSERT INTO inventory_movements(product_id,date,type,qty_base,unit_cost_base,value_base,source_type,source_id,doc_no,notes,user_id,ts) VALUES(?,?,'cost_adjustment',0,0,?,?,?,?,?,?,?)",
+      "INSERT INTO inventory_movements(product_id,date,type,qty_base,unit_cost_base,value_base,source_type,source_id,doc_no,notes,user_id,ts,cost_basis,reverses_id) VALUES(?,?,'cost_adjustment',0,0,?,?,?,?,?,?,?,'cost_adjustment',?)",
       [
         productId,
         date,
@@ -216,6 +229,7 @@ class InventoryService {
         notes,
         acc.userId,
         DateTime.now().toIso8601String(),
+        reversesId,
       ],
     );
   }
@@ -312,15 +326,26 @@ class InventoryService {
     String date, {
     bool skipLaterCheck = false,
   }) async {
-    final ms = await db.q(
-      "SELECT * FROM inventory_movements WHERE source_type=? AND source_id=? AND type<>'reversal'",
+    final all = await db.q(
+      "SELECT * FROM inventory_movements WHERE source_type=? AND source_id=? AND type<>'reversal' AND reverses_id IS NULL",
       [sourceType, sourceId],
     );
+    final already = {
+      for (final r in await db.q(
+        'SELECT reverses_id FROM inventory_movements WHERE source_type=? AND source_id=? AND reverses_id IS NOT NULL',
+        [sourceType, sourceId],
+      ))
+        r['reverses_id'] as int,
+    };
     final done = await db.scalarInt(
       "SELECT COUNT(*) FROM inventory_movements WHERE source_type=? AND source_id=? AND type='reversal'",
       [sourceType, sourceId],
     );
     if (done > 0) throw AppException('حركات المخزون معكوسة مسبقاً');
+    final ms = all.where((m) => !already.contains(m['id'])).toList();
+    if (ms.isEmpty && all.isNotEmpty) {
+      throw AppException('حركات القيمة معكوسة مسبقاً');
+    }
     for (final m in ms) {
       if (!skipLaterCheck && (m['qty_base'] as int) > 0) {
         final later = await db.scalarInt(
@@ -349,6 +374,7 @@ class InventoryService {
           sourceId: sourceId,
           docNo: m['doc_no'] as String?,
           notes: 'عكس تسوية تكلفة',
+          reversesId: m['id'] as int,
         );
         continue;
       }
@@ -364,6 +390,7 @@ class InventoryService {
         sourceId: sourceId,
         docNo: m['doc_no'] as String?,
         notes: 'عكس حركة',
+        reversesId: m['id'] as int,
       );
     }
   }

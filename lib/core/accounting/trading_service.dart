@@ -748,11 +748,15 @@ class TradingService {
     }
     if (provTotal != 0 || cogsTotal != 0) {
       final base = await acc.baseCurrency();
-      lines[0] = JLine.dr(
-        '1100',
-        creditBase - provTotal - cogsTotal,
-        currency: base,
-      );
+      // net stock effect = actual cost less what GRNI already holds and what
+      // went to COGS; it may be negative (actual below provisional).
+      final stockDelta = creditBase - provTotal - cogsTotal;
+      lines.removeAt(0);
+      if (stockDelta > 0) {
+        lines.add(JLine.dr('1100', stockDelta, currency: base));
+      } else if (stockDelta < 0) {
+        lines.add(JLine.cr('1100', -stockDelta, currency: base));
+      }
       if (provTotal > 0) lines.add(JLine.dr('2150', provTotal, currency: base));
       if (cogsTotal > 0) {
         lines.add(JLine.dr('5100', cogsTotal, currency: base));
@@ -793,6 +797,7 @@ class TradingService {
         sourceId: id,
         docNo: 'ب-$no',
         allowNegative: negOk,
+        sourceItemId: it['id'] as int,
         estUnitCost: it['est_unit_cost'] as int?,
         onUncovered: (q, c, src) {
           uncQty = q;

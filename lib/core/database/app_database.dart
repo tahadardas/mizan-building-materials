@@ -14,7 +14,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e, {this.file});
   final File? file;
 
-  static const currentVersion = 5;
+  static const currentVersion = 6;
 
   static Future<AppDatabase> open(File f) async {
     await f.parent.create(recursive: true);
@@ -159,6 +159,9 @@ class AppDatabase extends _$AppDatabase {
       if (from < 5) {
         await _migrateV5();
       }
+      if (from < 6) {
+        await _migrateV6();
+      }
     },
     beforeOpen: (d) async {
       await _ensureColumns();
@@ -172,6 +175,11 @@ class AppDatabase extends _$AppDatabase {
     const wanted = {
       'contacts': [('currency_code', 'TEXT REFERENCES currencies(code)')],
       'equipment_trips': [('stock_state', "TEXT NOT NULL DEFAULT 'none'")],
+      'inventory_movements': [
+        ('source_item_id', 'INTEGER'),
+        ('cost_basis', 'TEXT'),
+        ('reverses_id', 'INTEGER'),
+      ],
     };
     for (final e in wanted.entries) {
       final cols = (await customSelect(
@@ -251,6 +259,22 @@ class AppDatabase extends _$AppDatabase {
     'CREATE INDEX IF NOT EXISTS idx_ca_date ON cost_adjustments(date)',
     "CREATE TABLE IF NOT EXISTS layer_returns (id INTEGER PRIMARY KEY AUTOINCREMENT, layer_id INTEGER NOT NULL REFERENCES negative_stock_layers(id), return_invoice_id INTEGER NOT NULL REFERENCES invoices(id), qty INTEGER NOT NULL, cost INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','cancelled')), created_at TEXT NOT NULL)",
   ];
+
+  /// V6: movement-level traceability (document item, valuation basis,
+  /// reversed movement). Columns are added by [_ensureColumns]; legacy rows
+  /// keep NULL (never guessed).
+  Future<void> _migrateV6() async {
+    await _ensureColumns();
+    await customStatement(
+      "CREATE TABLE IF NOT EXISTS migration_exceptions (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ref TEXT, detail TEXT, created_at TEXT NOT NULL)",
+    );
+    await customStatement(
+      "UPDATE inventory_movements SET cost_basis='cost_adjustment' WHERE type='cost_adjustment' AND cost_basis IS NULL",
+    );
+    await customStatement(
+      "UPDATE inventory_movements SET cost_basis='reversal' WHERE type='reversal' AND cost_basis IS NULL",
+    );
+  }
 
   /// V4: negative-stock layers/settlements, cost_adjustment movement type,
   /// exact historical cost/discount allocation (replaces the faulty V3 SQL).

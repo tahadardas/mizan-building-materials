@@ -169,24 +169,83 @@ class GoodsReceiptService {
     var provSum = 0, cogsSum = 0;
     for (var k = 0; k < take.length; k++) {
       final r = take[k].$1, q = take[k].$2, a = parts[k];
-      final rem = (r['qty_received'] as int) - (r['qty_invoiced'] as int);
+      final oldInv = r['qty_invoiced'] as int;
+      final rem = (r['qty_received'] as int) - oldInv;
       final remProv = r['remaining_unbilled_cost'] as int;
       final prov = q == rem ? remProv : Fx.mulDiv(remProv, q, rem);
-      final d = a - prov;
+      // Deterministic policy: billed units are allocated FIRST to the units
+      // that covered earlier negative sales (already consumed), then to the
+      // units that entered positive stock.
+      final sets = await db.q(
+        "SELECT s.id, s.qty, l.source_invoice_item_id item FROM negative_stock_settlements s JOIN negative_stock_layers l ON l.id=s.layer_id WHERE s.in_source_type='trip' AND s.in_source_id=? ORDER BY s.id",
+        [r['trip_id']],
+      );
+      final coveredQ = sets.fold<int>(0, (x, e) => x + (e['qty'] as int));
+      final newInv0 = oldInv + q;
+      final cLo = oldInv < coveredQ ? oldInv : coveredQ;
+      final cHi = newInv0 < coveredQ ? newInv0 : coveredQ;
+      final coveredPart = cHi - cLo;
+      final posPart = q - coveredPart;
+      final aSplit = _split(a, [coveredPart, posPart]);
+      final pSplit = _split(prov, [coveredPart, posPart]);
+      final dCov = aSplit[0] - pSplit[0];
+      final dPos = aSplit[1] - pSplit[1];
       var s = 0;
-      if (d != 0) {
-        final diffs = await inv.repriceAfter(
-          productId,
-          r['movement_id'] as int,
-          d,
-        );
-        for (final x in diffs) {
-          s += x.diff;
+      if (dCov != 0 && coveredPart > 0) {
+        // units cLo..cHi of the covered pool belong to settlements in order
+        final unitsBy = <(DRow, int)>[];
+        var off = 0;
+        for (final st in sets) {
+          final sq = st['qty'] as int;
+          final lo = off > cLo ? off : cLo;
+          final hi = off + sq < cHi ? off + sq : cHi;
+          if (hi > lo) unitsBy.add((st, hi - lo));
+          off += sq;
+        }
+        final shares = _split(dCov, [for (final u in unitsBy) u.$2]);
+        for (var j = 0; j < unitsBy.length; j++) {
+          if (shares[j] == 0) continue;
           await db.ins(
             'INSERT INTO cost_adjustments(product_id,invoice_item_id,date,amount,source_type,source_id,reason,created_at) VALUES(?,?,?,?,?,?,?,?)',
             [
               productId,
-              await _saleItemOf(x),
+              unitsBy[j].$1['item'],
+              date,
+              shares[j],
+              'invoice',
+              invoiceId,
+              'تسوية تكلفة نقلة غطّت مبيعات بالسالب',
+              DateTime.now().toIso8601String(),
+            ],
+          );
+        }
+        s += dCov;
+      }
+      if (dPos != 0) {
+        final diffs = await inv.repriceAfter(
+          productId,
+          r['movement_id'] as int,
+          dPos,
+        );
+        var sp = 0;
+        for (final x in diffs) {
+          sp += x.diff;
+          final itemId = await _saleItemOf(x);
+          if (x.type == 'sale' && x.sourceType == 'invoice' && itemId == null) {
+            await db.ins(
+              "INSERT INTO migration_exceptions(kind,ref,detail,created_at) VALUES('unmapped_sale_item',?,?,?)",
+              [
+                'movement:${x.movementId}',
+                'تعذر ربط حركة البيع ببند الفاتورة عند إعادة احتساب التكلفة',
+                DateTime.now().toIso8601String(),
+              ],
+            );
+          }
+          await db.ins(
+            'INSERT INTO cost_adjustments(product_id,invoice_item_id,date,amount,source_type,source_id,reason,created_at) VALUES(?,?,?,?,?,?,?,?)',
+            [
+              productId,
+              itemId,
               date,
               x.diff,
               'invoice',
@@ -196,11 +255,12 @@ class GoodsReceiptService {
             ],
           );
         }
+        s += sp;
         // stock value moves by the receipt difference less what was expensed
         await inv.adjustValue(
           productId: productId,
           date: date,
-          delta: d - s,
+          delta: dPos - sp,
           sourceType: 'invoice',
           sourceId: invoiceId,
           docNo: docNo,
@@ -242,21 +302,16 @@ class GoodsReceiptService {
   ) async {
     if (x.type != 'sale' || x.sourceType != 'invoice') return null;
     final m = await db.q1(
-      'SELECT product_id FROM inventory_movements WHERE id=?',
+      'SELECT source_item_id FROM inventory_movements WHERE id=?',
       [x.movementId],
     );
-    final pid = m!['product_id'] as int;
-    final ms = await db.q(
-      "SELECT id FROM inventory_movements WHERE source_type='invoice' AND source_id=? AND product_id=? AND type='sale' ORDER BY id",
-      [x.sourceId, pid],
-    );
-    final its = await db.q(
-      'SELECT id FROM invoice_items WHERE invoice_id=? AND product_id=? ORDER BY id',
-      [x.sourceId, pid],
-    );
-    final idx = ms.indexWhere((e) => e['id'] == x.movementId);
-    if (idx < 0 || its.isEmpty) return null;
-    return its[idx < its.length ? idx : its.length - 1]['id'] as int;
+    // never guess: legacy movements without an item link stay unlinked
+    return m?['source_item_id'] as int?;
+  }
+
+  static List<int> _split(int total, List<int> w) {
+    if (total >= 0) return Fx.largestRemainder(total, w);
+    return [for (final v in Fx.largestRemainder(-total, w)) -v];
   }
 
   /// A cancelled purchase invoice gives its receipts back (unbilled again);
