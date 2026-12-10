@@ -102,28 +102,43 @@ class Shell extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(width: 24),
-                    for (final q in quick)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 3),
-                        child: TextButton.icon(
-                          onPressed: q.$3,
-                          icon: Icon(q.$2, size: 18, color: Colors.white),
-                          label: Text(
-                            q.$1,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13,
-                            ),
-                          ),
-                          style: TextButton.styleFrom(
-                            backgroundColor: Colors.white12,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                          ),
+                    // narrow screens (Windows scaling 125/150%): scroll
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final q in quick)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 3,
+                                ),
+                                child: TextButton.icon(
+                                  onPressed: q.$3,
+                                  icon: Icon(
+                                    q.$2,
+                                    size: 18,
+                                    color: Colors.white,
+                                  ),
+                                  label: Text(
+                                    q.$1,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  style: TextButton.styleFrom(
+                                    backgroundColor: Colors.white12,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
-                    const Spacer(),
+                    ),
                     Text(
                       s.fullName,
                       style: const TextStyle(color: Colors.white70),

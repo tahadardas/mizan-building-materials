@@ -6,6 +6,7 @@ import '../../app/theme.dart';
 import '../../core/accounting/accounting_service.dart';
 import '../../core/currency/currency_service.dart';
 import '../../core/fixed.dart';
+import '../../core/permissions/permissions.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 
@@ -71,65 +72,89 @@ class _S extends ConsumerState<WizardScreen> {
     if (busy) return;
     setState(() => busy = true);
     final sv = ref.read(servicesProvider);
+    Session? created;
     final ok = await guard(context, () async {
       final acc = sv.accounting;
       final today0 = today();
-      await sv.db.transaction(() async {
-        await acc.setSetting('center_name', name.text.trim());
-        await acc.setSetting('center_phone', phone.text.trim());
-        await acc.setSetting('center_address', addr.text.trim());
-        await acc.setSetting('base_currency', base);
-        await sv.db.upd(
-          'UPDATE currencies SET is_base=CASE WHEN code=? THEN 1 ELSE 0 END',
-          [base],
-        );
-        final q = Fx.parse(quote.text, Fx.mScale);
-        final rate = CurrencyService.rateFromQuote(other, base, q);
-        await sv.currency.setRate(other, rate, today0);
-        final roleId =
-            (await sv.db.q1("SELECT id FROM roles WHERE name='المدير'"))!['id']
-                as int;
-        await sv.auth.createUser(
-          user.text,
-          full.text,
-          pw.text,
-          roleId,
-          bootstrap: true,
-        );
-        await acc.setSetting('backup_dir', backupDir.text.trim());
-        await acc.setSetting('backup_keep', '${int.tryParse(keep.text) ?? 14}');
-      });
-      final login = await sv.auth.login(user.text, pw.text);
-      sv.session = login;
-      final r1 = Fx.rScale;
-      final usdRate = base == 'USD'
-          ? r1
-          : CurrencyService.rateFromQuote(
-              'USD',
-              base,
-              Fx.parse(quote.text, Fx.mScale),
+      try {
+        // Everything (center data, first manager, rates, opening balances and
+        // the completion flag) is ONE atomic transaction: a failure leaves no
+        // duplicate manager, no partial opening balance and first_run_done=0.
+        await sv.db.transaction(() async {
+          if (await sv.auth.hasUsers()) {
+            throw AppException(
+              'يوجد مستخدمون مسبقاً؛ سجّل الدخول بدل إعادة التأسيس',
             );
-      final sypRate = base == 'SYP'
-          ? r1
-          : CurrencyService.rateFromQuote(
-              'SYP',
-              base,
-              Fx.parse(quote.text, Fx.mScale),
-            );
-      for (final e in [('USD', cashUsd, usdRate), ('SYP', cashSyp, sypRate)]) {
-        final amt = moneyOf(e.$2);
-        if (amt > 0) {
-          final box =
+          }
+          await acc.setSetting('center_name', name.text.trim());
+          await acc.setSetting('center_phone', phone.text.trim());
+          await acc.setSetting('center_address', addr.text.trim());
+          await acc.setSetting('base_currency', base);
+          await sv.db.upd(
+            'UPDATE currencies SET is_base=CASE WHEN code=? THEN 1 ELSE 0 END',
+            [base],
+          );
+          final q = Fx.parse(quote.text, Fx.mScale);
+          final rate = CurrencyService.rateFromQuote(other, base, q);
+          await sv.currency.setRate(other, rate, today0);
+          final roleId =
               (await sv.db.q1(
-                    'SELECT id FROM cashboxes WHERE currency_code=? ORDER BY id LIMIT 1',
-                    [e.$1],
+                    "SELECT id FROM roles WHERE name='المدير'",
                   ))!['id']
                   as int;
-          await sv.treasury.openCashbox(box, amt, e.$3, today0);
-        }
+          final uid = await sv.auth.createUser(
+            user.text,
+            full.text,
+            pw.text,
+            roleId,
+            bootstrap: true,
+          );
+          // limited bootstrap context: only valid inside this transaction
+          created = await sv.auth.loadSession(uid);
+          sv.session = created;
+          await acc.setSetting('backup_dir', backupDir.text.trim());
+          await acc.setSetting(
+            'backup_keep',
+            '${int.tryParse(keep.text.replaceAll(',', '')) ?? 14}',
+          );
+          final r1 = Fx.rScale;
+          final usdRate = base == 'USD'
+              ? r1
+              : CurrencyService.rateFromQuote(
+                  'USD',
+                  base,
+                  Fx.parse(quote.text, Fx.mScale),
+                );
+          final sypRate = base == 'SYP'
+              ? r1
+              : CurrencyService.rateFromQuote(
+                  'SYP',
+                  base,
+                  Fx.parse(quote.text, Fx.mScale),
+                );
+          for (final e in [
+            ('USD', cashUsd, usdRate),
+            ('SYP', cashSyp, sypRate),
+          ]) {
+            final amt = moneyOf(e.$2);
+            if (amt > 0) {
+              final box =
+                  (await sv.db.q1(
+                        'SELECT id FROM cashboxes WHERE currency_code=? ORDER BY id LIMIT 1',
+                        [e.$1],
+                      ))!['id']
+                      as int;
+              await sv.treasury.openCashbox(box, amt, e.$3, today0);
+            }
+          }
+          await acc.setSetting('first_run_done', '1');
+        });
+      } catch (_) {
+        sv.session =
+            null; // rolled back: nothing was created, retry is possible
+        rethrow;
       }
-      await acc.setSetting('first_run_done', '1');
-      ref.read(sessionProvider.notifier).set(login);
+      ref.read(sessionProvider.notifier).set(created);
     });
     if (!mounted) return;
     setState(() => busy = false);

@@ -44,7 +44,17 @@ class BackupService {
         final tbl = d.select(
           "SELECT COUNT(*) c FROM sqlite_master WHERE name IN ('invoices','journal_entries','users')",
         );
-        return r.first.values.first == 'ok' && (tbl.first['c'] as int) == 3;
+        if (r.first.values.first != 'ok' || (tbl.first['c'] as int) != 3) {
+          return false;
+        }
+        // A backup from a NEWER app version can't be read safely by this one.
+        final ver = d.select('PRAGMA user_version').first.values.first as int;
+        if (ver > AppDatabase.currentVersion) return false;
+        // The ledger inside the file must be balanced.
+        final bad = d.select(
+          'SELECT COUNT(*) c FROM (SELECT entry_id FROM journal_lines GROUP BY entry_id HAVING SUM(debit_base)<>SUM(credit_base))',
+        );
+        return (bad.first['c'] as int) == 0;
       } finally {
         d.close();
       }
@@ -62,7 +72,9 @@ class BackupService {
             .where(
               (f) =>
                   p.basename(f.path).startsWith('mizan-') &&
-                  f.path.endsWith('.db'),
+                  f.path.endsWith('.db') &&
+                  // safety copies taken before a restore are never pruned
+                  !f.path.contains('before-restore'),
             )
             .toList()
           ..sort((a, b) => b.path.compareTo(a.path));
@@ -86,16 +98,24 @@ class BackupService {
     if (await acc.setting('backup_daily', '1') != '1') return;
     final last = await acc.setting('last_backup_at');
     final today = DateTime.now().toIso8601String().substring(0, 10);
-    if (last.length < 10 || last.substring(0, 10) != today)
-      await backupNow(reason: 'auto');
+    if (last.length < 10 || last.substring(0, 10) != today) {
+      try {
+        await backupNow(reason: 'auto');
+      } catch (_) {
+        // A failed automatic backup must never block opening the app.
+      }
+    }
   }
 
   Future<void> autoOnExit() async {
     if (await acc.setting('backup_on_exit', '1') != '1') return;
     final change = await acc.setting('last_change_at');
     final last = await acc.setting('last_backup_at');
-    if (change.isNotEmpty && (last.isEmpty || change.compareTo(last) > 0))
-      await backupNow(reason: 'exit');
+    if (change.isNotEmpty && (last.isEmpty || change.compareTo(last) > 0)) {
+      try {
+        await backupNow(reason: 'exit');
+      } catch (_) {}
+    }
   }
 
   /// Stage a restore: verify, take a safety backup, then returns the verified path.
@@ -108,11 +128,80 @@ class BackupService {
     return backupNow(reason: 'before-restore');
   }
 
+  /// Recoverable restore: verified staging copy -> swap -> reopen + integrity
+  /// check; any failure puts the ORIGINAL database file back.
+  /// [closeDb] must close the live connection before the swap.
+  static Future<void> restoreFile(
+    File dbFile,
+    String backupPath,
+    Future<void> Function() closeDb,
+  ) async {
+    if (!verify(backupPath)) {
+      throw AppException('ملف النسخة الاحتياطية غير سليم أو من إصدار أحدث');
+    }
+    final staged = File('${dbFile.path}.restoring');
+    if (await staged.exists()) await staged.delete();
+    await File(backupPath).copy(staged.path);
+    if (!verify(staged.path)) {
+      await staged.delete();
+      throw AppException(
+        'فشل التحقق من الملف المؤقت؛ لم يتم تغيير قاعدة البيانات',
+      );
+    }
+    await closeDb();
+    final saved = File(
+      '${dbFile.path}.before-restore-${DateTime.now().millisecondsSinceEpoch}',
+    );
+    for (final ext in ['-wal', '-shm']) {
+      final f = File('${dbFile.path}$ext');
+      if (await f.exists()) await f.delete();
+    }
+    await dbFile.rename(saved.path);
+    try {
+      await staged.rename(dbFile.path);
+      // reopen: runs migrations when needed, then checks integrity + foreign keys
+      final t = await AppDatabase.open(dbFile);
+      try {
+        await t.q('SELECT 1');
+        final ic = await t.q('PRAGMA integrity_check');
+        final fk = await t.q('PRAGMA foreign_key_check');
+        if (ic.first.values.first != 'ok' || fk.isNotEmpty) {
+          throw AppException('فشل فحص سلامة قاعدة البيانات بعد الاستعادة');
+        }
+      } finally {
+        await t.close();
+      }
+    } catch (e) {
+      // roll back to the original file
+      for (final ext in ['', '-wal', '-shm']) {
+        final f = File('${dbFile.path}$ext');
+        if (await f.exists()) await f.delete();
+      }
+      await saved.rename(dbFile.path);
+      throw AppException(
+        'فشلت الاستعادة وتم الرجوع إلى قاعدة البيانات الأصلية: $e',
+      );
+    }
+    // keep the replaced file next to the backups (recoverable), not deleted
+    final dir = Directory(p.join(dbFile.parent.path, 'backups'));
+    await dir.create(recursive: true);
+    await saved.rename(p.join(dir.path, p.basename(saved.path) + '.db'));
+  }
+
   static Future<void> applyRestore(File dbFile, String backupPath) async {
     for (final ext in ['-wal', '-shm']) {
       final f = File('${dbFile.path}$ext');
       if (await f.exists()) await f.delete();
     }
-    await File(backupPath).copy(dbFile.path);
+    // Copy next to the target and rename, so a crash never leaves a half-written DB.
+    final tmp = File('${dbFile.path}.restoring');
+    await File(backupPath).copy(tmp.path);
+    if (!verify(tmp.path)) {
+      await tmp.delete();
+      throw AppException(
+        'فشل التحقق من الملف بعد النسخ؛ لم يتم تغيير قاعدة البيانات',
+      );
+    }
+    await tmp.rename(dbFile.path);
   }
 }
