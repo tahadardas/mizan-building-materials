@@ -780,9 +780,12 @@ Future<RData> _ledger(
 final reportDefs2 = <RDef>[
   RDef('cash_moves', 'حركة الصندوق', 'مالية', (sv, p) async {
     final rows = await sv.db.q(
-      "SELECT e.date,c.id boxid,c.name box,e.source_type st,e.source_id sid,e.description,l.currency_code cur,l.debit_orig d,l.credit_orig cr FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ? AND COALESCE(e.description,'') LIKE ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
-      [p.from, p.to, _like(p)],
+      "SELECT e.date,c.id boxid,c.name box,e.source_type st,e.source_id sid,e.description,l.currency_code cur,l.debit_orig d,l.credit_orig cr FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
+      [p.from, p.to],
     );
+    // the search only chooses which movements are SHOWN: balances, totals and
+    // the closing figure always come from every movement of the box
+    final q = p.q.trim().toLowerCase();
     // the balance each box held before the period (stated once, not per row)
     final opening = <String, int>{};
     for (final r in await sv.db.q(
@@ -794,6 +797,8 @@ final reportDefs2 = <RDef>[
     final run = {...opening};
     final inn = <String, int>{}, out = <String, int>{};
     final open0 = <String, int>{};
+    final foundIn = <String, int>{}, foundOut = <String, int>{};
+    final refs = <String>[];
     final out_rows = <List<String>>[];
     for (final r in rows) {
       final k = '${r['boxid']}|${r['cur']}';
@@ -801,6 +806,13 @@ final reportDefs2 = <RDef>[
       run[k] = (run[k] ?? 0) + (r['d'] as int) - (r['cr'] as int);
       inn[cur] = (inn[cur] ?? 0) + (r['d'] as int);
       out[cur] = (out[cur] ?? 0) + (r['cr'] as int);
+      if (q.isNotEmpty &&
+          !'${r['description'] ?? ''}'.toLowerCase().contains(q)) {
+        continue;
+      }
+      foundIn[cur] = (foundIn[cur] ?? 0) + (r['d'] as int);
+      foundOut[cur] = (foundOut[cur] ?? 0) + (r['cr'] as int);
+      refs.add('${r['st']}:${r['sid']}');
       out_rows.add([
         '${r['date']}',
         '${r['box']}',
@@ -830,11 +842,14 @@ final reportDefs2 = <RDef>[
       ],
       out_rows,
       numeric: {5, 6, 7},
-      refs: [for (final r in rows) '${r['st']}:${r['sid']}'],
+      refs: refs,
       // each currency separately: opening + in - out = closing
       note: [
         for (final c in curs)
           '$c: أول المدة ${_m(open0[c] ?? 0, c)} • وارد ${_m(inn[c] ?? 0, c)} • صادر ${_m(out[c] ?? 0, c)} • ختامي ${_m((open0[c] ?? 0) + (inn[c] ?? 0) - (out[c] ?? 0), c)}',
+        if (q.isNotEmpty)
+          for (final c in curs)
+            '$c المطابق للبحث: وارد ${_m(foundIn[c] ?? 0, c)} • صادر ${_m(foundOut[c] ?? 0, c)}',
       ].join('\n'),
     );
   }, needs: 'reports.financial'),

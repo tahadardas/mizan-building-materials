@@ -525,9 +525,16 @@ void main() {
     expect(all.rows, isEmpty);
   });
 
-  Future<int> usd(String type, String amt, String date) => sv.treasury.create(
-    VoucherInput(type: type, date: date, cashboxId: usdBox, amount: d(amt)),
-  );
+  Future<int> usd(String type, String amt, String date, {String? note}) =>
+      sv.treasury.create(
+        VoucherInput(
+          type: type,
+          date: date,
+          cashboxId: usdBox,
+          amount: d(amt),
+          description: note,
+        ),
+      );
   Future<void> drain() async {
     await sv.treasury.create(
       VoucherInput(
@@ -715,6 +722,29 @@ void main() {
       expect(r.note, contains('ختامي ${fmtMoney(d('120'), 'USD')}'));
     },
   );
+
+  test('a search never changes a cash balance', () async {
+    await drain();
+    await usd('capital', '1000', '2026-03-01');
+    await usd('drawing', '200', '2026-03-10', note: 'مازوت');
+    await usd('drawing', '300', '2026-03-11', note: 'أجور');
+    final def = reportDefs2.firstWhere((r) => r.id == 'cash_moves');
+    final r = await def.build(
+      sv,
+      RParams(from: '2026-03-05', to: '2026-03-31', cur: 'USD', q: 'مازوت'),
+    );
+    final run = r.headers.indexOf('الرصيد');
+    expect(r.rows.single[run], fmtMoney(d('800'), 'USD'));
+    expect(r.note, contains('أول المدة ${fmtMoney(d('1000'), 'USD')}'));
+    expect(r.note, contains('صادر ${fmtMoney(d('500'), 'USD')}'));
+    expect(r.note, contains('ختامي ${fmtMoney(d('500'), 'USD')}'));
+    expect(
+      r.note,
+      contains(
+        'المطابق للبحث: وارد ${fmtMoney(0, 'USD')} • صادر ${fmtMoney(d('200'), 'USD')}',
+      ),
+    );
+  });
 
   test('D08: closing sees what was open AT the closing date', () async {
     await sv.accounting.setSetting('allow_negative_stock', '1');
