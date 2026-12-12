@@ -76,6 +76,11 @@ class _Line {
   int? stockBase;
   String baseUnit = '';
   ({int lt, int disc})? ret; // what a return line will post
+  /// Late answers of an older product/unit/currency choice are ignored.
+  int gen = 0;
+
+  /// The user typed this price: a price list never overwrites it.
+  bool manualPrice = false;
   final focus = FocusNode();
 
   void dispose() {
@@ -591,13 +596,39 @@ class _S extends ConsumerState<InvoiceDialog> {
     if (original!['contact_id'] == null) paid.text = '';
   }
 
+  /// Amounts typed by hand in the current currency.
+  bool get _hasTypedAmounts =>
+      [discount, paid, transport, freightPaid].any((c) => moneyOf(c) != 0) ||
+      tripIds.isNotEmpty ||
+      lines.any((l) => l.manualPrice && moneyOf(l.price) != 0);
+
+  /// Forces the currency box to show the currency really in use.
+  int _curShown = 0;
+
   Future<void> _onCur(String c, {bool keepRate = false}) async {
     final sv = ref.read(servicesProvider);
+    final change = !loading && c != cur;
+    if (change && _hasTypedAmounts) {
+      // 100 dollars must never silently become 100 pounds
+      final ok = await confirm(
+        context,
+        'تغيير العملة إلى $c سيمسح المبالغ المدخلة بالعملة $cur (الأسعار اليدوية والخصم والنقل والمدفوع والنقلات المختارة) ويعيد تحميل أسعار المواد. هل تريد المتابعة؟',
+      );
+      if (!mounted) return;
+      if (!ok) {
+        setState(() => _curShown++);
+        return;
+      }
+    }
     cur = c;
     if (c == base) {
       rate.text = '1';
     } else if (original == null && !keepRate) {
-      final r = await sv.currency.latestRate(c);
+      final d = date.text.trim();
+      final r = RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(d)
+          ? await sv.currency.rateOn(c, d)
+          : await sv.currency.latestRate(c);
+      if (!mounted || cur != c) return;
       rate.text = r == null
           ? ''
           : Fx.fmt(r, Fx.rScale, trim: true).replaceAll(',', '');
@@ -606,23 +637,47 @@ class _S extends ConsumerState<InvoiceDialog> {
       final bs = boxes.where((b) => b.extra == c).toList();
       boxId = bs.isEmpty ? null : bs.first.id as int;
     }
+    if (change) {
+      for (final t in [discount, paid, transport, freightPaid]) {
+        t.clear();
+      }
+      tripIds = [];
+      tripQty = {};
+      for (final l in lines) {
+        l.gen++;
+        l.manualPrice = false;
+        l.price.clear();
+      }
+      for (final l in [...lines]) {
+        await _refreshPrice(l);
+        if (!mounted) return;
+      }
+    }
     if (mounted) setState(() {});
     if (!loading) await _loadParty();
   }
 
   Future<void> _onProduct(_Line l, Opt? o) async {
     final db = ref.read(servicesProvider).db;
+    final gen = ++l.gen;
+    bool stale() => !mounted || gen != l.gen || !lines.contains(l);
     l.productId = o?.id as int?;
+    // nothing of the previous product may survive the change
     l.units = [];
     l.unitId = null;
-    if (o == null) {
-      setState(() {});
-      return;
-    }
+    l.factors = {};
+    l.stockBase = null;
+    l.baseUnit = '';
+    l.ret = null;
+    l.manualPrice = false;
+    l.price.clear();
+    setState(() {});
+    if (o == null) return;
     final us = await db.q(
       'SELECT pu.unit_id, u.name, pu.can_buy, pu.can_sell, p.base_unit_id FROM product_units pu JOIN units u ON u.id=pu.unit_id JOIN products p ON p.id=pu.product_id WHERE pu.product_id=? AND pu.active=1 AND pu.factor_confirmed=1 AND ${widget.docType == 'sale' ? 'pu.can_sell=1' : 'pu.can_buy=1'} ORDER BY pu.id',
       [l.productId],
     );
+    if (stale()) return;
     l.units = us.map((r) => Opt(r['unit_id']!, '${r['name']}')).toList();
     if (us.isNotEmpty) {
       l.unitId =
@@ -631,22 +686,35 @@ class _S extends ConsumerState<InvoiceDialog> {
               as int;
     }
     await _refreshPrice(l);
+    if (stale()) return;
     await _loadStock(l);
     if (mounted) setState(() {});
   }
 
+  /// Puts the listed price of the line's product, unit and currency; without
+  /// one the field is left empty, never holding another choice's price.
   Future<void> _refreshPrice(_Line l) async {
     if (!isSale || isReturn || l.productId == null || l.unitId == null) return;
+    if (l.manualPrice) return;
+    final gen = l.gen, pid = l.productId, uid = l.unitId, c = cur;
+    final kind = wholesale ? 'wholesale' : 'retail';
     final r = await ref.read(servicesProvider).db.q1(
       'SELECT price FROM product_prices WHERE product_id=? AND unit_id=? AND currency_code=? AND kind=?',
-      [l.productId, l.unitId, cur, wholesale ? 'wholesale' : 'retail'],
+      [pid, uid, c, kind],
     );
-    if (r != null)
-      l.price.text = Fx.fmt(
-        r['price'] as int,
-        Fx.mScale,
-        trim: true,
-      ).replaceAll(',', '');
+    if (!mounted ||
+        gen != l.gen ||
+        !lines.contains(l) ||
+        l.manualPrice ||
+        uid != l.unitId ||
+        c != cur ||
+        kind != (wholesale ? 'wholesale' : 'retail')) {
+      return;
+    }
+    l.price.text = r == null
+        ? ''
+        : Fx.fmt(r['price'] as int, Fx.mScale, trim: true).replaceAll(',', '');
+    setState(() {});
   }
 
   int _lineTotal(_Line l) =>
@@ -670,6 +738,8 @@ class _S extends ConsumerState<InvoiceDialog> {
   InvoiceInput _input() {
     final ls = lines.where((l) => qtyOf(l.qty) > 0).toList();
     for (final l in ls) {
+      if (!isReturn && l.price.text.trim().isEmpty)
+        throw AppException('السعر غير محدد لأحد البنود؛ أدخله قبل الحفظ');
       if (l.productId == null || l.unitId == null)
         throw AppException('أكمل بيانات المادة والوحدة في جميع البنود');
       if (l.maxQty != null && qtyOf(l.qty) > l.maxQty!)
@@ -1057,6 +1127,9 @@ class _S extends ConsumerState<InvoiceDialog> {
                           value: l.unitId,
                           onChanged: (v) async {
                             l.unitId = v as int?;
+                            l.gen++;
+                            l.manualPrice = false;
+                            l.price.clear();
                             await _refreshPrice(l);
                             setState(() {});
                           },
@@ -1080,10 +1153,12 @@ class _S extends ConsumerState<InvoiceDialog> {
                   width: 110,
                   child: TF(
                     l.price,
-                    'السعر',
+                    l.productId != null && l.price.text.trim().isEmpty
+                        ? 'السعر غير محدد'
+                        : 'السعر',
                     num: true,
                     readOnly: isReturn,
-                    onChanged: (_) => setState(() {}),
+                    onChanged: (_) => setState(() => l.manualPrice = true),
                     // Enter on a complete line goes to the next line's product
                     onSubmit: () {
                       if (isReturn ||
@@ -1286,6 +1361,7 @@ class _S extends ConsumerState<InvoiceDialog> {
                             child: IgnorePointer(
                               ignoring: isReturn,
                               child: DD(
+                                key: ValueKey('cur-$cur-$_curShown'),
                                 label: 'العملة',
                                 options: [
                                   for (final c in currencies)
