@@ -770,6 +770,27 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
   int get remaining => totals.remaining;
 
   InvoiceInput _input() {
+    // a mistyped value stops the save; it never silently drops a line
+    for (final (n, l) in lines.indexed) {
+      if (isReturn && l.qty.text.trim().isEmpty) continue;
+      final started =
+          l.productId != null ||
+          l.qty.text.trim().isNotEmpty ||
+          l.price.text.trim().isNotEmpty;
+      if (started && !isReturn && qtyOf(l.qty) <= 0) {
+        throw AppException('أدخل كمية صحيحة في البند ${n + 1} أو احذفه');
+      }
+    }
+    for (final (name, c) in [
+      ('الخصم', discount),
+      ('المدفوع', paid),
+      ('النقل', transport),
+      ('المدفوع للناقل', freightPaid),
+    ]) {
+      if (c.text.trim().isNotEmpty && Fx.tryParse(c.text, Fx.mScale) == null) {
+        throw AppException('قيمة «$name» غير صحيحة');
+      }
+    }
     final ls = lines.where((l) => qtyOf(l.qty) > 0).toList();
     for (final l in ls) {
       if (!isReturn && l.price.text.trim().isEmpty)

@@ -48,6 +48,28 @@ void main() {
     },
   );
 
+  test('the column decides the cell type, not how the text looks', () async {
+    final book = xl.Excel.decodeBytes(
+      await ExportService.xlsx(
+        TableDoc(
+          title: 't',
+          headers: const ['رقم المستند', 'البيان', 'المبلغ'],
+          numeric: const {2},
+          rows: const [
+            ['2026-02-01', '2026-03-04', '5'],
+          ],
+        ),
+      ),
+    );
+    final row = book.tables.values.first.rows.last;
+    expect(row[0]!.value, isA<xl.TextCellValue>());
+    expect(row[1]!.value, isA<xl.TextCellValue>());
+    expect(
+      row[2]!.value,
+      anyOf(isA<xl.IntCellValue>(), isA<xl.DoubleCellValue>()),
+    );
+  });
+
   test('PDF builds for one and for many pages', () async {
     final dir = Directory('build/samples')..createSync(recursive: true);
     for (final n in [3, 120]) {

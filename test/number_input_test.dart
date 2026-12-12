@@ -25,5 +25,11 @@ void main() {
     expect(await type(['١٢٣٤']), '1,234');
     expect(await type(['۱۲۳۴']), '1,234');
     expect(Fx.parse('۱٫۵', Fx.qScale), 15000);
+    // two decimal points or an inner minus are refused, not "repaired"
+    expect(await type(['1.2', '1.2.3']), '1.2');
+    expect(await type(['12', '12-5']), '12');
+    expect(await type(['7', '1.250.50']), '7');
+    expect(await type(['7', '1,,250']), '7');
+    expect(await type(['-', '-1250']), '-1,250');
   });
 }

@@ -214,7 +214,10 @@ class PageBar extends StatelessWidget {
 /// own order inside Arabic text. For display only; never stored or copied.
 String bidi(String t) => t.replaceAllMapped(
   RegExp(
-    r'(?<![A-Za-z0-9-])-?\d+(?:[,.]\d+)*(?:-\d+)+|(?<![A-Za-z0-9])-\d+(?:[,.]\d+)*',
+    r'(?<![A-Za-z0-9-])-?\d+(?:[,.]\d+)*(?:[-–]\d+)+|(?<![A-Za-z0-9])-\d+(?:[,.]\d+)*',
   ),
   (m) => '\u2066${m[0]}\u2069',
 );
+
+/// Screen-only direction marks never leave the program through the clipboard.
+String stripBidi(String t) => t.replaceAll(RegExp('[\u2066-\u2069]'), '');

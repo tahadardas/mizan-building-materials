@@ -8,6 +8,9 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
+/// What a column holds; export decides by this, never by how a cell looks.
+enum ColType { text, identifier, phone, date, number }
+
 /// Tabular document used for printing / PDF / Excel (invoices, statements, reports).
 class TableDoc {
   TableDoc({
@@ -22,7 +25,23 @@ class TableDoc {
     this.landscape = false,
     this.module,
     this.needs = const {},
+    this.types = const {},
   });
+
+  /// Columns whose kind the heading does not already say.
+  final Map<int, ColType> types;
+
+  ColType typeOf(int i) {
+    final set = types[i];
+    if (set != null) return set;
+    if (numeric.contains(i)) return ColType.number;
+    final h = i < headers.length ? headers[i] : '';
+    if (h.contains('تاريخ')) return ColType.date;
+    if (h.contains('هاتف')) return ColType.phone;
+    if (RegExp('رقم|رمز|كود|باركود|#').hasMatch(h)) return ColType.identifier;
+    return ColType.text;
+  }
+
   final String title, subtitle;
   final List<String> info; // header lines (center name, party, period ...)
   final List<String> headers;
@@ -48,7 +67,7 @@ Future<Uint8List> _loadFont() async => _font ??= (await rootBundle.load(
 /// mirrored by the right-to-left layout, and the font has no direction marks:
 /// each one is laid out as its own left-to-right piece inside the line.
 final _ltrRun = RegExp(
-  r'(?<![A-Za-z0-9-])-?\d+(?:[,.]\d+)*(?:-\d+)+|(?<![A-Za-z0-9])-\d+(?:[,.]\d+)*',
+  r'(?<![A-Za-z0-9-])-?\d+(?:[,.]\d+)*(?:[-–]\d+)+|(?<![A-Za-z0-9])-\d+(?:[,.]\d+)*',
 );
 
 pw.Widget _pdfText(
@@ -57,6 +76,7 @@ pw.Widget _pdfText(
   pw.TextAlign? align,
   pw.TextStyle? style,
 }) {
+  t = t.replaceAll(RegExp('[\u2066-\u2069]'), '');
   if (direction != pw.TextDirection.rtl ||
       !RegExp(r'[؀-ۿ]').hasMatch(t) ||
       !_ltrRun.hasMatch(t)) {
@@ -90,6 +110,20 @@ pw.Widget _pdfText(
     textAlign: align,
     text: pw.TextSpan(style: style, children: spans),
   );
+}
+
+/// Relative width of a column: its longest text, within sensible limits.
+double _weight(TableDoc d, int i) {
+  var w = d.headers[i].length;
+  for (final row in d.rows.take(200)) {
+    if (i < row.length && row[i].length > w) w = row[i].length;
+  }
+  if (d.totals != null && i < d.totals!.length && d.totals![i].length > w) {
+    w = d.totals![i].length;
+  }
+  // figures and dates must not wrap
+  final min = d.typeOf(i) == ColType.text ? 6 : 9;
+  return w.clamp(w <= 3 ? 3 : min, 32).toDouble();
 }
 
 Future<Uint8List> _buildPdf((Uint8List, TableDoc) a) async {
@@ -162,8 +196,11 @@ Future<Uint8List> _buildPdf((Uint8List, TableDoc) a) async {
         pw.SizedBox(height: 8),
         pw.Table(
           border: pw.TableBorder.all(color: PdfColors.grey500, width: .4),
+          // by content: a wide name column, narrow numbers; index is physical
+          // (the columns are mirrored for right-to-left)
           columnWidths: {
-            for (var i = 0; i < n; i++) i: const pw.FlexColumnWidth(),
+            for (var i = 0; i < n; i++)
+              n - 1 - i: pw.FlexColumnWidth(_weight(d, i)),
           },
           children: [
             pw.TableRow(
@@ -208,8 +245,10 @@ Future<Uint8List> _buildPdf((Uint8List, TableDoc) a) async {
   return doc.save();
 }
 
-xl.CellValue _xlsxValue(String text, bool numeric) {
-  final date = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(text);
+xl.CellValue _xlsxValue(String text, ColType type) {
+  final date = type == ColType.date
+      ? RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(text)
+      : null;
   if (date != null) {
     return xl.DateCellValue(
       year: int.parse(date[1]!),
@@ -219,7 +258,7 @@ xl.CellValue _xlsxValue(String text, bool numeric) {
   }
   final raw = text.replaceAll(',', '').replaceAll('\u2212', '-').trim();
   // beyond 15 digits Excel would silently round: keep the exact text
-  if (numeric &&
+  if (type == ColType.number &&
       RegExp(r'^-?\d+(\.\d+)?$').hasMatch(raw) &&
       raw.replaceAll(RegExp(r'[-.]'), '').length <= 15) {
     return xl.DoubleCellValue(double.parse(raw));
@@ -240,7 +279,7 @@ Uint8List _buildXlsx(TableDoc d) {
         xl.CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r),
       );
       cell.value = data
-          ? _xlsxValue(row[c], d.numeric.contains(c))
+          ? _xlsxValue(row[c], d.typeOf(c))
           : xl.TextCellValue(row[c]);
       if (bold) cell.cellStyle = xl.CellStyle(bold: true);
     }
@@ -293,7 +332,7 @@ class ExportService {
     return [
       d.headers.join('\t'),
       for (final r in d.rows) r.join('\t'),
-    ].join('\n');
+    ].join('\n').replaceAll(RegExp('[\u2066-\u2069]'), '');
   }
 
   /// False when the print dialog was cancelled or the job was refused.

@@ -273,7 +273,7 @@ class _DataGridState extends State<DataGrid> {
       if (mounted) toast(context, '$e', error: true);
       return;
     }
-    await Clipboard.setData(ClipboardData(text: txt));
+    await Clipboard.setData(ClipboardData(text: stripBidi(txt)));
     if (mounted) toast(context, done);
   }
 

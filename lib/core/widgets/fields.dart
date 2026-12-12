@@ -49,11 +49,16 @@ class ThousandsFormatter extends TextInputFormatter {
       return old; // ambiguous paste such as "1,5": keep what was there
     }
     final raw = Fx.latinDigits(text);
+    // "1.2.3" and "12-5" are mistakes, never "1.23" or "125"
+    final plain = raw.replaceAll(RegExp(r'[,٬\s]'), '');
+    if ('.'.allMatches(plain).length > 1 || plain.lastIndexOf('-') > 0) {
+      return old;
+    }
     final neg = raw.startsWith('-');
     var t = raw.replaceAll(RegExp(r'[^0-9.]'), '');
     final dot = t.indexOf('.');
     var whole = dot < 0 ? t : t.substring(0, dot);
-    final frac = dot < 0 ? null : t.substring(dot + 1).replaceAll('.', '');
+    final frac = dot < 0 ? null : t.substring(dot + 1);
     final sb = StringBuffer();
     for (var i = 0; i < whole.length; i++) {
       if (i > 0 && (whole.length - i) % 3 == 0) sb.write(',');
