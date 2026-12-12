@@ -1144,8 +1144,25 @@ class _S extends ConsumerState<InvoiceDialog> {
         const SingleActivator(LogicalKeyboardKey.keyP, control: true): () =>
             _save(print: true),
         const SingleActivator(LogicalKeyboardKey.escape): _close,
-        if (!isReturn)
+        if (!isReturn) ...{
           const SingleActivator(LogicalKeyboardKey.insert): _addLine,
+          const SingleActivator(
+            LogicalKeyboardKey.home,
+            control: true,
+          ): () async {
+            if (!typingNow()) {
+              _openId(await docFirst(ref, 'invoice', docType: widget.docType));
+            }
+          },
+          const SingleActivator(
+            LogicalKeyboardKey.end,
+            control: true,
+          ): () async {
+            if (!typingNow()) {
+              _openId(await docLast(ref, 'invoice', docType: widget.docType));
+            }
+          },
+        },
         const SingleActivator(LogicalKeyboardKey.delete, control: true):
             _removeFocusedLine,
       },

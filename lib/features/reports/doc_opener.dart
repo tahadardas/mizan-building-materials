@@ -263,6 +263,7 @@ Future<int?> docLastDb(
   String kind, {
   String? docType,
   bool live = false,
+  bool oldest = false,
   Session? session,
 }) async {
   final t = _tables[kind]!;
@@ -274,7 +275,7 @@ Future<int?> docLastDb(
   final live0 = live ? _live(kind).replaceFirst(' AND ', '') : '';
   if (live0.isNotEmpty) conds.add(live0);
   final r = await db.q1(
-    'SELECT id FROM ${t.$1}${conds.isEmpty ? '' : ' WHERE ${conds.join(' AND ')}'} ORDER BY id DESC LIMIT 1',
+    'SELECT id FROM ${t.$1}${conds.isEmpty ? '' : ' WHERE ${conds.join(' AND ')}'} ORDER BY id ${oldest ? 'ASC' : 'DESC'} LIMIT 1',
     [if (docType != null && t.$3 != null) docType],
   );
   return r?['id'] as int?;
@@ -286,6 +287,19 @@ Future<int?> docLast(WidgetRef w, String kind, {String? docType}) => docLastDb(
   docType: docType,
   session: w.read(servicesProvider).session,
 );
+
+/// Oldest visible document (same type, filters and permissions as [docLast]).
+Future<int?> docFirst(WidgetRef w, String kind, {String? docType}) => docLastDb(
+  w.read(servicesProvider).db,
+  kind,
+  docType: docType,
+  oldest: true,
+  session: w.read(servicesProvider).session,
+);
+
+/// Ctrl+Home / Ctrl+End must not fire while a text field owns the key.
+bool typingNow() =>
+    FocusManager.instance.primaryFocus?.context?.widget is EditableText;
 
 Future<int?> docByNumberDb(
   AppDatabase db,

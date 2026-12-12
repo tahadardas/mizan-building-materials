@@ -694,6 +694,28 @@ void main() {
     },
   );
 
+  test(
+    'cash movements report: opening once, running balance, closing',
+    () async {
+      await drain();
+      await usd('capital', '100', '2026-03-01');
+      await usd('drawing', '30', '2026-03-05');
+      await usd('capital', '50', '2026-03-09');
+      final def = reportDefs2.firstWhere((r) => r.id == 'cash_moves');
+      final r = await def.build(
+        sv,
+        RParams(from: '2026-03-05', to: '2026-03-31', cur: 'USD'),
+      );
+      final run = r.headers.indexOf('الرصيد');
+      expect(r.rows.map((x) => x[run]).toList(), [
+        fmtMoney(d('70'), 'USD'),
+        fmtMoney(d('120'), 'USD'),
+      ]);
+      expect(r.note, contains('أول المدة ${fmtMoney(d('100'), 'USD')}'));
+      expect(r.note, contains('ختامي ${fmtMoney(d('120'), 'USD')}'));
+    },
+  );
+
   test('D08: closing sees what was open AT the closing date', () async {
     await sv.accounting.setSetting('allow_negative_stock', '1');
     await sv.trading.saveAndPost(purchase(sand, m3, '1', '5', paid: '5'));

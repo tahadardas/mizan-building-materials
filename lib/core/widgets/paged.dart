@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../app/theme.dart';
 import '../database/app_database.dart';
 import 'fields.dart';
@@ -64,7 +65,25 @@ class _PagedBoxState extends State<PagedBox> {
   Widget build(BuildContext context) => Column(
     children: [
       Expanded(
-        child: AsyncBox<List<DRow>>(future: f, builder: widget.builder),
+        // Ctrl+PageDown / Ctrl+PageUp turn the page (plain PageUp/Down move
+        // inside the grid)
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(
+              LogicalKeyboardKey.pageDown,
+              control: true,
+            ): () {
+              if (more) _go(page + 1);
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.pageUp,
+              control: true,
+            ): () {
+              if (page > 0) _go(page - 1);
+            },
+          },
+          child: AsyncBox<List<DRow>>(future: f, builder: widget.builder),
+        ),
       ),
       if (page > 0 || more)
         Row(

@@ -514,12 +514,18 @@ final reportDefs = <RDef>[
           ],
       ],
       numeric: {3, 4},
-      note: 'الأرصدة الحالية',
+      note: () {
+        final per = <String, int>{};
+        for (final r in rows) {
+          per['${r['unit']}'] = (per['${r['unit']}'] ?? 0) + (r['q'] as int);
+        }
+        return 'الأرصدة الحالية • ${rows.length} مادة • المجموع حسب الوحدة: ${per.entries.map((e) => '${e.key} ${_q(e.value)}').join('، ')}';
+      }(),
     );
   }, filters: {'q'}),
   RDef('product_moves', 'حركة مادة', 'تجارية ومخزنية', (sv, p) async {
     final rows = await sv.db.q(
-      "SELECT m.date,p.name,m.type,m.qty_base,m.doc_no,m.notes,m.source_type st,m.source_id sid FROM inventory_movements m JOIN products p ON p.id=m.product_id WHERE p.name LIKE ? AND m.date BETWEEN ? AND ? ORDER BY m.date,m.id",
+      "SELECT m.date,p.name,u.name unit,m.type,m.qty_base,m.doc_no,m.notes,m.source_type st,m.source_id sid FROM inventory_movements m JOIN products p ON p.id=m.product_id JOIN units u ON u.id=p.base_unit_id WHERE p.name LIKE ? AND m.date BETWEEN ? AND ? ORDER BY m.date,m.id",
       [_like(p), p.from, p.to],
     );
     return RData(
@@ -537,7 +543,14 @@ final reportDefs = <RDef>[
       ],
       numeric: {3},
       refs: [for (final r in rows) '${r['st']}:${r['sid']}'],
-      note: 'اكتب اسم المادة في خانة البحث',
+      note: () {
+        final per = <String, int>{};
+        for (final r in rows) {
+          per['${r['unit']}'] =
+              (per['${r['unit']}'] ?? 0) + (r['qty_base'] as int);
+        }
+        return 'اكتب اسم المادة في خانة البحث • ${rows.length} حركة • صافي الحركة حسب الوحدة: ${per.entries.map((e) => '${e.key} ${_q(e.value)}').join('، ')}';
+      }(),
     );
   }, filters: {'range', 'q'}),
   RDef('stock_counts', 'جرد المخزون', 'تجارية ومخزنية', (sv, p) async {
@@ -767,25 +780,62 @@ Future<RData> _ledger(
 final reportDefs2 = <RDef>[
   RDef('cash_moves', 'حركة الصندوق', 'مالية', (sv, p) async {
     final rows = await sv.db.q(
-      "SELECT e.date,c.name box,e.source_type st,e.source_id sid,e.description,l.currency_code cur,l.debit_orig d,l.credit_orig cr FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ? AND COALESCE(e.description,'') LIKE ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
+      "SELECT e.date,c.id boxid,c.name box,e.source_type st,e.source_id sid,e.description,l.currency_code cur,l.debit_orig d,l.credit_orig cr FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ? AND COALESCE(e.description,'') LIKE ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
       [p.from, p.to, _like(p)],
     );
+    // the balance each box held before the period (stated once, not per row)
+    final opening = <String, int>{};
+    for (final r in await sv.db.q(
+      "SELECT c.id boxid,l.currency_code cur,SUM(l.debit_orig-l.credit_orig) v FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date<?${_cur(p, 'l.currency_code')} GROUP BY c.id,l.currency_code",
+      [p.from],
+    )) {
+      opening['${r['boxid']}|${r['cur']}'] = r['v'] as int;
+    }
+    final run = {...opening};
+    final inn = <String, int>{}, out = <String, int>{};
+    final open0 = <String, int>{};
+    final out_rows = <List<String>>[];
+    for (final r in rows) {
+      final k = '${r['boxid']}|${r['cur']}';
+      final cur = '${r['cur']}';
+      run[k] = (run[k] ?? 0) + (r['d'] as int) - (r['cr'] as int);
+      inn[cur] = (inn[cur] ?? 0) + (r['d'] as int);
+      out[cur] = (out[cur] ?? 0) + (r['cr'] as int);
+      out_rows.add([
+        '${r['date']}',
+        '${r['box']}',
+        typeLabel('${r['st']}'),
+        '${r['description'] ?? ''}',
+        cur,
+        _m(r['d'], r['cur']),
+        _m(r['cr'], r['cur']),
+        _m(run[k], r['cur']),
+      ]);
+    }
+    for (final e in opening.entries) {
+      final cur = e.key.split('|')[1];
+      open0[cur] = (open0[cur] ?? 0) + e.value;
+    }
+    final curs = {...inn.keys, ...out.keys, ...open0.keys}.toList()..sort();
     return RData(
-      ['التاريخ', 'الصندوق', 'المستند', 'البيان', 'العملة', 'وارد', 'صادر'],
       [
-        for (final r in rows)
-          [
-            '${r['date']}',
-            '${r['box']}',
-            typeLabel('${r['st']}'),
-            '${r['description'] ?? ''}',
-            '${r['cur']}',
-            _m(r['d'], r['cur']),
-            _m(r['cr'], r['cur']),
-          ],
+        'التاريخ',
+        'الصندوق',
+        'المستند',
+        'البيان',
+        'العملة',
+        'وارد',
+        'صادر',
+        'الرصيد',
       ],
-      numeric: {5, 6},
+      out_rows,
+      numeric: {5, 6, 7},
       refs: [for (final r in rows) '${r['st']}:${r['sid']}'],
+      // each currency separately: opening + in - out = closing
+      note: [
+        for (final c in curs)
+          '$c: أول المدة ${_m(open0[c] ?? 0, c)} • وارد ${_m(inn[c] ?? 0, c)} • صادر ${_m(out[c] ?? 0, c)} • ختامي ${_m((open0[c] ?? 0) + (inn[c] ?? 0) - (out[c] ?? 0), c)}',
+      ].join('\n'),
     );
   }, needs: 'reports.financial'),
   RDef(

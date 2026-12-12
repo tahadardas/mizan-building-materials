@@ -299,9 +299,52 @@ class _VS extends ConsumerState<_Vouchers> {
     ],
   );
 
+  /// Totals of EVERY voucher matching the filters (not just this page), per
+  /// currency: money in, money out, and how many documents.
+  Future<List<DRow>> _totals() => ref.read(servicesProvider).db.q(
+    "SELECT v.currency_code cur, COUNT(*) n, COALESCE(SUM(CASE WHEN v.voucher_type IN ('receipt','capital') THEN v.amount ELSE 0 END),0) inn, COALESCE(SUM(CASE WHEN v.voucher_type IN ('payment','expense','advance','wage','drawing') THEN v.amount ELSE 0 END),0) out FROM vouchers v LEFT JOIN contacts c ON c.id=v.contact_id LEFT JOIN employees e ON e.id=v.employee_id WHERE v.status='posted' AND v.date BETWEEN ? AND ? AND (COALESCE(c.name,'') LIKE ? OR COALESCE(e.name,'') LIKE ? OR COALESCE(v.description,'') LIKE ?) GROUP BY v.currency_code ORDER BY v.currency_code",
+    [
+      from.text,
+      to.text,
+      '%${q.text.trim()}%',
+      '%${q.text.trim()}%',
+      '%${q.text.trim()}%',
+    ],
+  );
+
+  late Future<List<DRow>> totals = _totals();
+
+  Widget _totalsBar() => FutureBuilder<List<DRow>>(
+    future: totals,
+    builder: (_, snap) {
+      final rows = snap.data ?? const <DRow>[];
+      if (rows.isEmpty) return const SizedBox.shrink();
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        color: C.bg,
+        child: Wrap(
+          spacing: 24,
+          runSpacing: 4,
+          children: [
+            for (final r in rows)
+              Text(
+                bidi(
+                  '${r['cur']}: ${r['n']} سند • قبض ${fmtMoney(r['inn'] as int, r['cur'] as String)} • صرف ${fmtMoney(r['out'] as int, r['cur'] as String)} • صافي ${fmtMoney((r['inn'] as int) - (r['out'] as int), r['cur'] as String)}',
+                ),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+          ],
+        ),
+      );
+    },
+  );
+
   void reload() => setState(() {
     page = 0;
     f = _load();
+    totals = _totals();
   });
 
   void _go(int p) => setState(() {
@@ -407,6 +450,7 @@ class _VS extends ConsumerState<_Vouchers> {
             ),
           ),
           PageBar(page: page, hasMore: more, onPage: _go),
+          _totalsBar(),
         ],
       ),
     );
