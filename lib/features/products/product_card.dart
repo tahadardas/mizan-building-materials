@@ -1,3 +1,4 @@
+import '../../core/widgets/unsaved.dart';
 import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -39,7 +40,7 @@ class ProductCard extends ConsumerStatefulWidget {
 }
 
 class _S extends ConsumerState<ProductCard>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, Unsaved<ProductCard> {
   late final TabController tc;
   final code = TextEditingController(),
       name = TextEditingController(),
@@ -130,7 +131,9 @@ class _S extends ConsumerState<ProductCard>
     } else {
       code.text = await sv.products.nextCode();
     }
-    if (mounted) setState(() => loading = false);
+    if (!mounted) return;
+    setState(() => loading = false);
+    markClean();
   }
 
   void _ensurePrices(_UnitRow r) {
@@ -140,6 +143,32 @@ class _S extends ConsumerState<ProductCard>
       }
     }
   }
+
+  @override
+  bool get saving => busy;
+
+  @override
+  String snapshot() => [
+    code.text,
+    name.text,
+    minStock.text,
+    barcode.text,
+    notes.text,
+    category,
+    baseUnit,
+    active,
+    for (final r in rows)
+      [
+        r.unitId,
+        r.val.text,
+        r.perBase,
+        r.canBuy,
+        r.canSell,
+        r.confirmed,
+        for (final e in r.prices.entries)
+          if (e.value.text.isNotEmpty) '${e.key}=${e.value.text}',
+      ].join(','),
+  ].join('|');
 
   Future<void> _save() async {
     if (busy) return;
@@ -586,89 +615,98 @@ class _S extends ConsumerState<ProductCard>
   @override
   Widget build(BuildContext context) {
     final isNew = widget.id == null;
-    return KeyScope(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            Navigator.pop(context),
-      },
-      child: Dialog(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 920, maxHeight: 660),
-          child: loading
-              ? const SizedBox(
-                  height: 200,
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              : Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            isNew
-                                ? 'بطاقة مادة جديدة'
-                                : 'بطاقة مادة: ${name.text}',
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                              color: C.primary,
-                            ),
-                          ),
-                          const Spacer(),
-                          FilledButton(
-                            onPressed: busy ? null : _save,
-                            child: const Text('حفظ (Ctrl+S)'),
-                          ),
-                          gap(),
-                          OutlinedButton(
-                            onPressed: () => Navigator.pop(context),
-                            child: const Text('إغلاق'),
-                          ),
-                        ],
-                      ),
-                      TabBar(
-                        controller: tc,
-                        isScrollable: true,
-                        tabAlignment: TabAlignment.start,
-                        tabs: [
-                          for (final t in [
-                            'المعلومات الأساسية',
-                            'الوحدات والأسعار',
-                            'الرصيد الحالي',
-                            'حركة المادة',
-                            'المشتريات والمبيعات',
-                            'التكلفة والربحية',
-                          ])
-                            Tab(text: t, height: 38),
-                        ],
-                      ),
-                      Expanded(
-                        child: TabBarView(
-                          controller: tc,
-                          physics: const NeverScrollableScrollPhysics(),
+    return guarded(
+      KeyScope(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
+          const SingleActivator(LogicalKeyboardKey.escape): closeWindow,
+        },
+        child: Dialog(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 920, maxHeight: 660),
+            child: loading
+                ? const SizedBox(
+                    height: 200,
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                : Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      children: [
+                        Row(
                           children: [
-                            _basic(),
-                            _unitsTab(),
-                            isNew
-                                ? const Center(child: Text('احفظ المادة أولاً'))
-                                : _balanceTab(),
-                            isNew
-                                ? const Center(child: Text('احفظ المادة أولاً'))
-                                : _moves(),
-                            isNew
-                                ? const Center(child: Text('احفظ المادة أولاً'))
-                                : _docs(),
-                            isNew
-                                ? const Center(child: Text('احفظ المادة أولاً'))
-                                : _profit(),
+                            Text(
+                              isNew
+                                  ? 'بطاقة مادة جديدة'
+                                  : 'بطاقة مادة: ${name.text}',
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: C.primary,
+                              ),
+                            ),
+                            const Spacer(),
+                            FilledButton(
+                              onPressed: busy ? null : _save,
+                              child: const Text('حفظ (Ctrl+S)'),
+                            ),
+                            gap(),
+                            OutlinedButton(
+                              onPressed: closeWindow,
+                              child: const Text('إغلاق'),
+                            ),
                           ],
                         ),
-                      ),
-                    ],
+                        TabBar(
+                          controller: tc,
+                          isScrollable: true,
+                          tabAlignment: TabAlignment.start,
+                          tabs: [
+                            for (final t in [
+                              'المعلومات الأساسية',
+                              'الوحدات والأسعار',
+                              'الرصيد الحالي',
+                              'حركة المادة',
+                              'المشتريات والمبيعات',
+                              'التكلفة والربحية',
+                            ])
+                              Tab(text: t, height: 38),
+                          ],
+                        ),
+                        Expanded(
+                          child: TabBarView(
+                            controller: tc,
+                            physics: const NeverScrollableScrollPhysics(),
+                            children: [
+                              _basic(),
+                              _unitsTab(),
+                              isNew
+                                  ? const Center(
+                                      child: Text('احفظ المادة أولاً'),
+                                    )
+                                  : _balanceTab(),
+                              isNew
+                                  ? const Center(
+                                      child: Text('احفظ المادة أولاً'),
+                                    )
+                                  : _moves(),
+                              isNew
+                                  ? const Center(
+                                      child: Text('احفظ المادة أولاً'),
+                                    )
+                                  : _docs(),
+                              isNew
+                                  ? const Center(
+                                      child: Text('احفظ المادة أولاً'),
+                                    )
+                                  : _profit(),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+          ),
         ),
       ),
     );

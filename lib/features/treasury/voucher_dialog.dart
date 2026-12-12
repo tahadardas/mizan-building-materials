@@ -1,3 +1,4 @@
+import '../../core/widgets/unsaved.dart';
 import 'package:flutter/material.dart';
 import '../../core/permissions/permissions.dart';
 import '../../core/permissions/document_access.dart';
@@ -73,7 +74,7 @@ class VoucherDialog extends ConsumerStatefulWidget {
   ConsumerState<VoucherDialog> createState() => _S();
 }
 
-class _S extends ConsumerState<VoucherDialog> {
+class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
   late String type;
   final date = TextEditingController(text: today()),
       amount = TextEditingController(),
@@ -98,6 +99,7 @@ class _S extends ConsumerState<VoucherDialog> {
       toast(context, 'لا يوجد مستند', error: true);
       return;
     }
+    if (!await mayLeave() || !mounted) return;
     final nav = Navigator.of(context, rootNavigator: true);
     final ctx = nav.context;
     final w = ref;
@@ -227,7 +229,9 @@ class _S extends ConsumerState<VoucherDialog> {
       }
       await _hint();
     }
-    if (mounted) setState(() => loading = false);
+    if (!mounted) return;
+    setState(() => loading = false);
+    markClean();
   }
 
   String get boxCur =>
@@ -294,6 +298,30 @@ class _S extends ConsumerState<VoucherDialog> {
     if (mounted) setState(() {});
   }
 
+  @override
+  bool get saving => busy;
+
+  @override
+  String snapshot() => [
+    type,
+    date.text,
+    amount.text,
+    rate.text,
+    debtAmt.text,
+    toAmount.text,
+    toRate.text,
+    desc.text,
+    boxId,
+    toBoxId,
+    contactId,
+    employeeId,
+    expType,
+    equipId,
+    direction,
+    debtCur,
+    prepay,
+  ].join('|');
+
   Future<void> _save() async {
     if (busy) return;
     setState(() => busy = true);
@@ -350,322 +378,328 @@ class _S extends ConsumerState<VoucherDialog> {
               : true,
         )
         .toList();
-    return KeyScope(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            Navigator.pop(context),
-      },
-      child: Dialog(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640, maxHeight: 680),
-          child: loading
-              ? const SizedBox(
-                  height: 200,
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              : Padding(
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      DocNavBar(
-                        label: widget.editId == null ? 'جديد' : docLabel,
-                        onPrev: () => _goNeighbor(-1),
-                        onNext: () => _goNeighbor(1),
-                        onJump: _goNumber,
-                      ),
-                      gap(6),
-                      Text(
-                        '${widget.editId != null ? 'تعديل: ' : ''}${voucherTypes[type]!}',
-                        style: const TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800,
-                          color: C.primary,
+    return guarded(
+      KeyScope(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
+          const SingleActivator(LogicalKeyboardKey.escape): closeWindow,
+        },
+        child: Dialog(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640, maxHeight: 680),
+            child: loading
+                ? const SizedBox(
+                    height: 200,
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                : Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        DocNavBar(
+                          label: widget.editId == null ? 'جديد' : docLabel,
+                          onPrev: () => _goNeighbor(-1),
+                          onNext: () => _goNeighbor(1),
+                          onJump: _goNumber,
                         ),
-                      ),
-                      gap(12),
-                      Flexible(
-                        child: SingleChildScrollView(
-                          child: Column(
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: DD(
-                                      label: 'نوع السند',
-                                      options: [
-                                        for (final t in types)
-                                          Opt(t, voucherTypes[t]!),
-                                      ],
-                                      value: type,
-                                      onChanged: (v) {
-                                        type = v as String;
-                                        _hint();
-                                        setState(() {});
-                                      },
-                                    ),
-                                  ),
-                                  gap(),
-                                  Expanded(
-                                    child: DateF(
-                                      date,
-                                      'التاريخ',
-                                      onChanged: _boxChanged,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              gap(),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: DD(
-                                      label:
-                                          type == 'transfer' ||
-                                              type == 'exchange'
-                                          ? 'من صندوق'
-                                          : 'الصندوق',
-                                      options: boxOpts,
-                                      value: boxId,
-                                      onChanged: (v) {
-                                        boxId = v as int?;
-                                        _boxChanged();
-                                      },
-                                    ),
-                                  ),
-                                  gap(),
-                                  Expanded(
-                                    child: TF(
-                                      amount,
-                                      'المبلغ ($boxCur)',
-                                      num: true,
-                                      autofocus: true,
-                                      onChanged: (_) {
-                                        if (isDebt && debtCur == boxCur)
-                                          debtAmt.text = amount.text;
-                                      },
-                                    ),
-                                  ),
-                                  if (boxCur != base) ...[
-                                    gap(),
-                                    Expanded(
-                                      child: TF(
-                                        rate,
-                                        'سعر الصرف ($base/$boxCur)',
-                                        num: true,
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                              gap(),
-                              if (type == 'receipt' || type == 'payment') ...[
-                                Picker(
-                                  label: type == 'receipt'
-                                      ? 'الزبون'
-                                      : 'المورد',
-                                  options: contacts,
-                                  value: contactId,
-                                  onChanged: (o) {
-                                    contactId = o?.id as int?;
-                                    _hint();
-                                  },
-                                ),
-                                gap(),
+                        gap(6),
+                        Text(
+                          '${widget.editId != null ? 'تعديل: ' : ''}${voucherTypes[type]!}',
+                          style: const TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            color: C.primary,
+                          ),
+                        ),
+                        gap(12),
+                        Flexible(
+                          child: SingleChildScrollView(
+                            child: Column(
+                              children: [
                                 Row(
                                   children: [
                                     Expanded(
                                       child: DD(
-                                        label: 'عملة الدين المسدّد',
+                                        label: 'نوع السند',
                                         options: [
-                                          for (final c in curs) Opt(c, c),
+                                          for (final t in types)
+                                            Opt(t, voucherTypes[t]!),
                                         ],
-                                        value: debtCur,
+                                        value: type,
                                         onChanged: (v) {
-                                          debtCur = v as String;
-                                          if (debtCur == boxCur)
-                                            debtAmt.text = amount.text;
+                                          type = v as String;
                                           _hint();
-                                        },
-                                      ),
-                                    ),
-                                    gap(),
-                                    Expanded(
-                                      child: TF(
-                                        debtAmt,
-                                        'مبلغ الدين المسدّد ($debtCur)',
-                                        num: true,
-                                        readOnly: debtCur == boxCur,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                if (debtCur != boxCur)
-                                  const Padding(
-                                    padding: EdgeInsets.only(top: 4),
-                                    child: Align(
-                                      alignment:
-                                          AlignmentDirectional.centerStart,
-                                      child: Text(
-                                        'الدفع بعملة مختلفة: أدخل المبلغ المقبوض وسعر صرفه والمبلغ الذي يُسدَّد به من الدين؛ يُسجَّل فرق الصرف تلقائياً.',
-                                        style: TextStyle(
-                                          color: C.muted,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                SwitchListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  title: Text(
-                                    type == 'receipt'
-                                        ? 'دفعة مقدمة على حساب الزبون (بدون دين قائم)'
-                                        : 'دفعة مقدمة على حساب المورد (بدون دين قائم)',
-                                  ),
-                                  subtitle: const Text(
-                                    'تُوثَّق الدفعة في حسابه كرصيد دائن يظهر في كشف الحساب ويُخصم من فواتيره اللاحقة دون أي قيود.',
-                                    style: TextStyle(
-                                      color: C.muted,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                  value: prepay,
-                                  onChanged: (v) => setState(() => prepay = v),
-                                ),
-                                gap(),
-                              ],
-                              if (type == 'expense') ...[
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: DD(
-                                        label: 'نوع المصروف',
-                                        options: expTypes,
-                                        value: expType,
-                                        onChanged: (v) =>
-                                            setState(() => expType = v as int?),
-                                      ),
-                                    ),
-                                    gap(),
-                                    Expanded(
-                                      child: DD(
-                                        label: 'الآلية (اختياري)',
-                                        options: equips,
-                                        value: equipId,
-                                        allowNone: true,
-                                        onChanged: (v) =>
-                                            setState(() => equipId = v as int?),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                gap(),
-                              ],
-                              if (type == 'advance' || type == 'wage') ...[
-                                Picker(
-                                  label: 'العامل',
-                                  options: employees,
-                                  value: employeeId,
-                                  onChanged: (o) {
-                                    employeeId = o?.id as int?;
-                                    _hint();
-                                  },
-                                ),
-                                gap(),
-                              ],
-                              if (type == 'transfer' || type == 'exchange') ...[
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: DD(
-                                        label: 'إلى صندوق',
-                                        options: boxOpts,
-                                        value: toBoxId,
-                                        onChanged: (v) async {
-                                          toBoxId = v as int?;
-                                          if (type == 'transfer')
-                                            toAmount.text = amount.text;
-                                          await _setRate(toRate, toCur);
                                           setState(() {});
                                         },
                                       ),
                                     ),
-                                    if (type == 'exchange') ...[
+                                    gap(),
+                                    Expanded(
+                                      child: DateF(
+                                        date,
+                                        'التاريخ',
+                                        onChanged: _boxChanged,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                gap(),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: DD(
+                                        label:
+                                            type == 'transfer' ||
+                                                type == 'exchange'
+                                            ? 'من صندوق'
+                                            : 'الصندوق',
+                                        options: boxOpts,
+                                        value: boxId,
+                                        onChanged: (v) {
+                                          boxId = v as int?;
+                                          _boxChanged();
+                                        },
+                                      ),
+                                    ),
+                                    gap(),
+                                    Expanded(
+                                      child: TF(
+                                        amount,
+                                        'المبلغ ($boxCur)',
+                                        num: true,
+                                        autofocus: true,
+                                        onChanged: (_) {
+                                          if (isDebt && debtCur == boxCur)
+                                            debtAmt.text = amount.text;
+                                        },
+                                      ),
+                                    ),
+                                    if (boxCur != base) ...[
                                       gap(),
                                       Expanded(
                                         child: TF(
-                                          toAmount,
-                                          'المبلغ المستلم ($toCur)',
+                                          rate,
+                                          'سعر الصرف ($base/$boxCur)',
                                           num: true,
                                         ),
                                       ),
-                                      if (toCur != base) ...[
-                                        gap(),
-                                        Expanded(
-                                          child: TF(
-                                            toRate,
-                                            'سعر ($base/$toCur)',
-                                            num: true,
-                                          ),
-                                        ),
-                                      ],
                                     ],
                                   ],
                                 ),
                                 gap(),
-                              ],
-                              if (type == 'adjustment') ...[
-                                DD(
-                                  label: 'نوع التسوية',
-                                  options: const [
-                                    Opt(1, 'زيادة في الصندوق'),
-                                    Opt(-1, 'نقص في الصندوق'),
-                                  ],
-                                  value: direction,
-                                  onChanged: (v) =>
-                                      setState(() => direction = v as int),
-                                ),
-                                gap(),
-                              ],
-                              TF(desc, 'البيان', lines: 2),
-                              if (hint.isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 8),
-                                  child: Align(
-                                    alignment: AlignmentDirectional.centerStart,
-                                    child: Text(
-                                      hint,
-                                      style: const TextStyle(
-                                        color: C.accent,
-                                        fontWeight: FontWeight.w700,
+                                if (type == 'receipt' || type == 'payment') ...[
+                                  Picker(
+                                    label: type == 'receipt'
+                                        ? 'الزبون'
+                                        : 'المورد',
+                                    options: contacts,
+                                    value: contactId,
+                                    onChanged: (o) {
+                                      contactId = o?.id as int?;
+                                      _hint();
+                                    },
+                                  ),
+                                  gap(),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: DD(
+                                          label: 'عملة الدين المسدّد',
+                                          options: [
+                                            for (final c in curs) Opt(c, c),
+                                          ],
+                                          value: debtCur,
+                                          onChanged: (v) {
+                                            debtCur = v as String;
+                                            if (debtCur == boxCur)
+                                              debtAmt.text = amount.text;
+                                            _hint();
+                                          },
+                                        ),
+                                      ),
+                                      gap(),
+                                      Expanded(
+                                        child: TF(
+                                          debtAmt,
+                                          'مبلغ الدين المسدّد ($debtCur)',
+                                          num: true,
+                                          readOnly: debtCur == boxCur,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (debtCur != boxCur)
+                                    const Padding(
+                                      padding: EdgeInsets.only(top: 4),
+                                      child: Align(
+                                        alignment:
+                                            AlignmentDirectional.centerStart,
+                                        child: Text(
+                                          'الدفع بعملة مختلفة: أدخل المبلغ المقبوض وسعر صرفه والمبلغ الذي يُسدَّد به من الدين؛ يُسجَّل فرق الصرف تلقائياً.',
+                                          style: TextStyle(
+                                            color: C.muted,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  SwitchListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text(
+                                      type == 'receipt'
+                                          ? 'دفعة مقدمة على حساب الزبون (بدون دين قائم)'
+                                          : 'دفعة مقدمة على حساب المورد (بدون دين قائم)',
+                                    ),
+                                    subtitle: const Text(
+                                      'تُوثَّق الدفعة في حسابه كرصيد دائن يظهر في كشف الحساب ويُخصم من فواتيره اللاحقة دون أي قيود.',
+                                      style: TextStyle(
+                                        color: C.muted,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                    value: prepay,
+                                    onChanged: (v) =>
+                                        setState(() => prepay = v),
+                                  ),
+                                  gap(),
+                                ],
+                                if (type == 'expense') ...[
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: DD(
+                                          label: 'نوع المصروف',
+                                          options: expTypes,
+                                          value: expType,
+                                          onChanged: (v) => setState(
+                                            () => expType = v as int?,
+                                          ),
+                                        ),
+                                      ),
+                                      gap(),
+                                      Expanded(
+                                        child: DD(
+                                          label: 'الآلية (اختياري)',
+                                          options: equips,
+                                          value: equipId,
+                                          allowNone: true,
+                                          onChanged: (v) => setState(
+                                            () => equipId = v as int?,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  gap(),
+                                ],
+                                if (type == 'advance' || type == 'wage') ...[
+                                  Picker(
+                                    label: 'العامل',
+                                    options: employees,
+                                    value: employeeId,
+                                    onChanged: (o) {
+                                      employeeId = o?.id as int?;
+                                      _hint();
+                                    },
+                                  ),
+                                  gap(),
+                                ],
+                                if (type == 'transfer' ||
+                                    type == 'exchange') ...[
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: DD(
+                                          label: 'إلى صندوق',
+                                          options: boxOpts,
+                                          value: toBoxId,
+                                          onChanged: (v) async {
+                                            toBoxId = v as int?;
+                                            if (type == 'transfer')
+                                              toAmount.text = amount.text;
+                                            await _setRate(toRate, toCur);
+                                            setState(() {});
+                                          },
+                                        ),
+                                      ),
+                                      if (type == 'exchange') ...[
+                                        gap(),
+                                        Expanded(
+                                          child: TF(
+                                            toAmount,
+                                            'المبلغ المستلم ($toCur)',
+                                            num: true,
+                                          ),
+                                        ),
+                                        if (toCur != base) ...[
+                                          gap(),
+                                          Expanded(
+                                            child: TF(
+                                              toRate,
+                                              'سعر ($base/$toCur)',
+                                              num: true,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ],
+                                  ),
+                                  gap(),
+                                ],
+                                if (type == 'adjustment') ...[
+                                  DD(
+                                    label: 'نوع التسوية',
+                                    options: const [
+                                      Opt(1, 'زيادة في الصندوق'),
+                                      Opt(-1, 'نقص في الصندوق'),
+                                    ],
+                                    value: direction,
+                                    onChanged: (v) =>
+                                        setState(() => direction = v as int),
+                                  ),
+                                  gap(),
+                                ],
+                                TF(desc, 'البيان', lines: 2),
+                                if (hint.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: Align(
+                                      alignment:
+                                          AlignmentDirectional.centerStart,
+                                      child: Text(
+                                        hint,
+                                        style: const TextStyle(
+                                          color: C.accent,
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                      gap(12),
-                      Row(
-                        children: [
-                          FilledButton.icon(
-                            onPressed: busy ? null : _save,
-                            icon: const Icon(Icons.check),
-                            label: const Text('حفظ (Ctrl+S)'),
-                          ),
-                          gap(),
-                          OutlinedButton(
-                            onPressed: () => Navigator.pop(context),
-                            child: const Text('إغلاق (Esc)'),
-                          ),
-                        ],
-                      ),
-                    ],
+                        gap(12),
+                        Row(
+                          children: [
+                            FilledButton.icon(
+                              onPressed: busy ? null : _save,
+                              icon: const Icon(Icons.check),
+                              label: const Text('حفظ (Ctrl+S)'),
+                            ),
+                            gap(),
+                            OutlinedButton(
+                              onPressed: closeWindow,
+                              child: const Text('إغلاق (Esc)'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+          ),
         ),
       ),
     );

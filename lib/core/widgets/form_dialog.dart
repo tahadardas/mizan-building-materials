@@ -43,6 +43,30 @@ class _FormDlg extends StatefulWidget {
 class _FS extends State<_FormDlg> {
   bool busy = false;
 
+  /// What each text field held when it first appeared.
+  final _initial = <TextEditingController, String>{};
+
+  void _watch(Element e) {
+    final w = e.widget;
+    if (w is EditableText) {
+      _initial.putIfAbsent(w.controller, () => w.controller.text);
+    }
+    e.visitChildren(_watch);
+  }
+
+  Future<void> _close() async {
+    if (busy) return;
+    final dirty = _initial.entries.any((e) => e.key.text != e.value);
+    if (dirty &&
+        !await confirm(
+          context,
+          'توجد تعديلات غير محفوظة. هل تريد الإغلاق وتجاهلها؟',
+        )) {
+      return;
+    }
+    if (mounted) Navigator.pop(context, false);
+  }
+
   Future<void> _save() async {
     if (busy) return;
     setState(() => busy = true);
@@ -53,11 +77,23 @@ class _FS extends State<_FormDlg> {
   }
 
   @override
-  Widget build(BuildContext context) => KeyScope(
+  Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.visitChildElements(_watch);
+    });
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) _close();
+      },
+      child: _window(context),
+    );
+  }
+
+  Widget _window(BuildContext context) => KeyScope(
     bindings: {
       const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
-      const SingleActivator(LogicalKeyboardKey.escape): () =>
-          Navigator.pop(context, false),
+      const SingleActivator(LogicalKeyboardKey.escape): _close,
     },
     child: Dialog(
       child: ConstrainedBox(
@@ -99,10 +135,7 @@ class _FS extends State<_FormDlg> {
                     child: Text('${widget.ok} (Ctrl+S)'),
                   ),
                   gap(),
-                  OutlinedButton(
-                    onPressed: () => Navigator.pop(context, false),
-                    child: const Text('إغلاق'),
-                  ),
+                  OutlinedButton(onPressed: _close, child: const Text('إغلاق')),
                 ],
               ),
             ],

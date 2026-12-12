@@ -1,3 +1,4 @@
+import '../../core/widgets/unsaved.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
@@ -28,7 +29,8 @@ class BatchVoucherDialog extends ConsumerStatefulWidget {
   ConsumerState<BatchVoucherDialog> createState() => _BS();
 }
 
-class _BS extends ConsumerState<BatchVoucherDialog> {
+class _BS extends ConsumerState<BatchVoucherDialog>
+    with Unsaved<BatchVoucherDialog> {
   String type = 'expense';
   final date = TextEditingController(text: today());
   final rate = TextEditingController(text: '1');
@@ -71,7 +73,9 @@ class _BS extends ConsumerState<BatchVoucherDialog> {
     )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
     if (boxes.isNotEmpty) boxId = boxes.first['id'] as int;
     await _rate();
-    if (mounted) setState(() => loading = false);
+    if (!mounted) return;
+    setState(() => loading = false);
+    markClean();
   }
 
   String get cur =>
@@ -93,6 +97,19 @@ class _BS extends ConsumerState<BatchVoucherDialog> {
 
   int get total => rows.fold(0, (a, r) => a + moneyOf(r.amount));
   List<Opt> get targets => type == 'expense' ? expTypes : contacts;
+
+  @override
+  bool get saving => busy;
+
+  @override
+  String snapshot() => [
+    type,
+    date.text,
+    rate.text,
+    note.text,
+    boxId,
+    for (final r in rows) '${r.target}:${r.amount.text}:${r.desc.text}',
+  ].join('|');
 
   Future<void> _save() async {
     if (busy) return;
@@ -143,198 +160,201 @@ class _BS extends ConsumerState<BatchVoucherDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return Dialog(
-      child: SizedBox(
-        width: 860,
-        height: 600,
-        child: loading
-            ? const Center(child: CircularProgressIndicator())
-            : Padding(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text(
-                      'سند مجمّع',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
+    return guarded(
+      Dialog(
+        child: SizedBox(
+          width: 860,
+          height: 600,
+          child: loading
+              ? const Center(child: CircularProgressIndicator())
+              : Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'سند مجمّع',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
-                    ),
-                    gap(),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DD(
-                            label: 'نوع السند',
-                            options: const [
-                              Opt('expense', 'مصروفات'),
-                              Opt('receipt', 'قبض من زبائن'),
-                              Opt('payment', 'دفع لموردين'),
-                            ],
-                            value: type,
-                            onChanged: (v) => setState(() {
-                              type = v as String;
-                              for (final r in rows) {
-                                r.target = null;
-                              }
-                            }),
-                          ),
-                        ),
-                        gap(),
-                        Expanded(child: DateF(date, 'التاريخ')),
-                        gap(),
-                        Expanded(
-                          child: DD(
-                            label: 'الصندوق',
-                            options: [
-                              for (final b in boxes)
-                                Opt(
-                                  b['id']!,
-                                  '${b['name']} (${b['currency_code']})',
-                                ),
-                            ],
-                            value: boxId,
-                            onChanged: (v) async {
-                              boxId = v as int?;
-                              await _rate();
-                            },
-                          ),
-                        ),
-                        gap(),
-                        SizedBox(
-                          width: 120,
-                          child: TF(
-                            rate,
-                            'سعر الصرف',
-                            num: true,
-                            readOnly: cur == base,
-                          ),
-                        ),
-                      ],
-                    ),
-                    gap(),
-                    TF(note, 'بيان عام للسند (يُضاف لكل سطر)'),
-                    gap(),
-                    Container(
-                      color: C.primary,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 8,
-                      ),
-                      child: Row(
+                      gap(),
+                      Row(
                         children: [
-                          const SizedBox(
-                            width: 28,
-                            child: Text(
-                              '#',
-                              style: TextStyle(color: Colors.white),
-                            ),
-                          ),
                           Expanded(
-                            flex: 3,
-                            child: Text(
-                              type == 'expense' ? 'نوع المصروف' : 'الحساب',
-                              style: const TextStyle(color: Colors.white),
+                            child: DD(
+                              label: 'نوع السند',
+                              options: const [
+                                Opt('expense', 'مصروفات'),
+                                Opt('receipt', 'قبض من زبائن'),
+                                Opt('payment', 'دفع لموردين'),
+                              ],
+                              value: type,
+                              onChanged: (v) => setState(() {
+                                type = v as String;
+                                for (final r in rows) {
+                                  r.target = null;
+                                }
+                              }),
                             ),
                           ),
                           gap(),
+                          Expanded(child: DateF(date, 'التاريخ')),
+                          gap(),
                           Expanded(
-                            flex: 2,
-                            child: Text(
-                              'المبلغ ($cur)',
-                              style: const TextStyle(color: Colors.white),
+                            child: DD(
+                              label: 'الصندوق',
+                              options: [
+                                for (final b in boxes)
+                                  Opt(
+                                    b['id']!,
+                                    '${b['name']} (${b['currency_code']})',
+                                  ),
+                              ],
+                              value: boxId,
+                              onChanged: (v) async {
+                                boxId = v as int?;
+                                await _rate();
+                              },
                             ),
                           ),
                           gap(),
-                          const Expanded(
-                            flex: 4,
-                            child: Text(
-                              'البيان',
-                              style: TextStyle(color: Colors.white),
+                          SizedBox(
+                            width: 120,
+                            child: TF(
+                              rate,
+                              'سعر الصرف',
+                              num: true,
+                              readOnly: cur == base,
                             ),
                           ),
-                          const SizedBox(width: 40),
                         ],
                       ),
-                    ),
-                    Expanded(
-                      child: ListView.builder(
-                        itemCount: rows.length,
-                        itemBuilder: (_, i) {
-                          final r = rows[i];
-                          return Padding(
-                            padding: const EdgeInsets.only(top: 6),
-                            child: Row(
-                              children: [
-                                SizedBox(width: 28, child: Text('${i + 1}')),
-                                Expanded(
-                                  flex: 3,
-                                  child: DD(
-                                    label: '',
-                                    options: targets,
-                                    value: r.target,
-                                    onChanged: (v) =>
-                                        setState(() => r.target = v as int?),
-                                  ),
-                                ),
-                                gap(),
-                                Expanded(
-                                  flex: 2,
-                                  child: TF(
-                                    r.amount,
-                                    '',
-                                    num: true,
-                                    onChanged: (_) => setState(() {}),
-                                  ),
-                                ),
-                                gap(),
-                                Expanded(flex: 4, child: TF(r.desc, '')),
-                                SizedBox(
-                                  width: 40,
-                                  child: IconButton(
-                                    icon: const Icon(Icons.close, size: 18),
-                                    onPressed: rows.length <= 1
-                                        ? null
-                                        : () =>
-                                              setState(() => rows.removeAt(i)),
-                                  ),
-                                ),
-                              ],
+                      gap(),
+                      TF(note, 'بيان عام للسند (يُضاف لكل سطر)'),
+                      gap(),
+                      Container(
+                        color: C.primary,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          children: [
+                            const SizedBox(
+                              width: 28,
+                              child: Text(
+                                '#',
+                                style: TextStyle(color: Colors.white),
+                              ),
                             ),
-                          );
-                        },
+                            Expanded(
+                              flex: 3,
+                              child: Text(
+                                type == 'expense' ? 'نوع المصروف' : 'الحساب',
+                                style: const TextStyle(color: Colors.white),
+                              ),
+                            ),
+                            gap(),
+                            Expanded(
+                              flex: 2,
+                              child: Text(
+                                'المبلغ ($cur)',
+                                style: const TextStyle(color: Colors.white),
+                              ),
+                            ),
+                            gap(),
+                            const Expanded(
+                              flex: 4,
+                              child: Text(
+                                'البيان',
+                                style: TextStyle(color: Colors.white),
+                              ),
+                            ),
+                            const SizedBox(width: 40),
+                          ],
+                        ),
                       ),
-                    ),
-                    gap(),
-                    Row(
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed: () => setState(() => rows.add(_Row())),
-                          icon: const Icon(Icons.add),
-                          label: const Text('سطر جديد'),
+                      Expanded(
+                        child: ListView.builder(
+                          itemCount: rows.length,
+                          itemBuilder: (_, i) {
+                            final r = rows[i];
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Row(
+                                children: [
+                                  SizedBox(width: 28, child: Text('${i + 1}')),
+                                  Expanded(
+                                    flex: 3,
+                                    child: DD(
+                                      label: '',
+                                      options: targets,
+                                      value: r.target,
+                                      onChanged: (v) =>
+                                          setState(() => r.target = v as int?),
+                                    ),
+                                  ),
+                                  gap(),
+                                  Expanded(
+                                    flex: 2,
+                                    child: TF(
+                                      r.amount,
+                                      '',
+                                      num: true,
+                                      onChanged: (_) => setState(() {}),
+                                    ),
+                                  ),
+                                  gap(),
+                                  Expanded(flex: 4, child: TF(r.desc, '')),
+                                  SizedBox(
+                                    width: 40,
+                                    child: IconButton(
+                                      icon: const Icon(Icons.close, size: 18),
+                                      onPressed: rows.length <= 1
+                                          ? null
+                                          : () => setState(
+                                              () => rows.removeAt(i),
+                                            ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
                         ),
-                        const Spacer(),
-                        Text(
-                          'الإجمالي: ${fmtMoney(total, cur)} $cur',
-                          style: const TextStyle(fontWeight: FontWeight.w800),
-                        ),
-                        gap(16),
-                        TextButton(
-                          onPressed: busy ? null : () => Navigator.pop(context),
-                          child: const Text('إغلاق'),
-                        ),
-                        gap(),
-                        FilledButton.icon(
-                          onPressed: busy ? null : _save,
-                          icon: const Icon(Icons.check),
-                          label: const Text('حفظ'),
-                        ),
-                      ],
-                    ),
-                  ],
+                      ),
+                      gap(),
+                      Row(
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: () => setState(() => rows.add(_Row())),
+                            icon: const Icon(Icons.add),
+                            label: const Text('سطر جديد'),
+                          ),
+                          const Spacer(),
+                          Text(
+                            'الإجمالي: ${fmtMoney(total, cur)} $cur',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          gap(16),
+                          TextButton(
+                            onPressed: busy ? null : closeWindow,
+                            child: const Text('إغلاق'),
+                          ),
+                          gap(),
+                          FilledButton.icon(
+                            onPressed: busy ? null : _save,
+                            icon: const Icon(Icons.check),
+                            label: const Text('حفظ'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-              ),
+        ),
       ),
     );
   }

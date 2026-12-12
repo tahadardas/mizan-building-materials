@@ -296,10 +296,11 @@ class ExportService {
     ].join('\n');
   }
 
-  static Future<void> print(TableDoc d) async {
+  /// False when the print dialog was cancelled or the job was refused.
+  static Future<bool> print(TableDoc d) async {
     await _auth(d, 'print');
     final bytes = await pdf(d);
-    await Printing.layoutPdf(onLayout: (_) async => bytes, name: d.title);
+    return Printing.layoutPdf(onLayout: (_) async => bytes, name: d.title);
   }
 
   /// Returns saved path or null if cancelled.
