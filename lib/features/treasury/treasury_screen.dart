@@ -1,3 +1,4 @@
+import '../../core/widgets/commands.dart';
 import 'package:flutter/material.dart';
 import '../../core/widgets/screen_keys.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -438,6 +439,18 @@ class _VS extends ConsumerState<_Vouchers> {
                   }
                 },
                 menu: [
+                  if (s.can('treasury:edit'))
+                    MenuAct(
+                      'تعديل السند',
+                      (r) => showVoucherDialog(
+                        context,
+                        r['voucher_type'] as String,
+                        editId: r['id'] as int,
+                      ),
+                      icon: Icons.edit,
+                      cmd: Cmd.edit,
+                      when: (r) => r['status'] == 'posted',
+                    ),
                   if (s.can('treasury:cancel'))
                     MenuAct(
                       'إلغاء السند',

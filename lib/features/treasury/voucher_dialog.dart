@@ -1,3 +1,4 @@
+import '../../core/widgets/commands.dart';
 import '../../core/widgets/unsaved.dart';
 import 'package:flutter/material.dart';
 import '../../core/permissions/permissions.dart';
@@ -381,8 +382,8 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
     return guarded(
       KeyScope(
         bindings: {
-          const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
-          const SingleActivator(LogicalKeyboardKey.escape): closeWindow,
+          once(LogicalKeyboardKey.keyS, control: true): _save,
+          once(LogicalKeyboardKey.escape): closeWindow,
         },
         child: Dialog(
           child: ConstrainedBox(

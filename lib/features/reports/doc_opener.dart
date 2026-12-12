@@ -341,8 +341,9 @@ Future<int?> docByNumber(WidgetRef w, String kind, int id, String text) =>
       session: w.read(servicesProvider).session,
     );
 
-class DocNavBar extends StatelessWidget {
+class DocNavBar extends StatefulWidget {
   const DocNavBar({
+    super.key,
     required this.label,
     required this.onPrev,
     required this.onNext,
@@ -352,15 +353,33 @@ class DocNavBar extends StatelessWidget {
   final VoidCallback onPrev, onNext;
   final void Function(String) onJump;
   @override
+  State<DocNavBar> createState() => _DocNavBarState();
+}
+
+class _DocNavBarState extends State<DocNavBar> {
+  late final c = TextEditingController(text: widget.label);
+
+  @override
+  void didUpdateWidget(DocNavBar old) {
+    super.didUpdateWidget(old);
+    if (old.label != widget.label) c.text = widget.label;
+  }
+
+  @override
+  void dispose() {
+    c.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final c = TextEditingController(text: label);
     return Row(
       mainAxisSize: MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         IconButton.outlined(
           tooltip: 'السابق',
-          onPressed: onPrev,
+          onPressed: widget.onPrev,
           icon: const Icon(Icons.arrow_back),
         ),
         gap(8),
@@ -374,13 +393,13 @@ class DocNavBar extends StatelessWidget {
               isDense: true,
               labelText: 'رقم المستند',
             ),
-            onSubmitted: onJump,
+            onSubmitted: widget.onJump,
           ),
         ),
         gap(8),
         IconButton.outlined(
           tooltip: 'التالي',
-          onPressed: onNext,
+          onPressed: widget.onNext,
           icon: const Icon(Icons.arrow_forward),
         ),
       ],

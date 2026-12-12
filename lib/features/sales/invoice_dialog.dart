@@ -1,3 +1,4 @@
+import '../../core/widgets/commands.dart';
 import '../../core/widgets/unsaved.dart';
 import 'package:flutter/material.dart';
 import '../../core/permissions/permissions.dart';
@@ -1308,34 +1309,26 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     return guarded(
       KeyScope(
         bindings: {
-          const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
-              _save(),
-          const SingleActivator(LogicalKeyboardKey.keyP, control: true): () =>
+          once(LogicalKeyboardKey.keyS, control: true): () => _save(),
+          once(LogicalKeyboardKey.keyP, control: true): () =>
               _save(print: true),
-          const SingleActivator(LogicalKeyboardKey.escape): closeWindow,
+          once(LogicalKeyboardKey.escape): closeWindow,
           if (!isReturn) ...{
-            const SingleActivator(LogicalKeyboardKey.insert): _addLine,
-            const SingleActivator(
-              LogicalKeyboardKey.home,
-              control: true,
-            ): () async {
+            once(LogicalKeyboardKey.insert): _addLine,
+            once(LogicalKeyboardKey.home, control: true): () async {
               if (!typingNow()) {
                 _openId(
                   await docFirst(ref, 'invoice', docType: widget.docType),
                 );
               }
             },
-            const SingleActivator(
-              LogicalKeyboardKey.end,
-              control: true,
-            ): () async {
+            once(LogicalKeyboardKey.end, control: true): () async {
               if (!typingNow()) {
                 _openId(await docLast(ref, 'invoice', docType: widget.docType));
               }
             },
           },
-          const SingleActivator(LogicalKeyboardKey.delete, control: true):
-              _removeFocusedLine,
+          once(LogicalKeyboardKey.delete, control: true): _removeFocusedLine,
         },
         child: Dialog(
           insetPadding: const EdgeInsets.all(16),

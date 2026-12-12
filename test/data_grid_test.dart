@@ -87,6 +87,16 @@ void main() {
     expect(gone, isEmpty);
   });
 
+  testWidgets('a removed record hands the selection to its neighbour', (
+    tester,
+  ) async {
+    await pump(tester, rows([1, 2, 3]));
+    await click(tester, 'سطر 2');
+    final opened = await pump(tester, rows([1, 3]));
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(opened, [3]);
+  });
+
   testWidgets('one click selects, two open once, right click offers open', (
     tester,
   ) async {

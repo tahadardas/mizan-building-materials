@@ -1,3 +1,4 @@
+import '../core/widgets/commands.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -37,12 +38,23 @@ class Shell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(sessionProvider)!;
     final nav = ref.watch(navProvider);
-    void go(int sec, [int tab = 0]) =>
+    // a shortcut reaches no further than the sidebar does
+    void go(int sec, [int tab = 0]) {
+      final need = items[sec].$3;
+      if (need == null || s.can(need)) {
         ref.read(navProvider.notifier).go(sec, tab);
+      }
+    }
+
     void sale() => showInvoiceDialog(context, 'sale');
     void purchase() => showInvoiceDialog(context, 'purchase');
-    void receipt() => showVoucherDialog(context, 'receipt');
-    void payment() => showVoucherDialog(context, 'payment');
+    void receipt() {
+      if (s.can('treasury.receipt')) showVoucherDialog(context, 'receipt');
+    }
+
+    void payment() {
+      if (s.can('treasury.payment')) showVoucherDialog(context, 'payment');
+    }
 
     final screens = <Widget>[
       const DashboardScreen(),
@@ -58,10 +70,13 @@ class Shell extends ConsumerWidget {
     ];
 
     final quick = <(String, IconData, VoidCallback)>[
-      ('بيع F1', Icons.point_of_sale, sale),
-      ('شراء F2', Icons.shopping_cart_checkout, purchase),
-      ('قبض F3', Icons.south_west, receipt),
-      ('صرف F4', Icons.north_east, payment),
+      if (s.can('sales:add')) ('بيع جديد', Icons.point_of_sale, sale),
+      if (s.can('purchases:add'))
+        ('شراء جديد', Icons.shopping_cart_checkout, purchase),
+      if (s.can('treasury.receipt'))
+        ('${Cmd.receipt.hint}', Icons.south_west, receipt),
+      if (s.can('treasury.payment'))
+        ('${Cmd.payment.hint}', Icons.north_east, payment),
       ('دوام', Icons.fact_check_outlined, () => showAttendanceDialog(context)),
       ('نقلة', Icons.local_shipping, () => showTripDialog(context)),
       ('تأجير تركس', Icons.construction, () => showRentalDialog(context)),
@@ -69,16 +84,15 @@ class Shell extends ConsumerWidget {
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.f1): () => go(Sec.sales),
-        const SingleActivator(LogicalKeyboardKey.f2): () => go(Sec.purchases),
-        const SingleActivator(LogicalKeyboardKey.f3): receipt,
-        const SingleActivator(LogicalKeyboardKey.f4): payment,
-        const SingleActivator(LogicalKeyboardKey.f5): () => go(Sec.products, 3),
-        const SingleActivator(LogicalKeyboardKey.f6): () => go(Sec.accounts, 1),
-        const SingleActivator(LogicalKeyboardKey.f7): () => go(Sec.workers, 1),
-        const SingleActivator(LogicalKeyboardKey.f8): () =>
-            go(Sec.equipment, 1),
-        const SingleActivator(LogicalKeyboardKey.f9): () => go(Sec.treasury),
+        once(LogicalKeyboardKey.f1): () => go(Sec.sales),
+        once(LogicalKeyboardKey.f2): () => go(Sec.purchases),
+        once(LogicalKeyboardKey.f3): receipt,
+        once(LogicalKeyboardKey.f4): payment,
+        once(LogicalKeyboardKey.f5): () => go(Sec.products, 3),
+        once(LogicalKeyboardKey.f6): () => go(Sec.accounts, 1),
+        once(LogicalKeyboardKey.f7): () => go(Sec.workers, 1),
+        once(LogicalKeyboardKey.f8): () => go(Sec.equipment, 1),
+        once(LogicalKeyboardKey.f9): () => go(Sec.treasury),
       },
       child: Focus(
         autofocus: true,

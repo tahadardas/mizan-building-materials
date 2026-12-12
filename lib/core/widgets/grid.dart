@@ -1,3 +1,4 @@
+import 'commands.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../app/theme.dart';
@@ -49,7 +50,10 @@ class Col {
 }
 
 class MenuAct {
-  const MenuAct(this.label, this.run, {this.icon, this.when});
+  const MenuAct(this.label, this.run, {this.icon, this.when, this.cmd});
+
+  /// The command this action is; its shortcut runs exactly this action.
+  final Cmd? cmd;
   final String label;
   final void Function(DRow r) run;
   final IconData? icon;
@@ -108,8 +112,9 @@ class _DataGridState extends State<DataGrid> {
   double get _rowHeight => widget.dense ? 30 : 36;
 
   /// What identifies a record across searches, filters and reloads.
-  static Object _id(DRow r) =>
-      r['id'] == null ? r : '${r['source_type']}|${r['source_id']}|${r['id']}';
+  static Object _id(DRow r) => r['id'] == null && r['source_id'] == null
+      ? r.values.join('|')
+      : '${r['source_type']}|${r['source_id']}|${r['id']}';
 
   @override
   void didUpdateWidget(DataGrid old) {
@@ -119,8 +124,21 @@ class _DataGridState extends State<DataGrid> {
       _sel = -1;
       return;
     }
-    final id = _id(old.rows[_sel]);
-    _sel = widget.rows.indexWhere((r) => _id(r) == id);
+    // the same record; if it was removed, its nearest surviving neighbour; a
+    // list with none of them (another search) selects nothing
+    final at = <Object, int>{
+      for (var i = 0; i < widget.rows.length; i++) _id(widget.rows[i]): i,
+    };
+    final was = _sel;
+    _sel = -1;
+    for (var d = 0; d < old.rows.length && _sel < 0; d++) {
+      for (final j in [was + d, was - d]) {
+        if (j >= 0 && j < old.rows.length && at[_id(old.rows[j])] != null) {
+          _sel = at[_id(old.rows[j])]!;
+          break;
+        }
+      }
+    }
   }
 
   void _select(int i) {
@@ -225,10 +243,14 @@ class _DataGridState extends State<DataGrid> {
     ];
     showMenu<int>(
       context: context,
-      position: RelativeRect.fromLTRB(pos.dx, pos.dy, pos.dx, pos.dy),
+      // inside the window, whichever edge the click is near
+      position: RelativeRect.fromRect(
+        pos & Size.zero,
+        Offset.zero & MediaQuery.sizeOf(context),
+      ),
       items: items,
     ).then((v) {
-      if (v == null) return;
+      if (v == null || !mounted) return;
       if (v == -2) {
         _open(r);
       } else if (v == -1) {
@@ -258,6 +280,10 @@ class _DataGridState extends State<DataGrid> {
   KeyEventResult _key(FocusNode n, KeyEvent e) {
     if (e is KeyUpEvent) return KeyEventResult.ignored;
     final rows = widget.rows, k = e.logicalKey;
+    if (HardwareKeyboard.instance.isControlPressed &&
+        (k == LogicalKeyboardKey.pageDown || k == LogicalKeyboardKey.pageUp)) {
+      return KeyEventResult.ignored;
+    }
     final valid = _sel >= 0 && _sel < rows.length;
     final page = _scroll.hasClients
         ? (_scroll.position.viewportDimension / _rowHeight).floor() - 1
@@ -288,7 +314,7 @@ class _DataGridState extends State<DataGrid> {
     if (e.physicalKey == PhysicalKeyboardKey.keyE &&
         HardwareKeyboard.instance.isControlPressed) {
       for (final m in widget.menu) {
-        if (m.icon == Icons.edit && (m.when?.call(rows[_sel]) ?? true)) {
+        if (m.cmd == Cmd.edit && (m.when?.call(rows[_sel]) ?? true)) {
           m.run(rows[_sel]);
           return KeyEventResult.handled;
         }

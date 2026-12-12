@@ -1,3 +1,4 @@
+import '../../core/widgets/commands.dart';
 import 'package:flutter/material.dart';
 import '../../core/widgets/screen_keys.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -213,6 +214,19 @@ class _S extends ConsumerState<InvoicesScreen> {
                 onOpen: _view,
                 menu: [
                   MenuAct('عرض / طباعة', _view, icon: Icons.visibility),
+                  if (s.can('$module:edit'))
+                    MenuAct(
+                      'تعديل',
+                      (r) => showInvoiceDialog(
+                        context,
+                        widget.docType,
+                        editId: r['id'] as int,
+                        correct: r['status'] == 'posted',
+                      ),
+                      icon: Icons.edit,
+                      cmd: Cmd.edit,
+                      when: (r) => r['status'] != 'cancelled',
+                    ),
                   if (s.can('$module:cancel'))
                     MenuAct(
                       'إلغاء',

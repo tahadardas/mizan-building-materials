@@ -1,3 +1,4 @@
+import 'commands.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../app/theme.dart';
@@ -48,9 +49,8 @@ class DocPreview extends StatelessWidget {
     };
     return KeyScope(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            Navigator.pop(context),
-        const SingleActivator(LogicalKeyboardKey.keyP, control: true): () =>
+        once(LogicalKeyboardKey.escape): () => Navigator.pop(context),
+        once(LogicalKeyboardKey.keyP, control: true): () =>
             _export(context, () async {
               await ExportService.print(doc);
               return null;

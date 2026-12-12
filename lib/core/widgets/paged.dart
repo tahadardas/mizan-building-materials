@@ -1,3 +1,5 @@
+import 'commands.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../app/theme.dart';
@@ -33,25 +35,39 @@ class PagedBox extends StatefulWidget {
 class _PagedBoxState extends State<PagedBox> {
   int page = 0;
   bool more = false;
+  int total = 0, _gen = 0;
   late Future<List<DRow>> f = _load();
 
   Future<List<DRow>> _load() async {
-    final n = widget.pageSize;
-    // one extra row tells whether a next page exists
-    final rows = await widget.query(
-      '${widget.sql} LIMIT ${n + 1} OFFSET ${page * n}',
+    final n = widget.pageSize, gen = ++_gen;
+    final count = await widget.query(
+      'SELECT COUNT(*) c FROM (${widget.sql})',
       widget.args,
     );
-    final hasMore = rows.length > n;
-    if (mounted && hasMore != more) setState(() => more = hasMore);
-    return hasMore ? rows.sublist(0, n) : rows;
+    final all = count.isEmpty ? 0 : count.first['c'] as int;
+    // the last record of the last page was removed: show the page that exists
+    var at = page;
+    if (at > 0 && at * n >= all) at = all == 0 ? 0 : (all - 1) ~/ n;
+    final rows = await widget.query(
+      '${widget.sql} LIMIT $n OFFSET ${at * n}',
+      widget.args,
+    );
+    // an older answer never overrides what a newer search shows
+    if (mounted && gen == _gen) {
+      setState(() {
+        page = at;
+        total = all;
+        more = (at + 1) * n < all;
+      });
+    }
+    return rows;
   }
 
   @override
   void didUpdateWidget(PagedBox old) {
     super.didUpdateWidget(old);
     final newQuery =
-        old.sql != widget.sql || old.args.join('|') != widget.args.join('|');
+        old.sql != widget.sql || !listEquals(old.args, widget.args);
     if (newQuery) page = 0;
     if (newQuery || old.stamp != widget.stamp) f = _load();
   }
@@ -69,16 +85,10 @@ class _PagedBoxState extends State<PagedBox> {
         // inside the grid)
         child: CallbackShortcuts(
           bindings: {
-            const SingleActivator(
-              LogicalKeyboardKey.pageDown,
-              control: true,
-            ): () {
+            once(LogicalKeyboardKey.pageDown, control: true): () {
               if (more) _go(page + 1);
             },
-            const SingleActivator(
-              LogicalKeyboardKey.pageUp,
-              control: true,
-            ): () {
+            once(LogicalKeyboardKey.pageUp, control: true): () {
               if (page > 0) _go(page - 1);
             },
           },
@@ -94,7 +104,10 @@ class _PagedBoxState extends State<PagedBox> {
               icon: const Icon(Icons.navigate_before),
               label: const Text('الأحدث'),
             ),
-            Text('صفحة ${page + 1}', style: const TextStyle(color: C.muted)),
+            Text(
+              'صفحة ${page + 1} من ${(total / widget.pageSize).ceil()}  •  $total نتيجة',
+              style: const TextStyle(color: C.muted),
+            ),
             TextButton.icon(
               onPressed: more ? () => _go(page + 1) : null,
               icon: const Icon(Icons.navigate_next),

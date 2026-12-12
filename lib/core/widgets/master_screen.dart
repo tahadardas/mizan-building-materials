@@ -1,3 +1,4 @@
+import 'commands.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -159,7 +160,7 @@ class _S extends ConsumerState<MasterScreen> {
                 onOpen: s.can('${c.module}:edit') ? _edit : null,
                 menu: [
                   if (s.can('${c.module}:edit'))
-                    MenuAct('تعديل', _edit, icon: Icons.edit),
+                    MenuAct('تعديل', _edit, icon: Icons.edit, cmd: Cmd.edit),
                   ...?c.extra?.call(context, reload),
                   if (s.can('${c.module}:edit'))
                     MenuAct('إيقاف / تفعيل', (r) async {
@@ -294,9 +295,8 @@ class _FS extends ConsumerState<_MasterForm> {
     final c = widget.cfg;
     return KeyScope(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            Navigator.pop(context),
+        once(LogicalKeyboardKey.keyS, control: true): _save,
+        once(LogicalKeyboardKey.escape): () => Navigator.pop(context),
       },
       child: Dialog(
         child: ConstrainedBox(

@@ -1,3 +1,4 @@
+import 'commands.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../app/theme.dart';
@@ -92,8 +93,8 @@ class _FS extends State<_FormDlg> {
 
   Widget _window(BuildContext context) => KeyScope(
     bindings: {
-      const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
-      const SingleActivator(LogicalKeyboardKey.escape): _close,
+      once(LogicalKeyboardKey.keyS, control: true): _save,
+      once(LogicalKeyboardKey.escape): _close,
     },
     child: Dialog(
       child: ConstrainedBox(

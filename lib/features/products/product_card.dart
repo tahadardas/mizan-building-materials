@@ -1,3 +1,4 @@
+import '../../core/widgets/commands.dart';
 import '../../core/widgets/unsaved.dart';
 import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
@@ -618,8 +619,8 @@ class _S extends ConsumerState<ProductCard>
     return guarded(
       KeyScope(
         bindings: {
-          const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
-          const SingleActivator(LogicalKeyboardKey.escape): closeWindow,
+          once(LogicalKeyboardKey.keyS, control: true): _save,
+          once(LogicalKeyboardKey.escape): closeWindow,
         },
         child: Dialog(
           child: ConstrainedBox(
