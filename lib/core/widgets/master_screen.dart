@@ -8,6 +8,8 @@ import '../fixed.dart';
 import 'common.dart';
 import 'fields.dart';
 import 'grid.dart';
+import 'paged.dart';
+import 'screen_keys.dart';
 
 enum FT { text, multiline, int_, money, qty, bool_, select, date }
 
@@ -61,16 +63,13 @@ class MasterScreen extends ConsumerStatefulWidget {
 class _S extends ConsumerState<MasterScreen> {
   final q = TextEditingController();
   final deb = Debouncer();
-  late Future<List<DRow>> f;
+  final searchFocus = FocusNode();
+  int stamp = 0;
   bool showInactive = false;
 
-  @override
-  void initState() {
-    super.initState();
-    f = _load();
-  }
-
-  Future<List<DRow>> _load() {
+  /// SQL (without LIMIT) and arguments of the current search; searching runs
+  /// over every record, paging only limits what is shown.
+  (String, List<Object?>) _query() {
     final c = widget.cfg;
     final base = c.sql ?? 'SELECT * FROM ${c.table}';
     final where = <String>[];
@@ -80,20 +79,18 @@ class _S extends ConsumerState<MasterScreen> {
       args.addAll(c.searchCols.map((_) => '%${q.text.trim()}%'));
     }
     if (!showInactive) where.add('active=1');
-    return ref
-        .read(servicesProvider)
-        .db
-        .q(
-          'SELECT * FROM ($base) ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'} ORDER BY ${c.orderBy} LIMIT 1000',
-          args,
-        );
+    return (
+      'SELECT * FROM ($base) ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'} ORDER BY ${c.orderBy}',
+      args,
+    );
   }
 
-  void reload() => setState(() => f = _load());
+  void reload() => setState(() => stamp++);
 
   @override
   void dispose() {
     deb.dispose();
+    searchFocus.dispose();
     super.dispose();
   }
 
@@ -110,72 +107,81 @@ class _S extends ConsumerState<MasterScreen> {
     final c = widget.cfg;
     final sv = ref.watch(servicesProvider);
     final s = ref.watch(sessionProvider)!;
-    return Column(
-      children: [
-        Wrap(
-          spacing: 10,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            SizedBox(
-              width: 240,
-              child: TextField(
-                controller: q,
-                onChanged: (_) => deb(reload),
-                decoration: const InputDecoration(
-                  hintText: 'بحث...',
-                  prefixIcon: Icon(Icons.search, size: 20),
+    return ScreenKeys(
+      search: searchFocus,
+      onNew: s.can('${c.module}:add') ? () => _edit(null) : null,
+      child: Column(
+        children: [
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SizedBox(
+                width: 240,
+                child: TextField(
+                  controller: q,
+                  focusNode: searchFocus,
+                  onChanged: (_) => deb(reload),
+                  decoration: const InputDecoration(
+                    hintText: 'بحث... (Ctrl+F)',
+                    prefixIcon: Icon(Icons.search, size: 20),
+                  ),
                 ),
               ),
-            ),
-            FilterChip(
-              label: const Text('إظهار الموقوف'),
-              selected: showInactive,
-              onSelected: (v) {
-                showInactive = v;
-                reload();
-              },
-            ),
-            if (s.can('${c.module}:add'))
-              FilledButton.icon(
-                onPressed: () => _edit(null),
-                icon: const Icon(Icons.add),
-                label: Text('إضافة ${c.title}'),
+              FilterChip(
+                label: const Text('إظهار الموقوف'),
+                selected: showInactive,
+                onSelected: (v) {
+                  showInactive = v;
+                  reload();
+                },
               ),
-          ],
-        ),
-        gap(),
-        Expanded(
-          child: AsyncBox<List<DRow>>(
-            future: f,
-            builder: (_, rows) => DataGrid(
-              cols: c.cols,
-              rows: rows,
-              onOpen: s.can('${c.module}:edit') ? _edit : null,
-              menu: [
-                if (s.can('${c.module}:edit'))
-                  MenuAct('تعديل', _edit, icon: Icons.edit),
-                ...?c.extra?.call(context, reload),
-                if (s.can('${c.module}:edit'))
-                  MenuAct('إيقاف / تفعيل', (r) async {
-                    final cur = r['active'] == 1;
-                    await guard(
-                      context,
-                      () => sv.master.setActive(
-                        c.table,
-                        c.module,
-                        r[c.keyCol]!,
-                        !cur,
-                      ),
-                      ok: cur ? 'تم الإيقاف' : 'تم التفعيل',
-                    );
-                    reload();
-                  }, icon: Icons.toggle_on),
-              ],
+              if (s.can('${c.module}:add'))
+                FilledButton.icon(
+                  onPressed: () => _edit(null),
+                  icon: const Icon(Icons.add),
+                  label: Text('إضافة ${c.title} (Ctrl+N)'),
+                ),
+            ],
+          ),
+          gap(),
+          Expanded(
+            child: PagedBox(
+              query: sv.db.q,
+              sql: _query().$1,
+              args: _query().$2,
+              stamp: stamp,
+              builder: (_, rows) => DataGrid(
+                copyModule: c.module,
+                cols: c.cols,
+                rows: rows,
+                onOpen: s.can('${c.module}:edit') ? _edit : null,
+                menu: [
+                  if (s.can('${c.module}:edit'))
+                    MenuAct('تعديل', _edit, icon: Icons.edit),
+                  ...?c.extra?.call(context, reload),
+                  if (s.can('${c.module}:edit'))
+                    MenuAct('إيقاف / تفعيل', (r) async {
+                      final cur = r['active'] == 1;
+                      await guard(
+                        context,
+                        () => sv.master.setActive(
+                          c.table,
+                          c.module,
+                          r[c.keyCol]!,
+                          !cur,
+                        ),
+                        ok: cur ? 'تم الإيقاف' : 'تم التفعيل',
+                      );
+                      reload();
+                    }, icon: Icons.toggle_on),
+                ],
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -247,7 +253,7 @@ class _FS extends ConsumerState<_MasterForm> {
         case FT.date:
           out[f.key] = t.isEmpty ? null : t;
         case FT.int_:
-          out[f.key] = t.isEmpty ? null : int.tryParse(t);
+          out[f.key] = t.isEmpty ? null : int.tryParse(t.replaceAll(',', ''));
         case FT.money:
           out[f.key] = Fx.tryParse(t, Fx.mScale) ?? (t.isEmpty ? 0 : null);
         case FT.qty:
@@ -286,9 +292,11 @@ class _FS extends ConsumerState<_MasterForm> {
   @override
   Widget build(BuildContext context) {
     final c = widget.cfg;
-    return CallbackShortcuts(
+    return KeyScope(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.pop(context),
       },
       child: Dialog(
         child: ConstrainedBox(

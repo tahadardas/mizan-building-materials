@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
 class C {
-  static const primary = Color(0xFF164E63);
-  static const secondary = Color(0xFF168397);
+  // identity: black with yellow accents. Yellow is for fills and indicators
+  // only; text on light backgrounds uses the darker [accent].
+  static const primary = Color(0xFF18181B);
+  static const secondary = Color(0xFFF2B705);
+  static const accent = Color(0xFF7A5C00);
   static const bg = Color(0xFFF1F5F9);
   static const surface = Colors.white;
   static const text = Color(0xFF1E293B);

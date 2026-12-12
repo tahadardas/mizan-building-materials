@@ -16,7 +16,10 @@ Future<TableDoc> invoiceDoc(Services sv, int id) async {
   final cur = h['currency_code'] as String;
   String m(int v) => fmtMoney(v, cur);
   final type = h['doc_type'] as String;
+  final mod = type.startsWith('purchase') ? 'purchases' : 'sales';
   return TableDoc(
+    module: mod,
+    needs: {'$mod:view'},
     title: '${typeLabel(type)} رقم ${docNo(h)}',
     subtitle: center,
     info: [

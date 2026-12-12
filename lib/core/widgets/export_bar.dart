@@ -1,16 +1,27 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../app/providers.dart';
+import '../permissions/permissions.dart';
 import '../printing/export_service.dart';
 import 'common.dart';
 import 'fields.dart';
 
-class ExportBar extends StatelessWidget {
+class ExportBar extends ConsumerWidget {
   const ExportBar({super.key, required this.doc});
   final TableDoc? Function() doc;
 
   Future<void> _run(
     BuildContext c,
     Future<String?> Function(TableDoc d) f,
+    String perm,
+    Session? s,
   ) async {
+    try {
+      s.need(perm);
+    } on PermissionDenied catch (e) {
+      toast(c, e.toString(), error: true);
+      return;
+    }
     final d = doc();
     if (d == null) {
       toast(c, 'لا توجد بيانات للتصدير', error: true);
@@ -23,31 +34,53 @@ class ExportBar extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      OutlinedButton.icon(
-        onPressed: () => _run(context, (d) async {
-          await ExportService.print(d);
-          return null;
-        }),
-        icon: const Icon(Icons.print, size: 18),
-        label: const Text('طباعة'),
-      ),
-      gap(6),
-      OutlinedButton.icon(
-        onPressed: () =>
-            _run(context, (d) => ExportService.savePdf(d, d.title)),
-        icon: const Icon(Icons.picture_as_pdf, size: 18),
-        label: const Text('PDF'),
-      ),
-      gap(6),
-      OutlinedButton.icon(
-        onPressed: () =>
-            _run(context, (d) => ExportService.saveXlsx(d, d.title)),
-        icon: const Icon(Icons.table_chart, size: 18),
-        label: const Text('Excel'),
-      ),
-    ],
-  );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(sessionProvider);
+    final canPrint = s.allows('reports:print'),
+        canExport = s.allows('reports:export');
+    if (!canPrint && !canExport) return const SizedBox.shrink();
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (canPrint)
+          OutlinedButton.icon(
+            onPressed: () => _run(
+              context,
+              (d) async {
+                await ExportService.print(d);
+                return null;
+              },
+              'reports:print',
+              s,
+            ),
+            icon: const Icon(Icons.print, size: 18),
+            label: const Text('طباعة'),
+          ),
+        if (canPrint && canExport) gap(6),
+        if (canExport)
+          OutlinedButton.icon(
+            onPressed: () => _run(
+              context,
+              (d) => ExportService.savePdf(d, d.title),
+              'reports:export',
+              s,
+            ),
+            icon: const Icon(Icons.picture_as_pdf, size: 18),
+            label: const Text('PDF'),
+          ),
+        if (canExport) gap(6),
+        if (canExport)
+          OutlinedButton.icon(
+            onPressed: () => _run(
+              context,
+              (d) => ExportService.saveXlsx(d, d.title),
+              'reports:export',
+              s,
+            ),
+            icon: const Icon(Icons.table_chart, size: 18),
+            label: const Text('Excel'),
+          ),
+      ],
+    );
+  }
 }

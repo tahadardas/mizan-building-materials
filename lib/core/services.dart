@@ -1,8 +1,15 @@
 import 'dart:io';
 import 'accounting/accounting_service.dart';
+import 'permissions/document_access.dart';
+import 'printing/export_service.dart';
+import 'widgets/grid.dart';
 import 'accounting/custody_service.dart';
 import 'accounting/equipment_service.dart';
+import 'accounting/goods_receipt_service.dart';
 import 'accounting/inventory_service.dart';
+import 'accounting/integrity_service.dart';
+import 'accounting/profit_service.dart';
+import 'accounting/negative_stock_service.dart';
 import 'accounting/payroll_service.dart';
 import 'accounting/product_service.dart';
 import 'accounting/trading_service.dart';
@@ -19,14 +26,62 @@ class Services {
   Services(this.db, this.dataDir) {
     accounting = AccountingService(db, () => session);
     inventory = InventoryService(db, accounting);
-    trading = TradingService(db, accounting, inventory, () => session);
+    negative = NegativeStockService(db, accounting, inventory);
+    goods = GoodsReceiptService(db, accounting, inventory, negative);
+    inventory.receipts = goods;
+    profit = ProfitService(db);
+    integrity = IntegrityService(db, accounting, inventory);
+    trading = TradingService(
+      db,
+      accounting,
+      inventory,
+      negative,
+      goods,
+      () => session,
+    );
     treasury = TreasuryService(db, accounting, () => session);
     payroll = PayrollService(db, accounting, () => session);
-    custody = CustodyService(db, accounting, inventory, () => session);
-    equipment = EquipmentService(db, accounting, () => session);
+    custody = CustodyService(
+      db,
+      accounting,
+      inventory,
+      negative,
+      goods,
+      () => session,
+    );
+    equipment = EquipmentService(
+      db,
+      accounting,
+      inventory,
+      goods,
+      () => session,
+    );
     currency = CurrencyService(db, accounting);
     products = ProductService(db, accounting, () => session);
     auth = AuthService(db);
+    accounting.sessionValidator = auth.validate;
+    DataGrid.copyAuthorizer = (module, needs) async {
+      final s = session;
+      if (s == null) throw AppException('سجّل الدخول أولاً');
+      await auth.validate(s);
+      DocumentAccessPolicy.ensureAction(
+        s,
+        'copy',
+        module: module,
+        needs: needs,
+      );
+    };
+    ExportService.authorizer = (d, action) async {
+      final s = session;
+      if (s == null) throw AppException('سجّل الدخول أولاً');
+      await auth.validate(s);
+      DocumentAccessPolicy.ensureAction(
+        s,
+        action,
+        module: d.module,
+        needs: d.needs,
+      );
+    };
     master = MasterService(db, accounting, () => session);
     backup = BackupService(db, accounting, dataDir);
   }
@@ -35,6 +90,10 @@ class Services {
   Session? session;
   late final AccountingService accounting;
   late final InventoryService inventory;
+  late final NegativeStockService negative;
+  late final GoodsReceiptService goods;
+  late final IntegrityService integrity;
+  late final ProfitService profit;
   late final TradingService trading;
   late final TreasuryService treasury;
   late final PayrollService payroll;

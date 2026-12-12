@@ -48,7 +48,7 @@ class DashboardScreen extends ConsumerWidget {
       'SELECT COUNT(*) FROM employees WHERE active=1',
     );
     final low = await db.q(
-      "SELECT p.name,u.name unit,COALESCE(b.qty,0) qty,p.min_stock FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 AND p.min_stock>0 AND COALESCE(b.qty,0)<=p.min_stock ORDER BY qty LIMIT 50",
+      "SELECT p.name,u.name unit,COALESCE(b.qty,0) qty,p.min_stock FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 AND p.min_stock>0 AND COALESCE(b.qty,0)<=p.min_stock ORDER BY qty",
     );
     final stock = await db.q(
       "SELECT p.name,u.name unit,COALESCE(b.qty,0) qty FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 ORDER BY p.code",
@@ -63,7 +63,11 @@ class DashboardScreen extends ConsumerWidget {
       profit += r['v'] as int;
     }
     return {
+      'negCount': await sv.db.scalarInt(
+        "SELECT COUNT(*) FROM negative_stock_layers WHERE status IN ('open','partial')",
+      ),
       'base': base,
+      'backupError': await sv.accounting.setting('backup_error', ''),
       'sales': per(sales),
       'purch': per(purch),
       'boxes': boxes,
@@ -74,6 +78,10 @@ class DashboardScreen extends ConsumerWidget {
       'low': low,
       'stock': stock,
       'profit': profit,
+      'provisional': (await sv.profit.costStatus(
+        from: ms,
+        to: today(),
+      )).isNotEmpty,
     };
   }
 
@@ -85,10 +93,8 @@ class DashboardScreen extends ConsumerWidget {
             child: Row(
               children: [
                 CircleAvatar(
-                  backgroundColor: (color ?? C.secondary).withValues(
-                    alpha: .12,
-                  ),
-                  child: Icon(icon, color: color ?? C.secondary),
+                  backgroundColor: (color ?? C.accent).withValues(alpha: .12),
+                  child: Icon(icon, color: color ?? C.accent),
                 ),
                 gap(12),
                 Expanded(
@@ -105,9 +111,12 @@ class DashboardScreen extends ConsumerWidget {
                           alignment: AlignmentDirectional.centerStart,
                           child: Text(
                             value,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
+                              color: value.trimLeft().startsWith('-')
+                                  ? C.danger
+                                  : null,
                             ),
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -134,6 +143,33 @@ class DashboardScreen extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if ((d['backupError'] as String).isNotEmpty) ...[
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: C.danger.withValues(alpha: .1),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'فشل النسخ الاحتياطي التلقائي: ${d['backupError']}',
+                    style: const TextStyle(color: C.danger),
+                  ),
+                ),
+                gap(),
+              ],
+              if ((d['negCount'] as int) > 0) ...[
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD97706).withValues(alpha: .12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'توجد ${d['negCount']} عمليات بيع بالسالب بتكلفة مؤقتة بانتظار شراء يسوّيها (تقرير: المبيعات بالسالب غير المسوّاة).',
+                  ),
+                ),
+                gap(),
+              ],
               pageTitle('لوحة القيادة - ${today()}'),
               Row(
                 children: [
@@ -189,7 +225,7 @@ class DashboardScreen extends ConsumerWidget {
                   if (s.canSeeProfit) ...[
                     gap(),
                     _tile(
-                      'أرباح الشهر (${d['base']})',
+                      '${d['provisional'] == true ? 'أرباح الشهر (مؤقتة)' : 'أرباح الشهر'} (${d['base']})',
                       Fx.money(d['profit'] as int),
                       Icons.trending_up,
                       color: C.success,
@@ -214,6 +250,7 @@ class DashboardScreen extends ConsumerWidget {
                           gap(6),
                           Expanded(
                             child: DataGrid(
+                              copyModule: 'inventory',
                               dense: true,
                               cols: const [
                                 Col('المادة', 'name', flex: 2),
@@ -241,6 +278,7 @@ class DashboardScreen extends ConsumerWidget {
                           gap(6),
                           Expanded(
                             child: DataGrid(
+                              copyModule: 'inventory',
                               dense: true,
                               empty:
                                   'لا توجد نواقص (تظهر المواد التي حُدّد لها حد أدنى)',

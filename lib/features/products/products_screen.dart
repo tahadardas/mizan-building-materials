@@ -1,4 +1,6 @@
+import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
+import '../../core/widgets/screen_keys.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
@@ -57,23 +59,20 @@ class _ProductsList extends ConsumerStatefulWidget {
 }
 
 class _PL extends ConsumerState<_ProductsList> {
-  final q = TextEditingController();
-  final deb = Debouncer();
-  late Future<List<DRow>> f;
-  bool inactive = false;
+  final searchFocus = FocusNode();
 
   @override
-  void initState() {
-    super.initState();
-    f = _load();
+  void dispose() {
+    searchFocus.dispose();
+    super.dispose();
   }
 
-  Future<List<DRow>> _load() => ref.read(servicesProvider).db.q(
-    "SELECT p.id,p.code,p.name,p.active,p.barcode,c.name cat,u.name unit,COALESCE(b.qty,0) qty FROM products p LEFT JOIN product_categories c ON c.id=p.category_id JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE (p.name LIKE ? OR p.code LIKE ? OR p.barcode LIKE ?)${inactive ? '' : ' AND p.active=1'} ORDER BY p.code LIMIT 1000",
-    ['%${q.text.trim()}%', '%${q.text.trim()}%', '%${q.text.trim()}%'],
-  );
+  final q = TextEditingController();
+  final deb = Debouncer();
+  int stamp = 0;
+  bool inactive = false;
 
-  void reload() => setState(() => f = _load());
+  void reload() => setState(() => stamp++);
 
   Future<void> _open([int? id]) async {
     if (await showProductCard(context, id) == true) reload();
@@ -83,79 +82,94 @@ class _PL extends ConsumerState<_ProductsList> {
   Widget build(BuildContext context) {
     final s = ref.watch(sessionProvider)!;
     final sv = ref.watch(servicesProvider);
-    return Column(
-      children: [
-        Row(
-          children: [
-            SizedBox(
-              width: 280,
-              child: TextField(
-                controller: q,
-                onChanged: (_) => deb(reload),
-                decoration: const InputDecoration(
-                  hintText: 'بحث بالاسم/الرمز/الباركود',
-                  prefixIcon: Icon(Icons.search, size: 20),
+    return ScreenKeys(
+      search: searchFocus,
+      onNew: s.can('products:add') ? () => _open() : null,
+      child: Column(
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SizedBox(
+                width: 280,
+                child: TextField(
+                  focusNode: searchFocus,
+                  controller: q,
+                  onChanged: (_) => deb(reload),
+                  decoration: const InputDecoration(
+                    hintText: 'بحث بالاسم/الرمز/الباركود',
+                    prefixIcon: Icon(Icons.search, size: 20),
+                  ),
                 ),
               ),
-            ),
-            gap(),
-            FilterChip(
-              label: const Text('إظهار الموقوف'),
-              selected: inactive,
-              onSelected: (v) {
-                inactive = v;
-                reload();
-              },
-            ),
-            const Spacer(),
-            if (s.can('products:add'))
-              FilledButton.icon(
-                onPressed: () => _open(),
-                icon: const Icon(Icons.add),
-                label: const Text('مادة جديدة'),
+              FilterChip(
+                label: const Text('إظهار الموقوف'),
+                selected: inactive,
+                onSelected: (v) {
+                  inactive = v;
+                  reload();
+                },
               ),
-          ],
-        ),
-        gap(),
-        Expanded(
-          child: AsyncBox<List<DRow>>(
-            future: f,
-            builder: (_, rows) => DataGrid(
-              cols: const [
-                Col('الرمز', 'code'),
-                Col('المادة', 'name', flex: 3),
-                Col('المجموعة', 'cat', flex: 2),
-                Col('وحدة المخزون', 'unit'),
-                Col('الرصيد', 'qty', type: CT.qty),
-                Col('فعّالة', 'active', type: CT.bool_),
-              ],
-              rows: rows,
-              onOpen: (r) => _open(r['id'] as int),
-              menu: [
-                MenuAct(
-                  'فتح البطاقة',
-                  (r) => _open(r['id'] as int),
-                  icon: Icons.open_in_new,
+              if (s.can('products:add'))
+                FilledButton.icon(
+                  onPressed: () => _open(),
+                  icon: const Icon(Icons.add),
+                  label: const Text('مادة جديدة (Ctrl+N)'),
                 ),
-                if (s.can('products:edit'))
-                  MenuAct('إيقاف / تفعيل', (r) async {
-                    await guard(
-                      context,
-                      () => sv.master.setActive(
-                        'products',
-                        'products',
-                        r['id']!,
-                        r['active'] != 1,
-                      ),
-                      ok: 'تم',
-                    );
-                    reload();
-                  }),
+            ],
+          ),
+          gap(),
+          Expanded(
+            child: PagedBox(
+              query: ref.read(servicesProvider).db.q,
+              sql:
+                  "SELECT p.id,p.code,p.name,p.active,p.barcode,c.name cat,u.name unit,COALESCE(b.qty,0) qty FROM products p LEFT JOIN product_categories c ON c.id=p.category_id JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE (p.name LIKE ? OR p.code LIKE ? OR p.barcode LIKE ?)${inactive ? '' : ' AND p.active=1'} ORDER BY p.code",
+              args: [
+                '%${q.text.trim()}%',
+                '%${q.text.trim()}%',
+                '%${q.text.trim()}%',
               ],
+              stamp: stamp,
+              builder: (_, rows) => DataGrid(
+                copyModule: 'products',
+                cols: const [
+                  Col('الرمز', 'code'),
+                  Col('المادة', 'name', flex: 3),
+                  Col('المجموعة', 'cat', flex: 2),
+                  Col('وحدة المخزون', 'unit'),
+                  Col('الرصيد', 'qty', type: CT.qty),
+                  Col('فعّالة', 'active', type: CT.bool_),
+                ],
+                rows: rows,
+                onOpen: (r) => _open(r['id'] as int),
+                menu: [
+                  MenuAct(
+                    'فتح البطاقة',
+                    (r) => _open(r['id'] as int),
+                    icon: Icons.open_in_new,
+                  ),
+                  if (s.can('products:edit'))
+                    MenuAct('إيقاف / تفعيل', (r) async {
+                      await guard(
+                        context,
+                        () => sv.master.setActive(
+                          'products',
+                          'products',
+                          r['id']!,
+                          r['active'] != 1,
+                        ),
+                        ok: 'تم',
+                      );
+                      reload();
+                    }),
+                ],
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -183,7 +197,9 @@ class _SB extends ConsumerState<StockBalances> {
         "SELECT p.id,p.name,p.code,p.min_stock,u.name unit,COALESCE(b.qty,0) qty,COALESCE(b.value_base,0) value,CASE WHEN COALESCE(b.qty,0)>0 THEN b.value_base*10000/b.qty ELSE 0 END avg FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 ${lowOnly ? 'AND COALESCE(b.qty,0)<=p.min_stock' : ''} ORDER BY p.code",
       );
 
-  void reload() => setState(() => f = _load());
+  void reload() => setState(() {
+    f = _load();
+  });
 
   Future<void> _opening() async {
     final sv = ref.read(servicesProvider);
@@ -278,6 +294,7 @@ class _SB extends ConsumerState<StockBalances> {
                 (a, r) => a + (r['value'] as int),
               );
               return DataGrid(
+                copyModule: 'inventory',
                 cols: [
                   const Col('الرمز', 'code'),
                   const Col('المادة', 'name', flex: 3),

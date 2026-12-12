@@ -1,3 +1,5 @@
+import 'common.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../app/theme.dart';
@@ -10,7 +12,60 @@ class Opt {
   final Object? extra;
 }
 
-final _numFmt = FilteringTextInputFormatter.allow(RegExp(r'[0-9٠-٩.,٫\-]'));
+final _numFmt = FilteringTextInputFormatter.allow(
+  RegExp(r'[0-9٠-٩۰-۹.,،٫٬\-]'),
+);
+
+/// Groups the integer part with thousands separators while typing
+/// (1234567.5 -> 1,234,567.5). The caret keeps its position relative to the end.
+class ThousandsFormatter extends TextInputFormatter {
+  const ThousandsFormatter();
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue old, TextEditingValue v) {
+    // what this edit inserted (typed or pasted)
+    var head = 0;
+    while (head < old.text.length &&
+        head < v.text.length &&
+        old.text[head] == v.text[head]) {
+      head++;
+    }
+    var tail = 0;
+    while (tail < old.text.length - head &&
+        tail < v.text.length - head &&
+        old.text[old.text.length - 1 - tail] ==
+            v.text[v.text.length - 1 - tail]) {
+      tail++;
+    }
+    final added = Fx.latinDigits(v.text.substring(head, v.text.length - tail));
+    var text = v.text;
+    if (added == ',' || added == '،') {
+      // a typed comma is the decimal point, visibly: never dropped
+      text = '${text.substring(0, head)}.${text.substring(head + 1)}';
+    } else if (added.contains(RegExp('[,،٬]')) &&
+        !RegExp(r'^-?\d{1,3}([,٬]\d{3})+(\.\d*)?$').hasMatch(added)) {
+      return old; // ambiguous paste such as "1,5": keep what was there
+    }
+    final raw = Fx.latinDigits(text);
+    final neg = raw.startsWith('-');
+    var t = raw.replaceAll(RegExp(r'[^0-9.]'), '');
+    final dot = t.indexOf('.');
+    var whole = dot < 0 ? t : t.substring(0, dot);
+    final frac = dot < 0 ? null : t.substring(dot + 1).replaceAll('.', '');
+    final sb = StringBuffer();
+    for (var i = 0; i < whole.length; i++) {
+      if (i > 0 && (whole.length - i) % 3 == 0) sb.write(',');
+      sb.write(whole[i]);
+    }
+    final out = '${neg ? '-' : ''}$sb${frac == null ? '' : '.$frac'}';
+    // keep the caret at the same distance from the end of the text
+    final fromEnd = v.text.length - v.selection.end.clamp(0, v.text.length);
+    final pos = (out.length - fromEnd).clamp(0, out.length);
+    return TextEditingValue(
+      text: out,
+      selection: TextSelection.collapsed(offset: pos),
+    );
+  }
+}
 
 /// Text field; Enter moves to the next field.
 class TF extends StatelessWidget {
@@ -40,7 +95,23 @@ class TF extends StatelessWidget {
   final FocusNode? focusNode;
 
   @override
-  Widget build(BuildContext context) => TextField(
+  Widget build(BuildContext context) => num && !readOnly
+      ? Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onFocusChange: (has) {
+            if (has && !HardwareKeyboard.instance.physicalKeysPressed.isEmpty) {
+              ctl.selection = TextSelection(
+                baseOffset: 0,
+                extentOffset: ctl.text.length,
+              );
+            }
+          },
+          child: _field(context),
+        )
+      : _field(context);
+
+  Widget _field(BuildContext context) => TextField(
     controller: ctl,
     focusNode: focusNode,
     readOnly: readOnly,
@@ -52,7 +123,7 @@ class TF extends StatelessWidget {
         ? const TextInputType.numberWithOptions(decimal: true, signed: true)
         : (lines > 1 ? TextInputType.multiline : TextInputType.text),
     textInputAction: lines > 1 ? TextInputAction.newline : TextInputAction.next,
-    inputFormatters: num ? [_numFmt] : null,
+    inputFormatters: num ? [_numFmt, const ThousandsFormatter()] : null,
     textAlign: num ? TextAlign.start : TextAlign.start,
     textDirection: num ? TextDirection.ltr : null,
     onChanged: onChanged,
@@ -146,6 +217,58 @@ class DD extends StatelessWidget {
 }
 
 /// Type-ahead picker (instant search + auto-complete).
+/// Keyboard scope for dialogs: guarantees a focus target (so Esc / Ctrl+S
+/// work even before any field is focused) and applies [bindings].
+class KeyScope extends StatelessWidget {
+  const KeyScope({super.key, required this.bindings, required this.child});
+  final Map<ShortcutActivator, VoidCallback> bindings;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: bindings,
+    child: Focus(autofocus: true, skipTraversal: true, child: child),
+  );
+}
+
+/// Arabic-friendly normalisation for searching names.
+String normAr(String s) => s
+    .toLowerCase()
+    .replaceAll(RegExp('[ً-ْـ]'), '')
+    .replaceAll(RegExp('[أإآٱ]'), 'ا')
+    .replaceAll('ى', 'ي')
+    .replaceAll('ة', 'ه')
+    .replaceAll('ؤ', 'و')
+    .replaceAll('ئ', 'ي');
+
+/// Every typed token must start a word of the label (or appear inside it):
+/// "مح اح" finds "محمد احمد". Prefix matches rank first.
+List<Opt> searchOpts(List<Opt> all, String query, {int limit = 40}) {
+  final tokens = normAr(
+    query,
+  ).split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+  if (tokens.isEmpty) return all.take(limit).toList();
+  final scored = <(int, Opt)>[];
+  for (final o in all) {
+    final label = normAr(o.label);
+    final words = label.split(RegExp(r'[\s()\-]+'));
+    var score = 0;
+    var ok = true;
+    for (final t in tokens) {
+      if (words.any((w) => w.startsWith(t))) {
+        score += 0;
+      } else if (label.contains(t)) {
+        score += 1;
+      } else {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) scored.add((score, o));
+  }
+  scored.sort((a, b) => a.$1.compareTo(b.$1));
+  return [for (final e in scored.take(limit)) e.$2];
+}
+
 class Picker extends StatefulWidget {
   const Picker({
     super.key,
@@ -154,7 +277,9 @@ class Picker extends StatefulWidget {
     this.value,
     required this.onChanged,
     this.autofocus = false,
+    this.focusNode,
   });
+  final FocusNode? focusNode;
   final String label;
   final List<Opt> options;
   final Object? value;
@@ -174,7 +299,7 @@ class _PickerState extends State<Picker> {
   void initState() {
     super.initState();
     _c = TextEditingController();
-    _f = FocusNode();
+    _f = widget.focusNode ?? FocusNode();
     _sync();
   }
 
@@ -193,7 +318,7 @@ class _PickerState extends State<Picker> {
   @override
   void dispose() {
     _c.dispose();
-    _f.dispose();
+    if (widget.focusNode == null) _f.dispose();
     super.dispose();
   }
 
@@ -204,8 +329,8 @@ class _PickerState extends State<Picker> {
     displayStringForOption: (o) => o.label,
     optionsBuilder: (t) {
       final q = t.text.trim();
-      if (_cur != null && q == _cur!.label) return widget.options.take(30);
-      return widget.options.where((o) => o.label.contains(q)).take(30);
+      if (_cur != null && q == _cur!.label) return widget.options.take(40);
+      return searchOpts(widget.options, q);
     },
     onSelected: (o) {
       _cur = o;
@@ -224,42 +349,61 @@ class _PickerState extends State<Picker> {
         }
       },
       onSubmitted: (_) {
+        // Enter picks the highlighted suggestion (arrow keys move it)
         final q = c.text.trim();
-        final m = widget.options.where((o) => o.label.contains(q)).firstOrNull;
-        if (m != null && (_cur == null || _cur!.label != q)) {
-          _cur = m;
-          c.text = m.label;
-          widget.onChanged(m);
+        if (_cur != null && _cur!.label == q) {
+          FocusScope.of(ctx).nextFocus();
+          return;
         }
-        FocusScope.of(ctx).nextFocus();
+        final hits = searchOpts(widget.options, q);
+        if (hits.isEmpty) {
+          FocusScope.of(ctx).nextFocus();
+          return;
+        }
+        submit();
       },
       decoration: InputDecoration(
         labelText: widget.label,
         suffixIcon: const Icon(Icons.arrow_drop_down),
       ),
     ),
-    optionsViewBuilder: (ctx, onSel, opts) => Align(
-      alignment: AlignmentDirectional.topStart,
-      child: Material(
-        elevation: 4,
-        borderRadius: BorderRadius.circular(6),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 260, maxWidth: 380),
-          child: ListView(
-            padding: EdgeInsets.zero,
-            shrinkWrap: true,
-            children: [
-              for (final o in opts)
-                ListTile(
+    optionsViewBuilder: (ctx, onSel, opts) {
+      final list = opts.toList();
+      final hi = AutocompleteHighlightedOption.of(ctx);
+      return Align(
+        alignment: AlignmentDirectional.topStart,
+        child: Material(
+          elevation: 4,
+          borderRadius: BorderRadius.circular(6),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 260, maxWidth: 420),
+            child: ListView.builder(
+              padding: EdgeInsets.zero,
+              shrinkWrap: true,
+              itemCount: list.length,
+              itemBuilder: (_, i) {
+                final selected = i == hi;
+                if (selected) {
+                  SchedulerBinding.instance.addPostFrameCallback((_) {
+                    if (ctx.mounted)
+                      Scrollable.ensureVisible(ctx, alignment: 0.5);
+                  });
+                }
+                return ListTile(
                   dense: true,
-                  title: Text(o.label),
-                  onTap: () => onSel(o),
-                ),
-            ],
+                  selected: selected,
+                  tileColor: selected
+                      ? C.secondary.withValues(alpha: .18)
+                      : null,
+                  title: Text(list[i].label),
+                  onTap: () => onSel(list[i]),
+                );
+              },
+            ),
           ),
         ),
-      ),
-    ),
+      );
+    },
   );
 }
 
@@ -305,7 +449,7 @@ Widget pageTitle(String t, {List<Widget> actions = const []}) => Padding(
     children: [
       Flexible(
         child: Text(
-          t,
+          bidi(t),
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(
             fontSize: 20,
@@ -315,8 +459,19 @@ Widget pageTitle(String t, {List<Widget> actions = const []}) => Padding(
         ),
       ),
       const SizedBox(width: 10),
-      const Spacer(),
-      ...actions,
+      // actions wrap instead of overflowing on scaled/narrow screens
+      Expanded(
+        child: Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (final a in actions)
+              if (a is! SizedBox) a,
+          ],
+        ),
+      ),
     ],
   ),
 );

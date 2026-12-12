@@ -87,7 +87,15 @@ class AuthService {
     bool bootstrap = false,
     Session? by,
   }) async {
-    if (!bootstrap) by?.require('users:add');
+    if (bootstrap) {
+      // The very first manager only: refuse once any user exists.
+      if (await hasUsers())
+        throw AppException('التأسيس الأولي غير متاح: يوجد مستخدمون');
+    } else {
+      if (by == null) throw PermissionDenied('users:add');
+      by.require('users:add');
+      await _assertGrantable(roleId, by);
+    }
     validatePassword(password);
     if (username.trim().isEmpty) throw AppException('اسم المستخدم مطلوب');
     final id = await db.ins(
@@ -138,16 +146,166 @@ class AuthService {
     );
   }
 
+  /// Progressive delay after repeated failures: 3 free attempts, then
+  /// 30s, 1m, 2m ... capped at 15 minutes. Reset after a successful login.
   Future<Session> login(String username, String password) async {
     final u = await db.q1('SELECT * FROM users WHERE username=?', [
       username.trim(),
     ]);
-    if (u == null ||
-        u['active'] != 1 ||
-        !verify(password, u['password_hash'] as String)) {
-      throw AppException('اسم المستخدم أو كلمة المرور غير صحيحة');
+    const bad = 'اسم المستخدم أو كلمة المرور غير صحيحة';
+    if (u == null) throw AppException(bad);
+    final until = u['locked_until'] as String?;
+    if (until != null && until.isNotEmpty) {
+      final t = DateTime.tryParse(until);
+      if (t != null && t.isAfter(DateTime.now())) {
+        final s = t.difference(DateTime.now()).inSeconds + 1;
+        throw AppException(
+          'الحساب مقفل مؤقتاً بسبب محاولات فاشلة. حاول بعد $s ثانية',
+        );
+      }
+    }
+    if (u['active'] != 1 || !verify(password, u['password_hash'] as String)) {
+      final n = (u['failed_attempts'] as int) + 1;
+      String? lock;
+      if (n >= 3) {
+        final secs = (30 * (1 << (n - 3).clamp(0, 5))).clamp(30, 900);
+        lock = DateTime.now().add(Duration(seconds: secs)).toIso8601String();
+      }
+      await db.upd(
+        'UPDATE users SET failed_attempts=?, locked_until=? WHERE id=?',
+        [n, lock, u['id']],
+      );
+      await db.ins(
+        'INSERT INTO audit_logs(ts,user_id,act,entity,entity_id) VALUES(?,?,?,?,?)',
+        [
+          DateTime.now().toIso8601String(),
+          u['id'],
+          'login_failed',
+          'user',
+          '${u['id']}',
+        ],
+      );
+      throw AppException(bad);
+    }
+    final role = await db.q1('SELECT active FROM roles WHERE id=?', [
+      u['role_id'],
+    ]);
+    if (role == null || role['active'] != 1) {
+      throw AppException('مجموعة الصلاحيات الخاصة بهذا الحساب موقوفة');
+    }
+    await db.upd(
+      'UPDATE users SET failed_attempts=0, locked_until=NULL WHERE id=?',
+      [u['id']],
+    );
+    // transparently upgrade old hash parameters
+    final stored = u['password_hash'] as String;
+    if (!stored.contains('m=$_m,t=$_t,p=$_p')) {
+      await db.upd('UPDATE users SET password_hash=? WHERE id=?', [
+        hash(password),
+        u['id'],
+      ]);
     }
     return loadSession(u['id'] as int);
+  }
+
+  /// Cheap re-validation used before every mutation: the account and role are
+  /// still active and the permissions were not changed since login.
+  Future<void> validate(Session s) async {
+    final u = await db.q1(
+      'SELECT u.active ua, r.active ra, u.role_id FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?',
+      [s.userId],
+    );
+    if (u == null || u['ua'] != 1 || u['ra'] != 1) {
+      throw AppException('تم إيقاف حسابك. سجّل الدخول من جديد.');
+    }
+    if (u['role_id'] != s.roleId) {
+      throw AppException('تغيّرت مجموعة صلاحياتك. سجّل الدخول من جديد.');
+    }
+    final cnt = await db.scalarInt(
+      'SELECT COUNT(*) FROM role_permissions WHERE role_id=?',
+      [s.roleId],
+    );
+    if (cnt != s.permissions.length) {
+      throw AppException('تغيّرت صلاحياتك. سجّل الدخول من جديد.');
+    }
+  }
+
+  Future<int> _activeManagers({int? except}) => db.scalarInt(
+    "SELECT COUNT(*) FROM users u JOIN roles r ON r.id=u.role_id WHERE r.name='المدير' AND u.active=1 AND u.id<>?",
+    [except ?? -1],
+  );
+
+  /// Changes a user's role. Refuses to remove the last active manager and to
+  /// grant more than the actor holds.
+  Future<void> changeRole(int userId, int roleId, Session by) async {
+    by.require('users:edit');
+    if (by.userId == userId)
+      throw AppException('لا يمكنك تغيير مجموعة حسابك الحالي');
+    final u = await db.q1(
+      'SELECT u.id,r.name rname FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?',
+      [userId],
+    );
+    if (u == null) throw AppException('مستخدم غير موجود');
+    if (u['rname'] == 'المدير' && await _activeManagers(except: userId) == 0) {
+      throw AppException('لا يمكن إزالة آخر مدير فعال');
+    }
+    await _assertGrantable(roleId, by);
+    await db.upd('UPDATE users SET role_id=? WHERE id=?', [roleId, userId]);
+    await db.ins(
+      'INSERT INTO audit_logs(ts,user_id,act,entity,entity_id,new_data) VALUES(?,?,?,?,?,?)',
+      [
+        DateTime.now().toIso8601String(),
+        by.userId,
+        'role',
+        'user',
+        '$userId',
+        jsonEncode({'role_id': roleId}),
+      ],
+    );
+  }
+
+  Future<void> setUserActive(int userId, bool active, Session by) async {
+    by.require('users:edit');
+    if (!active) {
+      if (by.userId == userId)
+        throw AppException('لا يمكنك إيقاف حسابك الحالي');
+      final u = await db.q1(
+        'SELECT r.name rname FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?',
+        [userId],
+      );
+      if (u?['rname'] == 'المدير' &&
+          await _activeManagers(except: userId) == 0) {
+        throw AppException('لا يمكن إيقاف آخر مدير فعال');
+      }
+    }
+    await db.upd('UPDATE users SET active=? WHERE id=?', [
+      active ? 1 : 0,
+      userId,
+    ]);
+    await db.ins(
+      'INSERT INTO audit_logs(ts,user_id,act,entity,entity_id) VALUES(?,?,?,?,?)',
+      [
+        DateTime.now().toIso8601String(),
+        by.userId,
+        active ? 'activate' : 'deactivate',
+        'user',
+        '$userId',
+      ],
+    );
+  }
+
+  /// A non-manager may only hand out roles whose permissions he already holds.
+  Future<void> _assertGrantable(int roleId, Session by) async {
+    final mgr = await db.q1("SELECT id FROM roles WHERE name='المدير'");
+    if (by.roleId == mgr?['id']) return;
+    final perms = (await db.q(
+      'SELECT permission FROM role_permissions WHERE role_id=?',
+      [roleId],
+    )).map((e) => e['permission'] as String);
+    for (final p in perms) {
+      if (!by.can(p))
+        throw AppException('لا يمكنك منح صلاحية لا تملكها: ${Perm.label(p)}');
+    }
   }
 
   Future<Session> loadSession(int userId) async {
@@ -174,6 +332,15 @@ class AuthService {
     final r = await db.q1('SELECT name FROM roles WHERE id=?', [roleId]);
     if (r?['name'] == 'المدير')
       throw AppException('لا يمكن تعديل صلاحيات المدير');
+    final mgr = await db.q1("SELECT id FROM roles WHERE name='المدير'");
+    if (by.roleId != mgr?['id']) {
+      if (by.roleId == roleId)
+        throw AppException('لا يمكنك تعديل صلاحيات مجموعتك');
+      for (final p in perms) {
+        if (!by.can(p))
+          throw AppException('لا يمكنك منح صلاحية لا تملكها: ${Perm.label(p)}');
+      }
+    }
     await db.transaction(() async {
       await db.upd('DELETE FROM role_permissions WHERE role_id=?', [roleId]);
       for (final p in perms) {

@@ -58,10 +58,10 @@ class Shell extends ConsumerWidget {
     ];
 
     final quick = <(String, IconData, VoidCallback)>[
-      ('بيع', Icons.point_of_sale, sale),
-      ('شراء', Icons.shopping_cart_checkout, purchase),
-      ('قبض', Icons.south_west, receipt),
-      ('صرف', Icons.north_east, payment),
+      ('بيع F1', Icons.point_of_sale, sale),
+      ('شراء F2', Icons.shopping_cart_checkout, purchase),
+      ('قبض F3', Icons.south_west, receipt),
+      ('صرف F4', Icons.north_east, payment),
       ('دوام', Icons.fact_check_outlined, () => showAttendanceDialog(context)),
       ('نقلة', Icons.local_shipping, () => showTripDialog(context)),
       ('تأجير تركس', Icons.construction, () => showRentalDialog(context)),
@@ -102,28 +102,43 @@ class Shell extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(width: 24),
-                    for (final q in quick)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 3),
-                        child: TextButton.icon(
-                          onPressed: q.$3,
-                          icon: Icon(q.$2, size: 18, color: Colors.white),
-                          label: Text(
-                            q.$1,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13,
-                            ),
-                          ),
-                          style: TextButton.styleFrom(
-                            backgroundColor: Colors.white12,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                          ),
+                    // narrow screens (Windows scaling 125/150%): scroll
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final q in quick)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 3,
+                                ),
+                                child: TextButton.icon(
+                                  onPressed: q.$3,
+                                  icon: Icon(
+                                    q.$2,
+                                    size: 18,
+                                    color: Colors.white,
+                                  ),
+                                  label: Text(
+                                    q.$1,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  style: TextButton.styleFrom(
+                                    backgroundColor: Colors.white12,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
-                    const Spacer(),
+                    ),
                     Text(
                       s.fullName,
                       style: const TextStyle(color: Colors.white70),
