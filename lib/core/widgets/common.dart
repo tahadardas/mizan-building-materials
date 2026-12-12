@@ -1,3 +1,4 @@
+import 'fields.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../app/theme.dart';
@@ -83,6 +84,9 @@ Future<bool> guard(
   String? ok,
 }) async {
   try {
+    // never act on a screen that shows a name nobody actually chose
+    final pending = Picker.unresolved(c);
+    if (pending != null) throw AppException(pending);
     await fn();
     if (ok != null && c.mounted) toast(c, ok);
     return true;

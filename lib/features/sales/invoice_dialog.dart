@@ -170,12 +170,32 @@ class _S extends ConsumerState<InvoiceDialog> {
       'SELECT * FROM currencies WHERE active=1 ORDER BY is_base DESC',
     );
     cur = base;
-    products = (await db.q(
-      'SELECT p.id,p.name,p.code FROM products p WHERE p.active=1 ORDER BY p.name',
-    )).map((r) => Opt(r['id']!, '${r['name']}  (${r['code']})')).toList();
-    contacts = (await db.q(
-      'SELECT id,name,code,currency_code FROM contacts WHERE active=1 AND ${isSale ? 'is_customer=1' : 'is_supplier=1'} ORDER BY name',
-    )).map((r) => Opt(r['id']!, '${r['name']}', r['currency_code'])).toList();
+    products =
+        (await db.q(
+              'SELECT p.id,p.name,p.code,p.barcode FROM products p WHERE p.active=1 ORDER BY p.name',
+            ))
+            .map(
+              (r) => Opt(
+                r['id']!,
+                '${r['name']}  (${r['code']})',
+                null,
+                '${r['barcode'] ?? ''}',
+              ),
+            )
+            .toList();
+    contacts =
+        (await db.q(
+              'SELECT id,name,code,phone,currency_code FROM contacts WHERE active=1 AND ${isSale ? 'is_customer=1' : 'is_supplier=1'} ORDER BY name',
+            ))
+            .map(
+              (r) => Opt(
+                r['id']!,
+                '${r['name']}',
+                r['currency_code'],
+                '${r['code']} ${r['phone'] ?? ''}',
+              ),
+            )
+            .toList();
     boxes = (await db.q(
       'SELECT id,name,currency_code FROM cashboxes WHERE active=1 ORDER BY id',
     )).map((r) => Opt(r['id']!, '${r['name']}', r['currency_code'])).toList();

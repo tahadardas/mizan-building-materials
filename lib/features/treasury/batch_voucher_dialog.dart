@@ -53,9 +53,19 @@ class _BS extends ConsumerState<BatchVoucherDialog> {
     final sv = ref.read(servicesProvider);
     base = await sv.accounting.baseCurrency();
     boxes = await sv.db.q('SELECT * FROM cashboxes WHERE active=1 ORDER BY id');
-    contacts = (await sv.db.q(
-      'SELECT id,name FROM contacts WHERE active=1 ORDER BY name',
-    )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
+    contacts =
+        (await sv.db.q(
+              'SELECT id,name,code,phone FROM contacts WHERE active=1 ORDER BY name',
+            ))
+            .map(
+              (r) => Opt(
+                r['id']!,
+                '${r['name']}',
+                null,
+                '${r['code']} ${r['phone'] ?? ''}',
+              ),
+            )
+            .toList();
     expTypes = (await sv.db.q(
       'SELECT id,name FROM expense_types WHERE active=1 ORDER BY id',
     )).map((r) => Opt(r['id']!, '${r['name']}')).toList();

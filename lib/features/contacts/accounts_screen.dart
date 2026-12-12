@@ -213,9 +213,17 @@ class _SV extends ConsumerState<StatementView> {
 
   Future<void> _init() async {
     final sv = ref.read(servicesProvider);
-    contacts = (await sv.db.q(
-      'SELECT id,name FROM contacts ORDER BY name',
-    )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
+    contacts =
+        (await sv.db.q('SELECT id,name,code,phone FROM contacts ORDER BY name'))
+            .map(
+              (r) => Opt(
+                r['id']!,
+                '${r['name']}',
+                null,
+                '${r['code']} ${r['phone'] ?? ''}',
+              ),
+            )
+            .toList();
     cur = await sv.accounting.baseCurrency();
     contact = ref.read(statementTargetProvider);
     if (mounted) setState(() => loaded = true);

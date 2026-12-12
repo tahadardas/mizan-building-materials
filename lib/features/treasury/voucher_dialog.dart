@@ -150,9 +150,19 @@ class _S extends ConsumerState<VoucherDialog> {
     curs = (await db.q(
       'SELECT code FROM currencies WHERE active=1 ORDER BY is_base DESC',
     )).map((r) => r['code'] as String).toList();
-    contacts = (await db.q(
-      'SELECT id,name FROM contacts WHERE active=1 ORDER BY name',
-    )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
+    contacts =
+        (await db.q(
+              'SELECT id,name,code,phone FROM contacts WHERE active=1 ORDER BY name',
+            ))
+            .map(
+              (r) => Opt(
+                r['id']!,
+                '${r['name']}',
+                null,
+                '${r['code']} ${r['phone'] ?? ''}',
+              ),
+            )
+            .toList();
     employees = (await db.q(
       'SELECT id,name FROM employees WHERE active=1 ORDER BY name',
     )).map((r) => Opt(r['id']!, '${r['name']}')).toList();

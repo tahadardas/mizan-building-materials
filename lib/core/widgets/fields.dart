@@ -6,10 +6,13 @@ import '../../app/theme.dart';
 import '../fixed.dart';
 
 class Opt {
-  const Opt(this.id, this.label, [this.extra]);
+  const Opt(this.id, this.label, [this.extra, this.keys = '']);
   final Object id;
   final String label;
   final Object? extra;
+
+  /// Searchable but not shown: phone, code, barcode.
+  final String keys;
 }
 
 final _numFmt = FilteringTextInputFormatter.allow(
@@ -240,6 +243,13 @@ String normAr(String s) => s
     .replaceAll('ؤ', 'و')
     .replaceAll('ئ', 'ي');
 
+/// Normalised once per option: (label + hidden keys, its words).
+final _normCache = Expando<(String, List<String>)>();
+(String, List<String>) _norm(Opt o) => _normCache[o] ??= () {
+  final t = normAr(o.keys.isEmpty ? o.label : '${o.label} ${o.keys}');
+  return (t, t.split(RegExp(r'[\s()\-]+')));
+}();
+
 /// Every typed token must start a word of the label (or appear inside it):
 /// "مح اح" finds "محمد احمد". Prefix matches rank first.
 List<Opt> searchOpts(List<Opt> all, String query, {int limit = 40}) {
@@ -247,28 +257,28 @@ List<Opt> searchOpts(List<Opt> all, String query, {int limit = 40}) {
     query,
   ).split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
   if (tokens.isEmpty) return all.take(limit).toList();
-  final scored = <(int, Opt)>[];
-  for (final o in all) {
-    final label = normAr(o.label);
-    final words = label.split(RegExp(r'[\s()\-]+'));
+  final scored = <(int, int, Opt)>[];
+  for (var i = 0; i < all.length; i++) {
+    final (label, words) = _norm(all[i]);
     var score = 0;
     var ok = true;
     for (final t in tokens) {
-      if (words.any((w) => w.startsWith(t))) {
-        score += 0;
-      } else if (label.contains(t)) {
-        score += 1;
-      } else {
+      if (words.any((w) => w.startsWith(t))) continue;
+      if (!label.contains(t)) {
         ok = false;
         break;
       }
+      score++;
     }
-    if (ok) scored.add((score, o));
+    if (ok) scored.add((score, i, all[i]));
   }
-  scored.sort((a, b) => a.$1.compareTo(b.$1));
-  return [for (final e in scored.take(limit)) e.$2];
+  scored.sort((a, b) => a.$1 != b.$1 ? a.$1 - b.$1 : a.$2 - b.$2);
+  return [for (final e in scored.take(limit)) e.$3];
 }
 
+/// Type-ahead record selector. The typed text and the selected record are
+/// separate: as soon as the text no longer names the selection, the record is
+/// dropped; text that names nothing blocks saving (see [unresolved]).
 class Picker extends StatefulWidget {
   const Picker({
     super.key,
@@ -286,21 +296,45 @@ class Picker extends StatefulWidget {
   final ValueChanged<Opt?> onChanged;
   final bool autofocus;
 
+  static final _live = <_PickerState>{};
+
+  /// Why nothing may be saved from the screen or dialog of [context]: a field
+  /// holding a name that was never chosen from the list. Null when all is well.
+  static String? unresolved(BuildContext context) {
+    final route = ModalRoute.of(context);
+    for (final p in _live) {
+      if (p.mounted && p._invalid && ModalRoute.of(p.context) == route) {
+        return '${p.widget.label}: «${p._c.text.trim()}» غير معتمد؛ اختره من القائمة أو امسح الحقل';
+      }
+    }
+    return null;
+  }
+
   @override
   State<Picker> createState() => _PickerState();
 }
 
 class _PickerState extends State<Picker> {
+  static const _rowHeight = 40.0;
   late final TextEditingController _c;
   late final FocusNode _f;
+  final _scroll = ScrollController();
   Opt? _cur;
+
+  bool get _invalid => _cur == null && _c.text.trim().isNotEmpty;
 
   @override
   void initState() {
     super.initState();
     _c = TextEditingController();
     _f = widget.focusNode ?? FocusNode();
+    _f.addListener(_focusChanged);
+    Picker._live.add(this);
     _sync();
+  }
+
+  void _focusChanged() {
+    if (mounted) setState(() {});
   }
 
   void _sync() {
@@ -311,100 +345,139 @@ class _PickerState extends State<Picker> {
   @override
   void didUpdateWidget(Picker old) {
     super.didUpdateWidget(old);
-    if (old.value != widget.value && widget.value != _cur?.id) _sync();
-    if (old.options.length != widget.options.length) _sync();
+    if (old.value != widget.value && widget.value != _cur?.id) {
+      _sync();
+      return;
+    }
+    if (identical(old.options, widget.options)) return;
+    final cur = _cur;
+    if (cur != null) {
+      // the list was reloaded: keep the record, take its current name
+      final now = widget.options.where((o) => o.id == cur.id).firstOrNull;
+      if (now != null) {
+        _cur = now;
+        if (_c.text == cur.label && now.label != cur.label) {
+          _c.text = now.label;
+        }
+      }
+    } else if (_c.text.isEmpty && widget.value != null) {
+      _sync();
+    }
   }
 
   @override
   void dispose() {
+    Picker._live.remove(this);
+    _f.removeListener(_focusChanged);
     _c.dispose();
+    _scroll.dispose();
     if (widget.focusNode == null) _f.dispose();
     super.dispose();
   }
 
+  void _typed(String t) {
+    if (_cur != null && t.trim() != _cur!.label.trim()) {
+      _cur = null;
+      widget.onChanged(null);
+    }
+    setState(() {});
+  }
+
   @override
-  Widget build(BuildContext context) => RawAutocomplete<Opt>(
-    textEditingController: _c,
-    focusNode: _f,
-    displayStringForOption: (o) => o.label,
-    optionsBuilder: (t) {
-      final q = t.text.trim();
-      if (_cur != null && q == _cur!.label) return widget.options.take(40);
-      return searchOpts(widget.options, q);
-    },
-    onSelected: (o) {
-      _cur = o;
-      widget.onChanged(o);
-      FocusScope.of(context).nextFocus();
-    },
-    fieldViewBuilder: (ctx, c, f, submit) => TextField(
-      controller: c,
-      focusNode: f,
-      autofocus: widget.autofocus,
-      textInputAction: TextInputAction.next,
-      onChanged: (t) {
-        if (t.isEmpty && _cur != null) {
-          _cur = null;
-          widget.onChanged(null);
-        }
+  Widget build(BuildContext context) {
+    final none = _invalid && searchOpts(widget.options, _c.text).isEmpty;
+    return RawAutocomplete<Opt>(
+      textEditingController: _c,
+      focusNode: _f,
+      displayStringForOption: (o) => o.label,
+      optionsBuilder: (t) {
+        final q = t.text.trim();
+        if (_cur != null && q == _cur!.label) return widget.options.take(40);
+        return searchOpts(widget.options, q);
       },
-      onSubmitted: (_) {
-        // Enter picks the highlighted suggestion (arrow keys move it)
-        final q = c.text.trim();
-        if (_cur != null && _cur!.label == q) {
-          FocusScope.of(ctx).nextFocus();
-          return;
-        }
-        final hits = searchOpts(widget.options, q);
-        if (hits.isEmpty) {
-          FocusScope.of(ctx).nextFocus();
-          return;
-        }
-        submit();
+      onSelected: (o) {
+        setState(() => _cur = o);
+        widget.onChanged(o);
+        FocusScope.of(context).nextFocus();
       },
-      decoration: InputDecoration(
-        labelText: widget.label,
-        suffixIcon: const Icon(Icons.arrow_drop_down),
+      fieldViewBuilder: (ctx, c, f, submit) => TextField(
+        controller: c,
+        focusNode: f,
+        autofocus: widget.autofocus,
+        textInputAction: TextInputAction.next,
+        onChanged: _typed,
+        onSubmitted: (_) {
+          // Enter picks the highlighted suggestion (arrow keys move it); a
+          // name that matches nothing keeps the focus here
+          final q = c.text.trim();
+          if (q.isEmpty || (_cur != null && _cur!.label == q)) {
+            FocusScope.of(ctx).nextFocus();
+          } else if (searchOpts(widget.options, q).isEmpty) {
+            f.requestFocus();
+          } else {
+            submit();
+          }
+        },
+        decoration: InputDecoration(
+          labelText: widget.label,
+          suffixIcon: const Icon(Icons.arrow_drop_down),
+          errorText: none
+              ? 'لا توجد نتائج'
+              : (_invalid && !f.hasFocus ? 'اختر من القائمة' : null),
+        ),
       ),
-    ),
-    optionsViewBuilder: (ctx, onSel, opts) {
-      final list = opts.toList();
-      final hi = AutocompleteHighlightedOption.of(ctx);
-      return Align(
-        alignment: AlignmentDirectional.topStart,
-        child: Material(
-          elevation: 4,
-          borderRadius: BorderRadius.circular(6),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 260, maxWidth: 420),
-            child: ListView.builder(
-              padding: EdgeInsets.zero,
-              shrinkWrap: true,
-              itemCount: list.length,
-              itemBuilder: (_, i) {
-                final selected = i == hi;
-                if (selected) {
-                  SchedulerBinding.instance.addPostFrameCallback((_) {
-                    if (ctx.mounted)
-                      Scrollable.ensureVisible(ctx, alignment: 0.5);
-                  });
-                }
-                return ListTile(
-                  dense: true,
-                  selected: selected,
-                  tileColor: selected
-                      ? C.secondary.withValues(alpha: .18)
-                      : null,
-                  title: Text(list[i].label),
-                  onTap: () => onSel(list[i]),
-                );
-              },
+      optionsViewBuilder: (ctx, onSel, opts) {
+        final list = opts.toList();
+        final hi = AutocompleteHighlightedOption.of(ctx);
+        SchedulerBinding.instance.addPostFrameCallback((_) {
+          // keep the highlighted row inside the visible part of the list
+          if (!_scroll.hasClients) return;
+          final p = _scroll.position, top = hi * _rowHeight;
+          if (top < p.pixels) {
+            _scroll.jumpTo(top);
+          } else if (top + _rowHeight > p.pixels + p.viewportDimension) {
+            _scroll.jumpTo(top + _rowHeight - p.viewportDimension);
+          }
+        });
+        return Align(
+          alignment: AlignmentDirectional.topStart,
+          child: Material(
+            elevation: 4,
+            borderRadius: BorderRadius.circular(6),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 240, maxWidth: 420),
+              child: ListView.builder(
+                controller: _scroll,
+                padding: EdgeInsets.zero,
+                shrinkWrap: true,
+                itemExtent: _rowHeight,
+                itemCount: list.length,
+                itemBuilder: (_, i) => Material(
+                  color: i == hi
+                      ? C.secondary.withValues(alpha: .25)
+                      : C.surface,
+                  child: InkWell(
+                    onTap: () => onSel(list[i]),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          bidi(list[i].label),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
-      );
-    },
-  );
+        );
+      },
+    );
+  }
 }
 
 class AsyncBox<T> extends StatelessWidget {
