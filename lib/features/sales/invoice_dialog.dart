@@ -227,11 +227,19 @@ class _S extends ConsumerState<InvoiceDialog> {
       )) {
         originalQty[r['product_id'] as int] = r['q'] as int;
       }
+      for (final r in await db.q(
+        "SELECT g.product_id, SUM(b.qty) q FROM receipt_billings b JOIN goods_receipts g ON g.id=b.receipt_id WHERE b.invoice_id=? AND b.status='active' GROUP BY g.product_id",
+        [widget.editId],
+      )) {
+        final pid = r['product_id'] as int;
+        originalQty[pid] = (originalQty[pid] ?? 0) - (r['q'] as int);
+      }
     }
     for (final l in lines) {
       await _loadStock(l);
     }
     await _loadParty();
+    await _loadReceived();
     _clean = _snapshot();
     if (mounted) setState(() => loading = false);
     // a new invoice starts in its first field (autofocus loses to the dialog's
@@ -247,6 +255,18 @@ class _S extends ConsumerState<InvoiceDialog> {
 
   /// Base quantities of the posted document being corrected, per product.
   final originalQty = <int, int>{};
+
+  /// Per product, quantity of the selected trips that is already in stock.
+  Map<int, int> received = {};
+
+  Future<void> _loadReceived() async {
+    final r = widget.docType == 'purchase' && freightMode == 'own'
+        ? await ref.read(servicesProvider).goods.alreadyReceived({
+            for (final t in tripIds) t: tripQty[t],
+          }, correcting: widget.correct ? widget.editId : null)
+        : <int, int>{};
+    if (mounted) setState(() => received = r);
+  }
 
   /// The party's balances before this document.
   int receivable = 0, payable = 0;
@@ -306,6 +326,7 @@ class _S extends ConsumerState<InvoiceDialog> {
       docType: widget.docType,
       current: now,
       original: originalQty[l.productId] ?? 0,
+      alreadyReceived: freightMode == 'own' ? received[l.productId] ?? 0 : 0,
       lineQtyBase: [
         for (final x in lines)
           if (x.productId == l.productId) _qtyBase(x),
@@ -727,13 +748,19 @@ class _S extends ConsumerState<InvoiceDialog> {
   }
 
   int get transportV => moneyOf(transport);
-  int get total =>
-      subtotal -
-      discountV +
-      (widget.docType == 'sale' && transportMode == 'separate'
-          ? transportV
-          : 0);
-  int get remaining => total - moneyOf(paid);
+  InvoiceTotals get totals => InvoiceTotals.of(
+    docType: widget.docType,
+    lineTotals: [subtotal],
+    discount: discountV,
+    transportMode: transportMode,
+    transport: transportV,
+    paid: moneyOf(paid),
+    freightMode: freightMode,
+    freight: freightMode == 'none' ? 0 : transportV,
+    freightPaid: moneyOf(freightPaid),
+  );
+  int get total => totals.total;
+  int get remaining => totals.remaining;
 
   InvoiceInput _input() {
     final ls = lines.where((l) => qtyOf(l.qty) > 0).toList();
@@ -987,6 +1014,7 @@ class _S extends ConsumerState<InvoiceDialog> {
     tripQty = qtys;
     transport.text = Fx.fmt(total, Fx.mScale, trim: true).replaceAll(',', '');
     setState(() {});
+    await _loadReceived();
   }
 
   /// Always visible under the lines: what will be posted and where the party
@@ -1033,6 +1061,19 @@ class _S extends ConsumerState<InvoiceDialog> {
               item('المجموع', fmtMoney(subtotal, cur)),
               item('الخصم', fmtMoney(discountV, cur)),
               if (shipping) item('النقل', fmtMoney(transportV, cur)),
+              // the carrier is paid and owed apart from the supplier
+              if (totals.freightExternal > 0) ...[
+                item('أجرة الناقل', fmtMoney(totals.freightExternal, cur)),
+                item('المدفوع للناقل', fmtMoney(totals.freightPaid, cur)),
+                item('المتبقي للناقل', fmtMoney(totals.carrierRemaining, cur)),
+              ],
+              if (totals.freightInternal > 0)
+                item('نقل داخلي', fmtMoney(totals.freightInternal, cur)),
+              if (totals.materialCost != total)
+                item(
+                  'تكلفة المواد النهائية',
+                  fmtMoney(totals.materialCost, cur),
+                ),
               item(
                 'الإجمالي',
                 '${fmtMoney(total, cur)} $cur',
@@ -1153,9 +1194,10 @@ class _S extends ConsumerState<InvoiceDialog> {
                   width: 110,
                   child: TF(
                     l.price,
-                    l.productId != null && l.price.text.trim().isEmpty
+                    'السعر',
+                    error: l.productId != null && l.price.text.trim().isEmpty
                         ? 'السعر غير محدد'
-                        : 'السعر',
+                        : null,
                     num: true,
                     readOnly: isReturn,
                     onChanged: (_) => setState(() => l.manualPrice = true),
@@ -1468,8 +1510,10 @@ class _S extends ConsumerState<InvoiceDialog> {
                                   Opt('external', 'متعهد خارجي'),
                                 ],
                                 value: freightMode,
-                                onChanged: (v) =>
-                                    setState(() => freightMode = v as String),
+                                onChanged: (v) {
+                                  setState(() => freightMode = v as String);
+                                  _loadReceived();
+                                },
                               ),
                             ),
                             if (freightMode != 'none')

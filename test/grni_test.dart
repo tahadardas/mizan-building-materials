@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/core/accounting/accounting_service.dart'
     show AppException;
 import 'package:mizan/core/accounting/equipment_service.dart';
+import 'package:mizan/core/accounting/invoice_calc.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/core/fixed.dart';
 import 'core_test.dart' hide main;
@@ -65,6 +66,25 @@ void main() {
       await integrity();
     },
   );
+
+  test('expected stock on screen equals the stock after posting', () async {
+    final t = await trip('12');
+    final before = await stock(sand);
+    final cover = await sv.goods.alreadyReceived({t: null});
+    final expected = expectedStock(
+      docType: 'purchase',
+      current: before,
+      lineQtyBase: [d('20')],
+      alreadyReceived: cover[sand] ?? 0,
+    );
+    final inv = await billTrips([t], '20', '8');
+    expect(await stock(sand), expected);
+    expect(expected, before + d('8'));
+    // correcting it: the old billing is available to the new version again
+    expect(await sv.goods.alreadyReceived({t: null}, correcting: inv), {
+      sand: d('12'),
+    });
+  });
 
   test('A03: partial billing keeps the rest unbilled', () async {
     final t = await trip('10');

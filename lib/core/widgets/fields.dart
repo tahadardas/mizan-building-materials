@@ -86,6 +86,7 @@ class TF extends StatelessWidget {
     this.suffix,
     this.onSubmit,
     this.focusNode,
+    this.error,
   });
   final TextEditingController ctl;
   final String label;
@@ -96,6 +97,7 @@ class TF extends StatelessWidget {
   final void Function(String)? onChanged;
   final VoidCallback? onSubmit;
   final FocusNode? focusNode;
+  final String? error;
 
   @override
   Widget build(BuildContext context) => num && !readOnly
@@ -140,6 +142,7 @@ class TF extends StatelessWidget {
     decoration: InputDecoration(
       labelText: label,
       hintText: hint,
+      errorText: error,
       suffixIcon: suffix,
       fillColor: readOnly ? const Color(0xFFF1F5F9) : null,
       filled: readOnly,

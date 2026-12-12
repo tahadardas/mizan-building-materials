@@ -7,6 +7,7 @@ import 'accounting_service.dart';
 import 'equipment_service.dart';
 import 'inventory_service.dart';
 import 'goods_receipt_service.dart';
+import 'invoice_calc.dart';
 import 'negative_stock_service.dart';
 
 class ItemInput {
@@ -446,11 +447,15 @@ class TradingService {
         );
       }
     }
-    var total = sub - discount;
-    if (i.docType == 'sale' && i.transportMode == 'separate') {
-      total += i.transportAmount;
-    }
-    final remaining = total - i.paid;
+    final totals = InvoiceTotals.of(
+      docType: i.docType,
+      lineTotals: [sub],
+      discount: discount,
+      transportMode: i.transportMode,
+      transport: i.transportAmount,
+      paid: i.paid,
+    );
+    final total = totals.total, remaining = totals.remaining;
     if (i.paid > total) {
       throw AppException('المبلغ المدفوع أكبر من صافي الفاتورة');
     }

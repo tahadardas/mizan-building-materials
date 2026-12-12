@@ -74,7 +74,7 @@ void main() {
     expect(price().controller!.text, '12');
     await choose('البحص');
     expect(price().controller!.text, '');
-    expect(price().decoration!.labelText, 'السعر غير محدد');
+    expect(price().decoration!.errorText, 'السعر غير محدد');
 
     // a typed amount survives a refused currency change
     await tester.enterText(find.widgetWithText(TextField, 'الخصم'), '100');

@@ -145,6 +145,35 @@ class GoodsReceiptService {
     }
   }
 
+  /// Per product, how much of the selected trips is already in stock: billing
+  /// it adds nothing. [tripQty] is the base quantity billed per trip (null:
+  /// all that remains); [correcting] is a posted invoice about to be replaced,
+  /// whose own billings become available again.
+  Future<Map<int, int>> alreadyReceived(
+    Map<int, int?> tripQty, {
+    int? correcting,
+  }) async {
+    final out = <int, int>{};
+    for (final e in tripQty.entries) {
+      final r = await db.q1(
+        "SELECT g.id, g.product_id, g.qty_received-g.qty_invoiced AS open FROM goods_receipts g WHERE g.trip_id=? AND g.status<>'cancelled'",
+        [e.key],
+      );
+      if (r == null) continue;
+      var open = r['open'] as int;
+      if (correcting != null) {
+        open += await db.scalarInt(
+          "SELECT COALESCE(SUM(qty),0) FROM receipt_billings WHERE invoice_id=? AND receipt_id=? AND status='active'",
+          [correcting, r['id']],
+        );
+      }
+      final q = e.value == null || e.value! > open ? open : e.value!;
+      final pid = r['product_id'] as int;
+      if (q > 0) out[pid] = (out[pid] ?? 0) + q;
+    }
+    return out;
+  }
+
   /// Receipts still waiting for billing on trips linked to [invoiceId].
   Future<List<DRow>> _open(int invoiceId, int productId) => db.q(
     "SELECT gr.* FROM goods_receipts gr JOIN equipment_trips t ON t.id=gr.trip_id WHERE t.purchase_invoice_id=? AND gr.product_id=? AND gr.status IN ('unbilled','partial') ORDER BY gr.id",
