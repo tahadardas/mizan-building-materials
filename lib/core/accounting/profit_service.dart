@@ -114,13 +114,22 @@ class ProfitService {
       List<Object?> a = const [],
     ]) async {
       for (final r in await db.q(sql, a)) {
-        out.putIfAbsent(r['pid'] as int, () => []).add(reason);
+        final list = out.putIfAbsent(r['pid'] as int, () => []);
+        if (!list.contains(reason)) list.add(reason);
       }
     }
 
     await add(
       negativeCost,
-      "SELECT DISTINCT product_id pid FROM negative_stock_layers WHERE status IN ('open','partial')",
+      "SELECT DISTINCT product_id pid FROM negative_stock_layers WHERE status IN ('open','partial') AND sale_date BETWEEN ? AND ?",
+      [from, to],
+    );
+    // sold negative BEFORE the trip arrived, then covered by it: still
+    // provisional until that receipt is billed
+    await add(
+      grniCost,
+      "SELECT DISTINCT l.product_id pid FROM negative_stock_layers l JOIN negative_stock_settlements s ON s.layer_id=l.id AND s.in_source_type='trip' JOIN goods_receipts g ON g.trip_id=s.in_source_id AND g.product_id=l.product_id WHERE g.status IN ('unbilled','partial') AND l.sale_date BETWEEN ? AND ?",
+      [from, to],
     );
     await add(
       grniCost,

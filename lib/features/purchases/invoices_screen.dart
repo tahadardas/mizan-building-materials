@@ -1,3 +1,4 @@
+import '../../app/theme.dart';
 import '../../core/widgets/commands.dart';
 import 'package:flutter/material.dart';
 import '../../core/widgets/screen_keys.dart';
@@ -52,9 +53,68 @@ class _S extends ConsumerState<InvoicesScreen> {
     [type, from.text, to.text, '%${q.text.trim()}%', '%${q.text.trim()}%'],
   );
 
+  /// Every document matching the filters (not only this page), per currency.
+  /// Drafts and cancelled documents are not sales; returns are netted.
+  Future<List<DRow>> _totals() => ref.read(servicesProvider).db.q(
+    "SELECT v.currency_code cur, SUM(v.doc_type=? AND v.status='posted') n, SUM(v.status='draft') drafts, "
+    "COALESCE(SUM(CASE WHEN v.doc_type=? AND v.status='posted' THEN v.total END),0) total, "
+    "COALESCE(SUM(CASE WHEN v.doc_type=? AND v.status='posted' THEN v.discount END),0) disc, "
+    "COALESCE(SUM(CASE WHEN v.doc_type=? AND v.status='posted' THEN v.paid END),0) paid, "
+    "COALESCE(SUM(CASE WHEN v.doc_type=? AND v.status='posted' THEN v.remaining END),0) rem, "
+    "COALESCE(SUM(CASE WHEN v.doc_type<>? AND v.status='posted' THEN v.total END),0) ret "
+    "FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.doc_type IN (?,?) AND v.date BETWEEN ? AND ? AND (COALESCE(c.name,'نقدي') LIKE ? OR CAST(v.number AS TEXT) LIKE ?) GROUP BY v.currency_code ORDER BY v.currency_code",
+    [
+      ...List.filled(6, widget.docType),
+      widget.docType,
+      '${widget.docType}_return',
+      from.text,
+      to.text,
+      '%${q.text.trim()}%',
+      '%${q.text.trim()}%',
+    ],
+  );
+
+  late Future<List<DRow>> totals = _totals();
+
+  Widget _totalsBar() => FutureBuilder<List<DRow>>(
+    future: totals,
+    builder: (_, snap) {
+      final rows = snap.data ?? const <DRow>[];
+      if (rows.isEmpty) return const SizedBox.shrink();
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        color: C.bg,
+        child: Wrap(
+          spacing: 24,
+          runSpacing: 4,
+          children: [
+            for (final r in rows)
+              Text(
+                bidi(_totalsLine(r)),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+          ],
+        ),
+      );
+    },
+  );
+
+  String _totalsLine(DRow r) {
+    final cur = r['cur'] as String;
+    String m(String k) => fmtMoney(r[k] as int, cur);
+    final net = (r['total'] as int) - (r['ret'] as int);
+    return '$cur: ${r['n']} فاتورة • الإجمالي ${m('total')} • الخصم ${m('disc')}'
+        ' • المدفوع عند الإنشاء ${m('paid')} • الآجل عند الإنشاء ${m('rem')}'
+        ' • المرتجعات ${m('ret')} • الصافي ${fmtMoney(net, cur)}'
+        '${r['drafts'] == 0 ? '' : ' • مسودات ${r['drafts']} (غير محتسبة)'}';
+  }
+
   void reload() => setState(() {
     page = 0;
     f = _load();
+    totals = _totals();
   });
 
   void _go(int p) => setState(() {
@@ -239,6 +299,7 @@ class _S extends ConsumerState<InvoicesScreen> {
             ),
           ),
           PageBar(page: page, hasMore: more, onPage: _go),
+          _totalsBar(),
         ],
       ),
     );
