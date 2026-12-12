@@ -196,6 +196,10 @@ class _SV extends ConsumerState<StatementView> {
   List<Opt> contacts = [];
   int? contact;
   String cur = 'USD', account = '1200', side = 'all';
+
+  /// For a party with both sides: '1200', '2100' or 'net'.
+  String? role;
+  bool hasBoth = false;
   final from = TextEditingController(text: '${DateTime.now().year}-01-01'),
       to = TextEditingController(text: today());
   List<DRow> rows = [];
@@ -238,13 +242,62 @@ class _SV extends ConsumerState<StatementView> {
     final sv = ref.read(servicesProvider);
     final db = sv.db;
     final c = await db.q1('SELECT * FROM contacts WHERE id=?', [contact]);
-    account = (c?['is_customer'] == 1 || c?['is_supplier'] != 1)
-        ? '1200'
-        : '2100';
+    final ids = {
+      '1200': await sv.accounting.accountId('1200'),
+      '2100': await sv.accounting.accountId('2100'),
+    };
+    // a party with both sides gets each statement on its own, plus the net
+    final used = {
+      for (final r in await db.q(
+        'SELECT DISTINCT account_id a FROM journal_lines WHERE contact_id=? AND account_id IN (?,?) AND currency_code=?',
+        [contact, ids['1200'], ids['2100'], cur],
+      ))
+        r['a'] as int,
+    };
+    final customer = c?['is_customer'] == 1, supplier = c?['is_supplier'] == 1;
+    final both =
+        (customer && supplier) ||
+        used.length > 1 ||
+        (customer && used.contains(ids['2100'])) ||
+        (supplier && !customer && used.contains(ids['1200']));
+    final primary = customer || !supplier ? '1200' : '2100';
+    final view = both ? (role ?? primary) : 'net';
+    account = view == 'net' ? primary : view;
+    final wanted = view == 'net' ? ids.values.toList() : [ids[view]!];
+    final marks = List.filled(wanted.length, '?').join(',');
+
+    // The journal is the source: what was posted stays where it was posted,
+    // and a later cancellation or correction appears on its own date.
+    // Documents only name the rows and supply their details.
+    final lines = await db.q(
+      'SELECT entry_id e, memo, debit_orig d, credit_orig c FROM journal_lines WHERE contact_id=? AND currency_code=? AND account_id IN ($marks) ORDER BY entry_id,id',
+      [contact, cur, ...wanted],
+    );
+    final byEntry = <int, List<DRow>>{};
+    for (final l in lines) {
+      byEntry.putIfAbsent(l['e'] as int, () => []).add(l);
+    }
+    final side1200 = view != '2100', side2100 = view != '1200';
+    // documents settled wholly in cash never touch the party account; they are
+    // still listed, as two amounts that cancel out
+    final entries = await db.q(
+      'SELECT e.id,e.date,e.source_type st,e.source_id sid,e.kind,e.description,'
+      'i.doc_type,i.fiscal_year iy,i.number inum,i.paid ipaid,i.remaining irem,i.contact_id icontact,i.currency_code icur,'
+      'v.voucher_type,v.fiscal_year vy,v.number vnum,v.description vdesc,'
+      'r.fiscal_year ry,r.number rnum,r.total rtotal,r.paid rpaid,r.hours,r.hour_rate,r.contact_id rcontact,r.currency_code rcur '
+      'FROM journal_entries e '
+      "LEFT JOIN invoices i ON e.source_type='invoice' AND i.id=e.source_id "
+      "LEFT JOIN vouchers v ON e.source_type='voucher' AND v.id=e.source_id "
+      "LEFT JOIN equipment_rentals r ON e.source_type='rental' AND r.id=e.source_id "
+      'WHERE e.date<=? AND (e.id IN (SELECT entry_id FROM journal_lines WHERE contact_id=? AND currency_code=? AND account_id IN ($marks)) '
+      'OR (i.contact_id=? AND i.currency_code=?) OR (r.contact_id=? AND r.currency_code=?)) '
+      'ORDER BY e.date,e.id',
+      [to.text, contact, cur, ...wanted, contact, cur, contact, cur],
+    );
+
     final all = <DRow>[];
     void add(
-      String date,
-      int sort,
+      DRow e,
       String kind,
       String no,
       String desc,
@@ -256,8 +309,7 @@ class _SV extends ConsumerState<StatementView> {
       if (d == 0 && cr == 0) return;
       all.add({
         'items': items,
-        'date': date,
-        'sort': sort,
+        'date': e['date'],
         'kind': kind,
         'docno': no,
         'description': desc,
@@ -267,196 +319,164 @@ class _SV extends ConsumerState<StatementView> {
       });
     }
 
-    final invs = await db.q(
-      "SELECT * FROM invoices WHERE contact_id=? AND status='posted' AND currency_code=? AND date<=? ORDER BY date,id",
-      [contact, cur, to.text],
-    );
-    for (final i in invs) {
-      final t = i['doc_type'] as String;
-      final gross = (i['paid'] as int) + (i['remaining'] as int);
-      final paid = i['paid'] as int;
-      final no = '${i['fiscal_year']}-${i['number']}';
-      final ref = 'invoice:${i['id']}';
-      final dt = i['date'] as String, id = i['id'] as int;
-      // material, quantity and unit price under the document, for whoever may
-      // see that kind of document (purchase prices are costs)
-      final s = sv.session!;
-      final show = t.startsWith('sale')
-          ? s.can('sales:view')
-          : s.can('purchases:view') && s.can('cost.view');
-      final items = show
-          ? [
-              for (final x in await db.q(
-                "SELECT p.name,COALESCE(NULLIF(u.symbol,''),u.name) unit,i.qty,i.unit_price,i.line_total FROM invoice_items i JOIN products p ON p.id=i.product_id JOIN units u ON u.id=i.unit_id WHERE i.invoice_id=? ORDER BY i.id",
-                [id],
-              ))
-                <String, Object?>{
-                  'item': x['name'],
-                  'qty': '${Fx.qty(x['qty'] as int)} ${x['unit']}',
-                  'price': x['unit_price'],
-                  'line': x['line_total'],
-                },
-            ]
-          : <DRow>[];
-      switch (t) {
-        case 'sale':
-          add(dt, id * 2, 'sale', no, 'فاتورة مبيعات', gross, 0, ref, items);
+    final session = sv.session!;
+    for (final e in entries) {
+      final st = e['st'] as String;
+      final ref = '$st:${e['sid']}';
+      final undo = e['kind'] == 'reversal';
+      final own = byEntry[e['id']] ?? const <DRow>[];
+      int sum(Iterable<DRow> ls, String k) =>
+          ls.fold(0, (a, l) => a + (l[k] as int));
+      // inbound transport owed to this party is its own row
+      final carriage = own.where((l) => l['memo'] == 'أجرة نقل').toList();
+      final main = own.where((l) => l['memo'] != 'أجرة نقل').toList();
+      final d = sum(main, 'd'), cr = sum(main, 'c');
+
+      // a document's two amounts: what it was worth and what was paid at once;
+      // used only when their difference is exactly what the journal says
+      bool pair(
+        String kind,
+        String no,
+        String title,
+        String cash, {
+        required int gross,
+        required int paid,
+        required bool charge,
+        required bool shown,
+        List<DRow> items = const [],
+      }) {
+        if (!shown) return false;
+        var g = (charge ? gross : 0, charge ? 0 : gross);
+        var p = (charge ? 0 : paid, charge ? paid : 0);
+        if (undo) {
+          g = (g.$2, g.$1);
+          p = (p.$2, p.$1);
+        }
+        if (g.$1 + p.$1 - g.$2 - p.$2 != d - cr) return false;
+        add(e, kind, no, title, g.$1, g.$2, ref, items);
+        add(e, kind, no, cash, p.$1, p.$2, ref);
+        return true;
+      }
+
+      if (st == 'invoice' && e['doc_type'] != null) {
+        final t = e['doc_type'] as String;
+        final no = '${e['iy']}-${e['inum']}';
+        final sales = t.startsWith('sale');
+        final title = switch (t) {
+          'sale' => 'فاتورة مبيعات',
+          'sale_return' => 'مرتجع مبيعات',
+          'purchase' => 'فاتورة مشتريات',
+          _ => 'مرتجع مشتريات',
+        };
+        // material, quantity and unit price, for whoever may see that kind of
+        // document (purchase prices are costs)
+        final show =
+            !undo &&
+            (sales
+                ? session.can('sales:view')
+                : session.can('purchases:view') && session.can('cost.view'));
+        final items = show
+            ? [
+                for (final x in await db.q(
+                  "SELECT p.name,COALESCE(NULLIF(u.symbol,''),u.name) unit,i.qty,i.unit_price,i.line_total FROM invoice_items i JOIN products p ON p.id=i.product_id JOIN units u ON u.id=i.unit_id WHERE i.invoice_id=? ORDER BY i.id",
+                  [e['sid']],
+                ))
+                  <String, Object?>{
+                    'item': x['name'],
+                    'qty': '${Fx.qty(x['qty'] as int)} ${x['unit']}',
+                    'price': x['unit_price'],
+                    'line': x['line_total'],
+                  },
+              ]
+            : <DRow>[];
+        final done = pair(
+          t,
+          no,
+          undo ? '${e['description']} ($title)' : title,
+          undo
+              ? 'عكس الدفعة النقدية'
+              : (t.endsWith('return')
+                    ? 'استرداد نقدي للمرتجع'
+                    : 'سداد نقدي مع الفاتورة'),
+          gross: (e['ipaid'] as int) + (e['irem'] as int),
+          paid: e['ipaid'] as int,
+          charge: t == 'sale' || t == 'purchase_return',
+          shown:
+              e['icontact'] == contact &&
+              e['icur'] == cur &&
+              (sales ? side1200 : side2100),
+          items: items,
+        );
+        if (!done) {
           add(
-            dt,
-            id * 2 + 1,
-            'sale',
+            e,
+            t,
             no,
-            'سداد نقدي مع الفاتورة',
-            0,
-            paid,
+            undo ? '${e['description']} ($title)' : title,
+            d,
+            cr,
             ref,
           );
-        case 'sale_return':
-          add(
-            dt,
-            id * 2,
-            'sale_return',
-            no,
-            'مرتجع مبيعات',
-            0,
-            gross,
-            ref,
-            items,
-          );
-          add(
-            dt,
-            id * 2 + 1,
-            'sale_return',
-            no,
-            'استرداد نقدي للمرتجع',
-            paid,
-            0,
-            ref,
-          );
-        case 'purchase':
-          add(
-            dt,
-            id * 2,
-            'purchase',
-            no,
-            'فاتورة مشتريات',
-            0,
-            gross,
-            ref,
-            items,
-          );
-          add(
-            dt,
-            id * 2 + 1,
-            'purchase',
-            no,
-            'سداد نقدي مع الفاتورة',
-            paid,
-            0,
-            ref,
-          );
-        case 'purchase_return':
-          add(
-            dt,
-            id * 2,
-            'purchase_return',
-            no,
-            'مرتجع مشتريات',
-            gross,
-            0,
-            ref,
-            items,
-          );
-          add(
-            dt,
-            id * 2 + 1,
-            'purchase_return',
-            no,
-            'استرداد نقدي للمرتجع',
-            0,
-            paid,
-            ref,
-          );
+        }
+        add(
+          e,
+          t,
+          no,
+          undo ? 'عكس أجرة النقل' : 'أجرة نقل',
+          sum(carriage, 'd'),
+          sum(carriage, 'c'),
+          ref,
+        );
+      } else if (st == 'rental' && e['rnum'] != null) {
+        final no = '${e['ry']}-${e['rnum']}';
+        final done = pair(
+          'rental',
+          no,
+          undo ? '${e['description']} (تأجير آلية)' : 'تأجير آلية',
+          undo ? 'عكس الدفعة النقدية' : 'سداد نقدي للتأجير',
+          gross: e['rtotal'] as int,
+          paid: e['rpaid'] as int,
+          charge: true,
+          shown: e['rcontact'] == contact && e['rcur'] == cur && side1200,
+          items: undo
+              ? const []
+              : [
+                  {
+                    'item': 'ساعات تأجير',
+                    'qty': Fx.qty(e['hours'] as int),
+                    'price': e['hour_rate'],
+                    'line': e['rtotal'],
+                  },
+                ],
+        );
+        if (!done) add(e, 'rental', no, '${e['description']}', d, cr, ref);
+      } else if (st == 'voucher' && e['vnum'] != null) {
+        final kind = e['voucher_type'] as String;
+        final title = kind == 'receipt'
+            ? 'سند قبض'
+            : (kind == 'payment' ? 'سند دفع' : '${e['description']}');
+        final note = (e['vdesc'] ?? '') == '' ? '' : ' - ${e['vdesc']}';
+        add(
+          e,
+          kind,
+          '${e['vy']}-${e['vnum']}',
+          undo ? '${e['description']} ($title)' : '$title$note',
+          d + sum(carriage, 'd'),
+          cr + sum(carriage, 'c'),
+          ref,
+        );
+      } else {
+        add(
+          e,
+          'other',
+          '',
+          '${e['description'] ?? typeLabel(st)}',
+          d + sum(carriage, 'd'),
+          cr + sum(carriage, 'c'),
+          ref,
+        );
       }
     }
-    final vs = await db.q(
-      "SELECT * FROM vouchers WHERE contact_id=? AND status='posted' AND voucher_type IN ('receipt','payment') AND debt_currency=? AND date<=? ORDER BY date,id",
-      [contact, cur, to.text],
-    );
-    for (final v in vs) {
-      final rec = v['voucher_type'] == 'receipt';
-      final amt = v['debt_amount'] as int;
-      add(
-        v['date'] as String,
-        1000000 + (v['id'] as int),
-        rec ? 'receipt' : 'payment',
-        '${v['fiscal_year']}-${v['number']}',
-        '${rec ? 'سند قبض' : 'سند دفع'}${(v['description'] ?? '') == '' ? '' : ' - ${v['description']}'}',
-        rec ? 0 : amt,
-        rec ? amt : 0,
-        'voucher:${v['id']}',
-      );
-    }
-    final rs = await db.q(
-      "SELECT * FROM equipment_rentals WHERE contact_id=? AND status='posted' AND currency_code=? AND date<=? ORDER BY date,id",
-      [contact, cur, to.text],
-    );
-    for (final r in rs) {
-      final no = '${r['fiscal_year']}-${r['number']}';
-      add(
-        r['date'] as String,
-        2000000 + (r['id'] as int) * 2,
-        'rental',
-        no,
-        'تأجير آلية',
-        r['total'] as int,
-        0,
-        'rental:${r['id']}',
-        [
-          {
-            'item': 'ساعات تأجير',
-            'qty': Fx.qty(r['hours'] as int),
-            'price': r['hour_rate'],
-            'line': r['total'],
-          },
-        ],
-      );
-      add(
-        r['date'] as String,
-        2000001 + (r['id'] as int) * 2,
-        'rental',
-        no,
-        'سداد نقدي للتأجير',
-        0,
-        r['paid'] as int,
-        'rental:${r['id']}',
-      );
-    }
-    // movements that have no document of their own (opening balances, adjustments)
-    final accIds = [
-      await sv.accounting.accountId('1200'),
-      await sv.accounting.accountId('2100'),
-    ];
-    final js = await db.q(
-      "SELECT e.date,e.id eid,e.source_type st,e.description,l.debit_orig d,l.credit_orig c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id IN (?,?) AND l.contact_id=? AND l.currency_code=? AND e.date<=? AND e.source_type NOT IN ('invoice','voucher','rental') ORDER BY e.date,e.id",
-      [accIds[0], accIds[1], contact, cur, to.text],
-    );
-    for (final j in js) {
-      add(
-        j['date'] as String,
-        3000000 + (j['eid'] as int),
-        'other',
-        '',
-        '${j['description'] ?? typeLabel('${j['st']}')}',
-        j['d'] as int,
-        j['c'] as int,
-        '${j['st']}:0',
-      );
-    }
-    all.sort((a, b) {
-      final x = (a['date'] as String).compareTo(b['date'] as String);
-      return x != 0 ? x : (a['sort'] as int).compareTo(b['sort'] as int);
-    });
     var run = 0;
     var open = 0;
     var sumD = 0, sumC = 0;
@@ -524,6 +544,8 @@ class _SV extends ConsumerState<StatementView> {
         closing = run;
         owesUs = receivable;
         weOwe = payable;
+        hasBoth = both;
+        role = both ? view : null;
         rows = out;
         aging = ag;
       });
@@ -654,6 +676,7 @@ class _SV extends ConsumerState<StatementView> {
     final target = ref.watch(statementTargetProvider);
     if (target != null && target != contact) {
       contact = target;
+      role = null;
       WidgetsBinding.instance.addPostFrameCallback((_) => _run());
     }
     return Column(
@@ -671,6 +694,7 @@ class _SV extends ConsumerState<StatementView> {
                 value: contact,
                 onChanged: (o) async {
                   contact = o?.id as int?;
+                  role = null;
                   if (contact != null) {
                     final cc = await ref.read(servicesProvider).db.q1(
                       'SELECT currency_code FROM contacts WHERE id=?',
@@ -683,6 +707,23 @@ class _SV extends ConsumerState<StatementView> {
                 },
               ),
             ),
+            if (hasBoth)
+              SizedBox(
+                width: 190,
+                child: DD(
+                  label: 'نوع الكشف',
+                  options: const [
+                    Opt('1200', 'كشف كزبون'),
+                    Opt('2100', 'كشف كمورد'),
+                    Opt('net', 'مجمّع (صافٍ)'),
+                  ],
+                  value: role,
+                  onChanged: (v) {
+                    role = v as String;
+                    _run();
+                  },
+                ),
+              ),
             SizedBox(
               width: 170,
               child: DD(
