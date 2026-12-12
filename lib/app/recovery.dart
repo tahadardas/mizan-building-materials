@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'package:flutter/material.dart';
 import '../core/backup/backup_service.dart';
 import 'theme.dart';
@@ -34,18 +35,21 @@ class _S extends State<_Recovery> {
   String message = '';
   bool busy = false;
 
-  List<File> get backups {
-    final d = Directory(
-      '${widget.dbFile.parent.path}${Platform.pathSeparator}backups',
-    );
-    if (!d.existsSync()) return const [];
+  // checking every copy reads each file: once, away from the screen's thread
+  late final Future<List<File>> backups = _findBackups(
+    widget.dbFile.parent.path,
+  );
+
+  static Future<List<File>> _findBackups(String parent) => Isolate.run(() {
+    final d = Directory('$parent${Platform.pathSeparator}backups');
+    if (!d.existsSync()) return <File>[];
     return d
         .listSync()
         .whereType<File>()
         .where((f) => f.path.endsWith('.db') && BackupService.verify(f.path))
         .toList()
       ..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
-  }
+  });
 
   Future<void> _restore(File f) async {
     setState(() => busy = true);
@@ -82,21 +86,30 @@ class _S extends State<_Recovery> {
             Text(message, style: const TextStyle(fontWeight: FontWeight.w800)),
           const Text('النسخ السليمة المتوفرة (الأحدث أولاً):'),
           Expanded(
-            child: ListView(
-              children: [
-                for (final f in backups)
-                  ListTile(
-                    title: Text(
-                      f.uri.pathSegments.last,
-                      textDirection: TextDirection.ltr,
+            child: FutureBuilder<List<File>>(
+              future: backups,
+              builder: (_, snap) => !snap.hasData
+                  ? Center(
+                      child: snap.hasError
+                          ? Text('تعذر فحص النسخ: ${snap.error}')
+                          : const CircularProgressIndicator(),
+                    )
+                  : ListView(
+                      children: [
+                        for (final f in snap.data!)
+                          ListTile(
+                            title: Text(
+                              f.uri.pathSegments.last,
+                              textDirection: TextDirection.ltr,
+                            ),
+                            subtitle: Text('${f.lastModifiedSync()}'),
+                            trailing: FilledButton(
+                              onPressed: busy ? null : () => _restore(f),
+                              child: const Text('استعادة'),
+                            ),
+                          ),
+                      ],
                     ),
-                    subtitle: Text('${f.lastModifiedSync()}'),
-                    trailing: FilledButton(
-                      onPressed: busy ? null : () => _restore(f),
-                      child: const Text('استعادة'),
-                    ),
-                  ),
-              ],
             ),
           ),
         ],
