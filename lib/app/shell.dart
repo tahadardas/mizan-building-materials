@@ -18,6 +18,15 @@ import '../features/equipment/equipment_dialogs.dart';
 import 'providers.dart';
 import 'theme.dart';
 
+/// Whether the side menu is folded to icons.
+class Sidebar extends Notifier<bool> {
+  @override
+  bool build() => false;
+  void toggle() => state = !state;
+}
+
+final sidebarProvider = NotifierProvider<Sidebar, bool>(Sidebar.new);
+
 class Shell extends ConsumerWidget {
   const Shell({super.key});
 
@@ -38,6 +47,16 @@ class Shell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(sessionProvider)!;
     final nav = ref.watch(navProvider);
+    final folded = ref.watch(sidebarProvider);
+    final sectionKeys = <int, Cmd>{
+      Sec.sales: Cmd.sales,
+      Sec.purchases: Cmd.purchases,
+      Sec.products: Cmd.products,
+      Sec.accounts: Cmd.accounts,
+      Sec.workers: Cmd.workers,
+      Sec.equipment: Cmd.equipment,
+      Sec.treasury: Cmd.treasury,
+    };
     // a shortcut reaches no further than the sidebar does
     void go(int sec, [int tab = 0]) {
       final need = items[sec].$3;
@@ -115,7 +134,21 @@ class Shell extends ConsumerWidget {
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                    const SizedBox(width: 24),
+                    const SizedBox(width: 16),
+                    IconButton(
+                      tooltip: folded ? 'إظهار القائمة' : 'طي القائمة',
+                      onPressed: () =>
+                          ref.read(sidebarProvider.notifier).toggle(),
+                      icon: const Icon(Icons.menu, color: Colors.white),
+                    ),
+                    Text(
+                      items[nav.section].$1,
+                      style: const TextStyle(
+                        color: C.secondary,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(width: 16),
                     // narrow screens (Windows scaling 125/150%): scroll
                     Expanded(
                       child: SingleChildScrollView(
@@ -170,7 +203,7 @@ class Shell extends ConsumerWidget {
                 child: Row(
                   children: [
                     SizedBox(
-                      width: 168,
+                      width: folded ? 56 : 180,
                       child: Material(
                         color: C.surface,
                         child: ListView(
@@ -185,15 +218,31 @@ class Shell extends ConsumerWidget {
                                     alpha: .12,
                                   ),
                                   selectedColor: C.primary,
-                                  leading: Icon(items[i].$2, size: 20),
-                                  title: Text(
-                                    items[i].$1,
-                                    style: TextStyle(
-                                      fontWeight: nav.section == i
-                                          ? FontWeight.w800
-                                          : FontWeight.w500,
-                                    ),
-                                  ),
+                                  leading: folded
+                                      ? null
+                                      : Icon(items[i].$2, size: 20),
+                                  trailing: folded || sectionKeys[i] == null
+                                      ? null
+                                      : Text(
+                                          sectionKeys[i]!.keys,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: C.muted,
+                                          ),
+                                        ),
+                                  title: folded
+                                      ? Tooltip(
+                                          message: items[i].$1,
+                                          child: Icon(items[i].$2, size: 20),
+                                        )
+                                      : Text(
+                                          items[i].$1,
+                                          style: TextStyle(
+                                            fontWeight: nav.section == i
+                                                ? FontWeight.w800
+                                                : FontWeight.w500,
+                                          ),
+                                        ),
                                   onTap: () => go(i),
                                 ),
                           ],

@@ -79,7 +79,7 @@ void main() {
     await settle();
     expect(focusedLabel(), 'المادة');
     await typeAndEnter('رمل');
-    expect(find.textContaining('المتوقع بعد الحفظ'), findsOneWidget);
+    expect(find.text('المتوقع'), findsOneWidget); // fixed column header
     await tester.enterText(find.widgetWithText(TextField, 'الكمية'), '2');
     await tester.enterText(find.widgetWithText(TextField, 'السعر'), '15');
     await settle();

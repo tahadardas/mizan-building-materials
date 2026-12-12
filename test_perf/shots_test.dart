@@ -29,6 +29,7 @@ Future<void> font(String family, String path) async {
 void main() {
   for (final (name, size) in [
     ('1366', const Size(1366, 768)),
+    ('1920', const Size(1920, 1080)),
     ('150pct', const Size(910, 512)),
   ]) {
     testWidgets('screens $name', (tester) async {
@@ -122,6 +123,16 @@ void main() {
       showInvoiceDialog(tester.element(find.byType(Shell)), 'sale');
       await settle();
       await shot('invoice');
+      final product = find.widgetWithText(TextField, 'المادة');
+      await tester.tap(product);
+      await tester.enterText(product, 'الرمل');
+      await settle();
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await settle();
+      await tester.enterText(find.widgetWithText(TextField, 'الكمية'), '60');
+      await tester.enterText(find.widgetWithText(TextField, 'السعر'), '15');
+      await settle();
+      await shot('invoice-filled');
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 10));
     });

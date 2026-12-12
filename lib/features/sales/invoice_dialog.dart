@@ -92,6 +92,24 @@ class _Line {
   }
 }
 
+/// The dialog's content never gets so short that the lines vanish: below that
+/// height (a small screen at 125-150% scaling) it scrolls as a whole.
+class _Fit extends StatelessWidget {
+  const _Fit({required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (_, box) {
+      const min = 440.0;
+      final body = Padding(padding: const EdgeInsets.all(16), child: child);
+      if (box.maxHeight >= min) return body;
+      return SingleChildScrollView(
+        child: SizedBox(height: min, child: body),
+      );
+    },
+  );
+}
+
 class _LineMark extends StatelessWidget {
   const _LineMark(this.index, {super.key, required this.child});
   final int index;
@@ -319,22 +337,24 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     return f == null ? 0 : InventoryService.convert(qtyOf(l.qty), f);
   }
 
-  /// "متوفر → المتوقع" of the line's product, over all its lines.
+  /// Stock of the line's product after saving, over all its lines.
+  int _expected(_Line l) => expectedStock(
+    docType: widget.docType,
+    current: l.stockBase ?? 0,
+    original: originalQty[l.productId] ?? 0,
+    alreadyReceived: freightMode == 'own' ? received[l.productId] ?? 0 : 0,
+    lineQtyBase: [
+      for (final x in lines)
+        if (x.productId == l.productId) _qtyBase(x),
+    ],
+  );
+
   (String, bool)? _stockNote(_Line l) {
     final now = l.stockBase;
     if (now == null || l.productId == null) return null;
-    final after = expectedStock(
-      docType: widget.docType,
-      current: now,
-      original: originalQty[l.productId] ?? 0,
-      alreadyReceived: freightMode == 'own' ? received[l.productId] ?? 0 : 0,
-      lineQtyBase: [
-        for (final x in lines)
-          if (x.productId == l.productId) _qtyBase(x),
-      ],
-    );
+    final after = _expected(l);
     return (
-      'المتوفر ${Fx.qty(now)} ← المتوقع بعد الحفظ ${Fx.qty(after)} ${l.baseUnit}'
+      'المتوفر ${Fx.qty(now)} • المتوقع بعد الحفظ ${Fx.qty(after)} ${l.baseUnit}'
           '${after < 0 ? ' (سالب)' : ''}',
       after < 0,
     );
@@ -1169,6 +1189,126 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     );
   }
 
+  static const _numW = 26.0,
+      _unitW = 132.0,
+      _fieldW = 110.0,
+      _stockW = 88.0,
+      _delW = 36.0;
+
+  Widget _linesTable() {
+    final stock = !isReturn;
+    Widget head(String t, double w) => SizedBox(
+      width: w,
+      child: Text(
+        t,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.w700,
+          fontSize: 13,
+        ),
+      ),
+    );
+    final table = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          color: C.primary,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            children: [
+              head('#', _numW),
+              const Expanded(
+                child: Text(
+                  'المادة',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              gap(6),
+              head('الوحدة', _unitW),
+              gap(6),
+              head('الكمية', _fieldW),
+              gap(6),
+              head('السعر', _fieldW),
+              gap(6),
+              head('الإجمالي', _fieldW),
+              if (stock) ...[
+                head('المتوفر', _stockW),
+                head('المتوقع', _stockW),
+              ],
+              const SizedBox(width: _delW),
+            ],
+          ),
+        ),
+        Expanded(
+          child: Builder(
+            builder: (context) => Theme(
+              data: Theme.of(context).copyWith(
+                inputDecorationTheme: Theme.of(context).inputDecorationTheme
+                    .copyWith(
+                      floatingLabelBehavior: FloatingLabelBehavior.never,
+                      filled: true,
+                      fillColor: C.surface,
+                    ),
+              ),
+              child: ListView(
+                padding: const EdgeInsets.all(8),
+                children: [
+                  for (var i = 0; i < lines.length; i++) _lineRow(i),
+                  if (!isReturn)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: _addLine,
+                        icon: const Icon(Icons.add),
+                        label: const Text('إضافة بند (Insert)'),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: ColoredBox(
+        color: C.bg,
+        child: LayoutBuilder(
+          builder: (_, box) {
+            // a narrow window scrolls sideways instead of crushing columns
+            const min = 900.0;
+            if (box.maxWidth >= min) return table;
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(width: min, child: table),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _stockCell(int? v, {bool warn = false}) => SizedBox(
+    width: _stockW,
+    child: Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Text(
+        v == null ? '' : bidi(Fx.qty(v)),
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: warn ? C.danger : C.muted,
+          fontWeight: warn ? FontWeight.w800 : null,
+        ),
+      ),
+    ),
+  );
+
   Widget _lineRow(int i) {
     final l = lines[i];
     final pname =
@@ -1186,7 +1326,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SizedBox(
-                  width: 26,
+                  width: _numW,
                   child: Padding(
                     padding: const EdgeInsets.only(top: 12),
                     child: Text('${i + 1}'),
@@ -1210,7 +1350,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                 ),
                 gap(6),
                 SizedBox(
-                  width: 120,
+                  width: _unitW,
                   child: isReturn
                       ? Padding(
                           padding: const EdgeInsets.only(top: 12),
@@ -1232,7 +1372,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                 ),
                 gap(6),
                 SizedBox(
-                  width: 110,
+                  width: _fieldW,
                   child: TF(
                     l.qty,
                     isReturn ? 'الكمية (≤${Fx.qty(l.maxQty ?? 0)})' : 'الكمية',
@@ -1245,7 +1385,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                 ),
                 gap(6),
                 SizedBox(
-                  width: 110,
+                  width: _fieldW,
                   child: TF(
                     l.price,
                     'السعر',
@@ -1271,7 +1411,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                 ),
                 gap(6),
                 SizedBox(
-                  width: 110,
+                  width: _fieldW,
                   child: Padding(
                     padding: const EdgeInsets.only(top: 12),
                     child: Directionality(
@@ -1284,8 +1424,15 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                     ),
                   ),
                 ),
+                if (!isReturn) ...[
+                  _stockCell(l.productId == null ? null : l.stockBase),
+                  _stockCell(
+                    note == null ? null : _expected(l),
+                    warn: note?.$2 ?? false,
+                  ),
+                ],
                 SizedBox(
-                  width: 36,
+                  width: _delW,
                   child: isReturn
                       ? null
                       : ExcludeFocus(
@@ -1304,15 +1451,16 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                 ),
               ],
             ),
-            if (note != null)
+            // the columns show the figures; a shortage is also spelled out
+            if (note != null && note.$2)
               Padding(
                 padding: const EdgeInsetsDirectional.only(start: 26, top: 2),
                 child: Text(
                   note.$1,
-                  style: TextStyle(
-                    color: note.$2 ? C.danger : C.muted,
+                  style: const TextStyle(
+                    color: C.danger,
                     fontSize: 12,
-                    fontWeight: note.$2 ? FontWeight.w700 : null,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
@@ -1354,14 +1502,13 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
         child: Dialog(
           insetPadding: const EdgeInsets.all(16),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1060, maxHeight: 700),
+            constraints: const BoxConstraints(maxWidth: 1280, maxHeight: 900),
             child: loading
                 ? const SizedBox(
                     height: 200,
                     child: Center(child: CircularProgressIndicator()),
                   )
-                : Padding(
-                    padding: const EdgeInsets.all(16),
+                : _Fit(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -1490,27 +1637,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                           ],
                         ),
                         gap(10),
-                        Expanded(
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: C.bg,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            padding: const EdgeInsets.all(8),
-                            child: ListView(
-                              children: [
-                                for (var i = 0; i < lines.length; i++)
-                                  _lineRow(i),
-                                if (!isReturn)
-                                  TextButton.icon(
-                                    onPressed: _addLine,
-                                    icon: const Icon(Icons.add),
-                                    label: const Text('إضافة بند (Insert)'),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
+                        Expanded(child: _linesTable()),
                         gap(8),
                         Wrap(
                           spacing: 10,
