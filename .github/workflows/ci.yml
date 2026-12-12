@@ -1,16 +1,25 @@
 name: ci
 on:
   push:
-    branches: [main, 'fix/**']
+    branches: [main, 'fix/**', 'release/**']
   pull_request:
+  workflow_call:
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   analyze-test:
-    runs-on: windows-latest
+    # windows-2022 ships the tools flutter-action expects (unzip was missing
+    # on the newer latest image); the step below still guards against it.
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+      - name: Ensure unzip is available
+        shell: pwsh
+        run: |
+          bash -c "command -v unzip"
+          if ($LASTEXITCODE -ne 0) { choco install unzip -y --no-progress }
+          bash -c "command -v unzip"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.44.0'

@@ -1136,7 +1136,6 @@ class _S extends ConsumerState<InvoiceDialog> {
     final titleType = typeLabel(widget.docType);
     final isPurchase = widget.docType == 'purchase';
     final cashBoxes = boxes.where((b) => b.extra == cur).toList();
-    final canCost = ref.watch(sessionProvider)!.canSeeCost;
     return KeyScope(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>

@@ -44,13 +44,27 @@ void main() {
         );
         await setup();
         await sv.accounting.setSetting('allow_negative_stock', '1');
-        await sv.accounting.setSetting('center_name', 'مركز الرحمن لمواد البناء');
+        await sv.accounting.setSetting(
+          'center_name',
+          'مركز الرحمن لمواد البناء',
+        );
         await sv.accounting.setSetting('first_run_done', '1');
-        await sv.trading.saveAndPost(purchase(sand, m3, '50', '8', paid: '100', contact: supp));
         await sv.trading.saveAndPost(
-          sale([
-            ItemInput(productId: sand, unitId: m3, qty: d('7'), unitPrice: d('15')),
-          ], paid: '20', contact: cust),
+          purchase(sand, m3, '50', '8', paid: '100', contact: supp),
+        );
+        await sv.trading.saveAndPost(
+          sale(
+            [
+              ItemInput(
+                productId: sand,
+                unitId: m3,
+                qty: d('7'),
+                unitPrice: d('15'),
+              ),
+            ],
+            paid: '20',
+            contact: cust,
+          ),
         );
       });
       final c = ProviderContainer(
@@ -90,11 +104,14 @@ void main() {
       }
 
       Future<void> shot(String n) => tester.runAsync(() async {
-        final b = key.currentContext!.findRenderObject() as RenderRepaintBoundary;
+        final b =
+            key.currentContext!.findRenderObject() as RenderRepaintBoundary;
         final img = await b.toImage();
         final png = await img.toByteData(format: ui.ImageByteFormat.png);
         Directory('build/shots').createSync(recursive: true);
-        File('build/shots/$name-$n.png').writeAsBytesSync(png!.buffer.asUint8List());
+        File(
+          'build/shots/$name-$n.png',
+        ).writeAsBytesSync(png!.buffer.asUint8List());
       });
 
       for (var sec = 0; sec < 10; sec++) {

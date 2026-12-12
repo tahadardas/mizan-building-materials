@@ -5,17 +5,26 @@ on:
   push:
     tags: ['v*']
 jobs:
+  # the same quality gates as CI: no installer unless they pass
+  gates:
+    uses: ./.github/workflows/ci.yml
   build:
-    runs-on: windows-latest
+    needs: gates
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+      - name: Ensure unzip is available
+        shell: pwsh
+        run: |
+          bash -c "command -v unzip"
+          if ($LASTEXITCODE -ne 0) { choco install unzip -y --no-progress }
+          bash -c "command -v unzip"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.44.0'
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter test
       - run: flutter build windows --release
       - name: Build installer (Inno Setup)
         run: |

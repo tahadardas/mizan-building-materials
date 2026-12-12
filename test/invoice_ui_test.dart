@@ -84,7 +84,7 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'السعر'), '15');
     await settle();
     expect(find.textContaining('(سالب)'), findsOneWidget);
-    expect(find.textContaining('⁨30.00 USD⁩'), findsOneWidget);
+    expect(find.textContaining('\u206830.00 USD\u2069'), findsOneWidget);
     await tester.testTextInput.receiveAction(TextInputAction.next);
     await settle();
     // a second, empty line now holds the keyboard on its product

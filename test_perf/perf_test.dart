@@ -122,6 +122,7 @@ void main() {
       final problems = await other.structuralProblems();
       await other.close();
       expect(problems, isEmpty);
+      return null;
     });
     await time(
       'profit by product (year)',
