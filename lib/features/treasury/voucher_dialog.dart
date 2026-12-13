@@ -11,6 +11,7 @@ import '../../core/accounting/accounting_service.dart';
 import '../../core/accounting/treasury_service.dart';
 import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/busy.dart';
 import '../../core/widgets/fields.dart';
 import '../reports/doc_opener.dart';
 
@@ -685,10 +686,11 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                         gap(12),
                         Row(
                           children: [
-                            FilledButton.icon(
+                            BusyButton(
+                              busy: busy,
                               onPressed: busy ? null : _save,
-                              icon: const Icon(Icons.check),
-                              label: const Text('حفظ (Ctrl+S)'),
+                              icon: Icons.check,
+                              label: 'حفظ (Ctrl+S)',
                             ),
                             gap(),
                             OutlinedButton(

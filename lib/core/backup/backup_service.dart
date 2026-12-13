@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as s3;
 import '../accounting/accounting_service.dart';
@@ -26,7 +27,7 @@ class BackupService {
     await Directory(dir).create(recursive: true);
     final path = p.join(dir, 'mizan-${_stamp(DateTime.now())}-$reason.db');
     await db.backupTo(path);
-    final ok = verify(path);
+    final ok = await verifyAsync(path);
     if (!ok) {
       await File(path).delete();
       throw AppException('فشل التحقق من سلامة النسخة الاحتياطية');
@@ -35,6 +36,10 @@ class BackupService {
     await prune(dir);
     return path;
   }
+
+  /// The same check off the UI thread, so a large file never freezes it.
+  static Future<bool> verifyAsync(String path) =>
+      Isolate.run(() => verify(path));
 
   static bool verify(String path) {
     try {
@@ -99,29 +104,30 @@ class BackupService {
     final last = await acc.setting('last_backup_at');
     final today = DateTime.now().toIso8601String().substring(0, 10);
     if (last.length < 10 || last.substring(0, 10) != today) {
-      try {
-        await backupNow(reason: 'auto');
-      } catch (_) {
-        // A failed automatic backup must never block opening the app.
-      }
+      // the caller opens the app anyway and shows the failure
+      await backupNow(reason: 'auto');
     }
   }
 
-  Future<void> autoOnExit() async {
-    if (await acc.setting('backup_on_exit', '1') != '1') return;
+  /// Whether closing now would take a backup first.
+  Future<bool> dueOnExit() async {
+    if (await acc.setting('backup_on_exit', '1') != '1') return false;
     final change = await acc.setting('last_change_at');
     final last = await acc.setting('last_backup_at');
-    if (change.isNotEmpty && (last.isEmpty || change.compareTo(last) > 0)) {
-      try {
-        await backupNow(reason: 'exit');
-      } catch (_) {}
-    }
+    return change.isNotEmpty && (last.isEmpty || change.compareTo(last) > 0);
+  }
+
+  Future<void> autoOnExit() async {
+    if (!await dueOnExit()) return;
+    try {
+      await backupNow(reason: 'exit');
+    } catch (_) {}
   }
 
   /// Stage a restore: verify, take a safety backup, then returns the verified path.
   /// The caller closes the DB and calls [applyRestore], then restarts the app.
   Future<String> prepareRestore(String path) async {
-    if (!verify(path))
+    if (!await verifyAsync(path))
       throw AppException(
         'ملف النسخة الاحتياطية غير سليم أو ليس قاعدة بيانات المركز',
       );
@@ -136,13 +142,13 @@ class BackupService {
     String backupPath,
     Future<void> Function() closeDb,
   ) async {
-    if (!verify(backupPath)) {
+    if (!await verifyAsync(backupPath)) {
       throw AppException('ملف النسخة الاحتياطية غير سليم أو من إصدار أحدث');
     }
     final staged = File('${dbFile.path}.restoring');
     if (await staged.exists()) await staged.delete();
     await File(backupPath).copy(staged.path);
-    if (!verify(staged.path)) {
+    if (!await verifyAsync(staged.path)) {
       await staged.delete();
       throw AppException(
         'فشل التحقق من الملف المؤقت؛ لم يتم تغيير قاعدة البيانات',
@@ -196,7 +202,7 @@ class BackupService {
     // Copy next to the target and rename, so a crash never leaves a half-written DB.
     final tmp = File('${dbFile.path}.restoring');
     await File(backupPath).copy(tmp.path);
-    if (!verify(tmp.path)) {
+    if (!await verifyAsync(tmp.path)) {
       await tmp.delete();
       throw AppException(
         'فشل التحقق من الملف بعد النسخ؛ لم يتم تغيير قاعدة البيانات',

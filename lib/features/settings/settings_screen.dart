@@ -7,6 +7,7 @@ import '../../app/theme.dart';
 import '../../core/accounting/accounting_service.dart';
 import '../../core/currency/currency_service.dart';
 import '../../core/fixed.dart';
+import '../../core/widgets/busy.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/form_dialog.dart';
@@ -430,14 +431,16 @@ class _SS extends ConsumerState<_System> {
 
   Future<void> _check() async {
     final sv = ref.read(servicesProvider);
-    final out = <String>[];
-    for (final r in await sv.integrity.run()) {
-      out.add('${r.ok ? 'سليم' : 'خلل'}: ${r.title}');
-      for (final d in r.details) {
-        out.add('    • $d');
+    await guard(context, () async {
+      final out = <String>[];
+      for (final r in await sv.integrity.run()) {
+        out.add('${r.ok ? 'سليم' : 'خلل'}: ${r.title}');
+        for (final d in r.details) {
+          out.add('    • $d');
+        }
       }
-    }
-    setState(() => checks = out);
+      if (mounted) setState(() => checks = out);
+    });
   }
 
   @override
@@ -525,9 +528,10 @@ class _SS extends ConsumerState<_System> {
                         ),
                       ),
                       gap(),
-                      OutlinedButton(
+                      BusyButton(
+                        kind: BusyKind.outlined,
                         onPressed: _check,
-                        child: const Text('تشغيل الفحص'),
+                        label: 'تشغيل الفحص',
                       ),
                     ],
                   ),

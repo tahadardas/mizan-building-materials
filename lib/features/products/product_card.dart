@@ -10,6 +10,7 @@ import '../../core/accounting/product_service.dart';
 import '../../core/permissions/permissions.dart';
 import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/busy.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
 
@@ -647,9 +648,10 @@ class _S extends ConsumerState<ProductCard>
                               ),
                             ),
                             const Spacer(),
-                            FilledButton(
+                            BusyButton(
+                              busy: busy,
                               onPressed: busy ? null : _save,
-                              child: const Text('حفظ (Ctrl+S)'),
+                              label: 'حفظ (Ctrl+S)',
                             ),
                             gap(),
                             OutlinedButton(

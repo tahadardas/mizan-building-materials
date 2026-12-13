@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../app/theme.dart';
 import '../printing/export_service.dart';
+import 'busy.dart';
 import 'common.dart';
 import 'fields.dart';
 import 'grid.dart';
@@ -96,29 +97,31 @@ class DocPreview extends StatelessWidget {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    FilledButton.icon(
+                    BusyButton(
                       onPressed: () => _export(context, () async {
                         await ExportService.print(doc);
                         return null;
                       }),
-                      icon: const Icon(Icons.print),
-                      label: const Text('طباعة (Ctrl+P)'),
+                      icon: Icons.print,
+                      label: 'طباعة (Ctrl+P)',
                     ),
-                    OutlinedButton.icon(
+                    BusyButton(
+                      kind: BusyKind.outlined,
                       onPressed: () => _export(
                         context,
                         () => ExportService.savePdf(doc, doc.title),
                       ),
-                      icon: const Icon(Icons.picture_as_pdf),
-                      label: const Text('PDF'),
+                      icon: Icons.picture_as_pdf,
+                      label: 'PDF',
                     ),
-                    OutlinedButton.icon(
+                    BusyButton(
+                      kind: BusyKind.outlined,
                       onPressed: () => _export(
                         context,
                         () => ExportService.saveXlsx(doc, doc.title),
                       ),
-                      icon: const Icon(Icons.table_chart),
-                      label: const Text('Excel'),
+                      icon: Icons.table_chart,
+                      label: 'Excel',
                     ),
                     ...actions,
                     OutlinedButton(

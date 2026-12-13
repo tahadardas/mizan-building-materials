@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../permissions/permissions.dart';
 import '../printing/export_service.dart';
+import 'busy.dart';
 import 'common.dart';
 import 'fields.dart';
 
@@ -43,7 +44,8 @@ class ExportBar extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (canPrint)
-          OutlinedButton.icon(
+          BusyButton(
+            kind: BusyKind.outlined,
             onPressed: () => _run(
               context,
               (d) async {
@@ -53,32 +55,34 @@ class ExportBar extends ConsumerWidget {
               'reports:print',
               s,
             ),
-            icon: const Icon(Icons.print, size: 18),
-            label: const Text('طباعة'),
+            icon: Icons.print,
+            label: 'طباعة',
           ),
         if (canPrint && canExport) gap(6),
         if (canExport)
-          OutlinedButton.icon(
+          BusyButton(
+            kind: BusyKind.outlined,
             onPressed: () => _run(
               context,
               (d) => ExportService.savePdf(d, d.title),
               'reports:export',
               s,
             ),
-            icon: const Icon(Icons.picture_as_pdf, size: 18),
-            label: const Text('PDF'),
+            icon: Icons.picture_as_pdf,
+            label: 'PDF',
           ),
         if (canExport) gap(6),
         if (canExport)
-          OutlinedButton.icon(
+          BusyButton(
+            kind: BusyKind.outlined,
             onPressed: () => _run(
               context,
               (d) => ExportService.saveXlsx(d, d.title),
               'reports:export',
               s,
             ),
-            icon: const Icon(Icons.table_chart, size: 18),
-            label: const Text('Excel'),
+            icon: Icons.table_chart,
+            label: 'Excel',
           ),
       ],
     );

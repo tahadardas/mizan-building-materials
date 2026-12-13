@@ -7,6 +7,7 @@ import '../../app/theme.dart';
 import '../../core/accounting/accounting_service.dart';
 import '../../core/backup/backup_service.dart';
 import '../../core/permissions/permissions.dart';
+import '../../core/widgets/busy.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/form_dialog.dart';
@@ -410,15 +411,20 @@ class _BS extends ConsumerState<BackupTab> {
       return;
     if (!mounted) return;
     var ok = false;
+    const wait = 'جارٍ استعادة البيانات… لا تغلق البرنامج.';
     await guard(context, () async {
       sv.session.need('backup:edit');
-      await sv.backup.prepareRestore(path);
+      await blocking(context, wait, () => sv.backup.prepareRestore(path));
       ok = true;
     });
     if (!ok || !mounted) return;
     final dbFile = sv.db.file!;
     try {
-      await BackupService.restoreFile(dbFile, path, sv.db.close);
+      await blocking(
+        context,
+        wait,
+        () => BackupService.restoreFile(dbFile, path, sv.db.close),
+      );
     } catch (e) {
       if (mounted)
         toast(context, e is AppException ? e.message : '$e', error: true);
@@ -481,15 +487,17 @@ class _BS extends ConsumerState<BackupTab> {
                       value: onExit,
                       onChanged: (v) => setState(() => onExit = v),
                     ),
-                    FilledButton(
+                    BusyButton(
                       onPressed: _saveSettings,
-                      child: const Text('حفظ الإعدادات'),
+                      label: 'حفظ الإعدادات',
                     ),
                     gap(),
-                    OutlinedButton.icon(
+                    BusyButton(
+                      kind: BusyKind.outlined,
+                      busy: busy,
                       onPressed: busy ? null : _now,
-                      icon: const Icon(Icons.backup),
-                      label: const Text('نسخة احتياطية الآن'),
+                      icon: Icons.backup,
+                      label: 'نسخة احتياطية الآن',
                     ),
                     gap(),
                     Text(

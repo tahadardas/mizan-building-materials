@@ -8,6 +8,7 @@ import '../../app/view_memory.dart';
 import '../database/app_database.dart';
 import '../fixed.dart';
 import 'common.dart';
+import 'busy.dart';
 import 'fields.dart';
 import 'grid.dart';
 import 'paged.dart';
@@ -407,9 +408,10 @@ class _FS extends ConsumerState<_MasterForm> {
                         gap(8),
                         Row(
                           children: [
-                            FilledButton(
+                            BusyButton(
+                              busy: busy,
                               onPressed: busy ? null : _save,
-                              child: const Text('حفظ (Ctrl+S)'),
+                              label: 'حفظ (Ctrl+S)',
                             ),
                             gap(),
                             OutlinedButton(

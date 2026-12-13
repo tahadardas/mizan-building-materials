@@ -7,6 +7,7 @@ import '../../core/accounting/accounting_service.dart';
 import '../../core/accounting/treasury_service.dart';
 import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/busy.dart';
 import '../../core/widgets/fields.dart';
 
 Future<bool?> showBatchVoucherDialog(BuildContext c) => showDialog<bool>(
@@ -344,10 +345,11 @@ class _BS extends ConsumerState<BatchVoucherDialog>
                             child: const Text('إغلاق'),
                           ),
                           gap(),
-                          FilledButton.icon(
+                          BusyButton(
+                            busy: busy,
                             onPressed: busy ? null : _save,
-                            icon: const Icon(Icons.check),
-                            label: const Text('حفظ'),
+                            icon: Icons.check,
+                            label: 'حفظ',
                           ),
                         ],
                       ),

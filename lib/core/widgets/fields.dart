@@ -296,8 +296,12 @@ class Picker extends StatefulWidget {
     required this.onChanged,
     this.autofocus = false,
     this.focusNode,
+    this.noResults = 'لا توجد نتائج',
   });
   final FocusNode? focusNode;
+
+  /// Shown when the typed name matches nothing: say how to go on.
+  final String noResults;
   final String label;
   final List<Opt> options;
   final Object? value;
@@ -452,8 +456,9 @@ class _PickerState extends State<Picker> with AutomaticKeepAliveClientMixin {
           decoration: InputDecoration(
             labelText: widget.label,
             suffixIcon: const Icon(Icons.arrow_drop_down),
+            errorMaxLines: 2,
             errorText: none
-                ? 'لا توجد نتائج'
+                ? widget.noResults
                 : (_invalid && !f.hasFocus ? 'اختر من القائمة' : null),
           ),
         ),

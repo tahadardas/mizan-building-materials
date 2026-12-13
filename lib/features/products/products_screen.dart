@@ -7,6 +7,7 @@ import '../../app/view_memory.dart';
 import '../../app/theme.dart';
 import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/busy.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
 import '../../core/widgets/master_screen.dart';
@@ -423,10 +424,11 @@ class _CS extends ConsumerState<_CountScreen> {
                 ),
               ),
               if (s.can('inventory:add'))
-                FilledButton.icon(
+                BusyButton(
+                  busy: busy,
                   onPressed: busy ? null : () => _post(rows),
-                  icon: const Icon(Icons.fact_check),
-                  label: const Text('ترحيل الجرد'),
+                  icon: Icons.fact_check,
+                  label: 'ترحيل الجرد',
                 ),
             ],
           ),

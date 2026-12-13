@@ -4,6 +4,7 @@ import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/busy.dart';
 import '../../core/widgets/fields.dart';
 
 Future<void> showAttendanceDialog(BuildContext c) => showDialog(
@@ -139,10 +140,11 @@ class _S extends ConsumerState<AttendanceSheet> {
               ),
             ),
             const Spacer(),
-            FilledButton.icon(
+            BusyButton(
+              busy: busy,
               onPressed: busy ? null : _save,
-              icon: const Icon(Icons.save),
-              label: const Text('حفظ الدوام'),
+              icon: Icons.save,
+              label: 'حفظ الدوام',
             ),
           ],
         ),

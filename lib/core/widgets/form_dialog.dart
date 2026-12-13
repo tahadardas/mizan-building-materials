@@ -2,6 +2,7 @@ import 'commands.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../app/theme.dart';
+import 'busy.dart';
 import 'common.dart';
 import 'fields.dart';
 
@@ -131,9 +132,10 @@ class _FS extends State<_FormDlg> {
               gap(8),
               Row(
                 children: [
-                  FilledButton(
+                  BusyButton(
+                    busy: busy,
                     onPressed: busy ? null : _save,
-                    child: Text('${widget.ok} (Ctrl+S)'),
+                    label: '${widget.ok} (Ctrl+S)',
                   ),
                   gap(),
                   OutlinedButton(onPressed: _close, child: const Text('إغلاق')),

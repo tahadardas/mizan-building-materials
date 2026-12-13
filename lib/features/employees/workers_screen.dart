@@ -8,6 +8,7 @@ import '../../core/accounting/payroll_service.dart';
 import '../../core/fixed.dart';
 import '../../core/printing/export_service.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/busy.dart';
 import '../../core/widgets/export_bar.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
@@ -307,9 +308,10 @@ class _PS extends ConsumerState<_Payroll> {
                       ),
                       gap(),
                       if (s.can('payroll.post'))
-                        FilledButton(
+                        BusyButton(
+                          busy: busy,
                           onPressed: busy ? null : _post,
-                          child: const Text('ترحيل كشف الأجور'),
+                          label: 'ترحيل كشف الأجور',
                         ),
                     ],
                     gap(),

@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +10,8 @@ import 'app/root.dart';
 import 'app/theme.dart';
 import 'core/database/app_database.dart';
 import 'core/services.dart';
+import 'core/widgets/busy.dart';
+import 'core/widgets/unsaved.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -38,6 +39,9 @@ Future<void> main() async {
     );
     return;
   }
+  // upgrading, checking and the daily backup take a moment: say so instead of
+  // showing nothing
+  runApp(const _Opening());
   await _migrateOldData(dir);
   final dbFile = File(p.join(dir.path, 'mizan.db'));
   AppDatabase? opened;
@@ -98,6 +102,30 @@ Future<void> _migrateOldData(Directory dir) async {
   } catch (_) {}
 }
 
+class _Opening extends StatelessWidget {
+  const _Opening();
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    theme: buildTheme(),
+    home: const Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 16),
+              Text('جارٍ فتح البرنامج وفحص البيانات…'),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 class MizanApp extends ConsumerStatefulWidget {
   const MizanApp({super.key, required this.firstRun, this.centerName = ''});
   final bool firstRun;
@@ -107,29 +135,35 @@ class MizanApp extends ConsumerStatefulWidget {
 }
 
 class _MizanAppState extends ConsumerState<MizanApp> {
-  late final AppLifecycleListener _life;
-
+  final _nav = GlobalKey<NavigatorState>();
   @override
   void initState() {
     super.initState();
     Future.microtask(
       () => ref.read(firstRunProvider.notifier).set(widget.firstRun),
     );
-    _life = AppLifecycleListener(
-      onExitRequested: () async {
-        final sv = ref.read(servicesProvider);
-        try {
-          await sv.backup.autoOnExit();
-        } catch (_) {}
-        await sv.db.close();
-        return AppExitResponse.exit;
-      },
-    );
+    AppExit.closing = _shutDown;
+  }
+
+  Future<void> _shutDown() async {
+    final sv = ref.read(servicesProvider);
+    final screen = _nav.currentContext;
+    try {
+      if (screen != null && await sv.backup.dueOnExit()) {
+        if (!screen.mounted) return;
+        await blocking(
+          screen,
+          'جارٍ حفظ نسخة احتياطية… سيُغلق البرنامج تلقائياً.',
+          sv.backup.autoOnExit,
+        );
+      }
+    } catch (_) {}
+    await sv.db.close();
   }
 
   @override
   void dispose() {
-    _life.dispose();
+    AppExit.closing = null;
     super.dispose();
   }
 
@@ -138,6 +172,7 @@ class _MizanAppState extends ConsumerState<MizanApp> {
     // the business's own name from its settings, never a hard-coded one
     title:
         'ميزان — ${widget.centerName.isEmpty ? 'مركز الرحمن لمواد البناء' : widget.centerName}',
+    navigatorKey: _nav,
     debugShowCheckedModeBanner: false,
     theme: buildTheme(),
     locale: const Locale('ar'),

@@ -14,6 +14,7 @@ import '../../core/accounting/accounting_service.dart';
 import '../../core/fixed.dart';
 import '../../core/accounting/equipment_service.dart';
 import '../../core/printing/export_service.dart';
+import '../../core/widgets/busy.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 import 'invoice_doc.dart';
@@ -941,6 +942,9 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     return (r == null || r.isEmpty) ? null : r;
   }
 
+  /// Which way of saving is running, so its own button shows the wait.
+  String _how = '';
+
   /// The field that stopped the last save: the keyboard goes there.
   FocusNode? _bad;
 
@@ -954,7 +958,10 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
 
   Future<void> _save({bool post = true, bool print = false}) async {
     if (busy) return;
-    setState(() => busy = true);
+    setState(() {
+      busy = true;
+      _how = print ? 'print' : (post ? 'post' : 'draft');
+    });
     final sv = ref.read(servicesProvider);
     int? id;
     final ok = await guard(
@@ -1254,15 +1261,18 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
 
   Widget _linesTable() {
     final stock = !isReturn;
-    Widget head(String t, double w) => SizedBox(
+    Widget head(String t, double w, {String? tip}) => SizedBox(
       width: w,
-      child: Text(
-        t,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
-          color: Colors.white,
-          fontWeight: FontWeight.w700,
-          fontSize: 13,
+      child: _tipped(
+        tip,
+        Text(
+          t,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w700,
+            fontSize: 13,
+          ),
         ),
       ),
     );
@@ -1294,8 +1304,8 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
               gap(6),
               head('الإجمالي', _fieldW),
               if (stock) ...[
-                head('المتوفر', _stockW),
-                head('المتوقع', _stockW),
+                head('المتوفر', _stockW, tip: 'الرصيد قبل هذه الفاتورة'),
+                head('المتوقع', _stockW, tip: 'الرصيد بعد حفظ هذه الفاتورة'),
               ],
               const SizedBox(width: _delW),
             ],
@@ -1388,6 +1398,9 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     );
   }
 
+  static Widget _tipped(String? tip, Widget child) =>
+      tip == null ? child : Tooltip(message: tip, child: child);
+
   Widget _stockCell(int? v, {bool warn = false}) => SizedBox(
     width: _stockW,
     child: Padding(
@@ -1439,7 +1452,15 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                           value: l.productId,
                           autofocus: i == 0 && lines.length == 1,
                           focusNode: l.focus,
-                          onChanged: (o) => _onProduct(l, o),
+                          onChanged: (o) {
+                            _onProduct(l, o);
+                            if (o == null) return;
+                            // the quantity comes next; after the picker's own
+                            // move the keyboard would land further on
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (mounted) l.qtyFocus.requestFocus();
+                            });
+                          },
                         ),
                 ),
                 gap(6),
@@ -1622,7 +1643,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                                 bidi(
                                   widget.editId != null
                                       ? '${widget.correct ? 'تصحيح' : 'تعديل'} $titleType'
-                                      : '$titleType جديد${original != null ? ' - على الفاتورة ${docNo(original!)}' : ''}',
+                                      : '$titleType ${titleType.startsWith('فاتورة') ? 'جديدة' : 'جديد'}${original != null ? ' - على الفاتورة ${docNo(original!)}' : ''}',
                                 ),
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -1699,6 +1720,9 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                                       label: isSale
                                           ? 'الزبون (اتركه فارغاً: نقدي)'
                                           : 'المورد',
+                                      noResults: isSale
+                                          ? 'لا يوجد زبون بهذا الاسم: امسحه للبيع النقدي، أو أضفه من «الحسابات»'
+                                          : 'لا يوجد مورد بهذا الاسم: أضفه من «الحسابات»',
                                       options: contacts,
                                       value: contactId,
                                       onChanged: (o) {
@@ -1897,6 +1921,20 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                                 onChanged: (_) => setState(() {}),
                               ),
                             ),
+                            // a cash sale is the usual case: one press
+                            if (!isReturn && total > 0) ...[
+                              gap(6),
+                              OutlinedButton(
+                                onPressed: () => setState(
+                                  () => paid.text = Fx.fmt(
+                                    total,
+                                    Fx.mScale,
+                                    trim: true,
+                                  ),
+                                ),
+                                child: const Text('كامل المبلغ'),
+                              ),
+                            ],
                             gap(),
                             SizedBox(
                               width: 180,
@@ -1919,23 +1957,28 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                           spacing: 10,
                           runSpacing: 8,
                           children: [
-                            FilledButton.icon(
+                            BusyButton(
+                              busy: busy && _how == 'post',
                               onPressed: busy ? null : () => _save(),
-                              icon: const Icon(Icons.check),
-                              label: const Text('حفظ وترحيل (Ctrl+S)'),
+                              icon: Icons.check,
+                              label: 'حفظ وترحيل (Ctrl+S)',
                             ),
-                            OutlinedButton.icon(
+                            BusyButton(
+                              kind: BusyKind.outlined,
+                              busy: busy && _how == 'print',
                               onPressed: busy ? null : () => _save(print: true),
-                              icon: const Icon(Icons.print),
-                              label: const Text('حفظ وطباعة (Ctrl+P)'),
+                              icon: Icons.print,
+                              label: 'حفظ وطباعة (Ctrl+P)',
                             ),
                             // a posted document cannot go back to a draft
                             if (!widget.correct)
-                              OutlinedButton(
+                              BusyButton(
+                                kind: BusyKind.outlined,
+                                busy: busy && _how == 'draft',
                                 onPressed: busy
                                     ? null
                                     : () => _save(post: false),
-                                child: const Text('حفظ كمسودة'),
+                                label: 'حفظ كمسودة',
                               ),
                             OutlinedButton(
                               onPressed: closeWindow,
