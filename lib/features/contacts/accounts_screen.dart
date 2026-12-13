@@ -385,6 +385,7 @@ class _SV extends ConsumerState<StatementView> {
         // material, quantity and unit price, for whoever may see that kind of
         // document (purchase prices are costs)
         final show =
+            !summary &&
             !undo &&
             (sales
                 ? session.can('sales:view')

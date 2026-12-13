@@ -650,4 +650,28 @@ void main() {
       await integrity();
     },
   );
+
+  test(
+    'E01: a mixed return is split, then a dearer purchase and the rest back',
+    () async {
+      await buy(sand, m3, '10', '5');
+      await allowNeg();
+      final inv = await sell(sand, m3, '15', '9'); // 5 of them never existed
+      final item = await id('SELECT id FROM invoice_items WHERE invoice_id=?', [
+        inv,
+      ]);
+      // 8 back: 5 cancel the open layer, 3 are real goods at their cost
+      await ret(inv, item, '8', '9', '2026-02-03');
+      expect(await sv.negative.openQty(sand), 0);
+      expect(await stock(sand), d('3'));
+      expect(await sv_(sand), d('15'));
+      await buy(sand, m3, '5', '8', date: '2026-02-04');
+      await integrity();
+      await ret(inv, item, '7', '9', '2026-02-05');
+      expect(await stock(sand), d('15'));
+      expect(await sv_(sand), d('90')); // 10 at 5 and 5 at 8, nothing sold
+      expect(await bal('5100'), 0);
+      await integrity();
+    },
+  );
 }
