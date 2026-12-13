@@ -12,6 +12,7 @@ import 'package:mizan/app/providers.dart';
 import 'package:mizan/app/shell.dart';
 import 'package:mizan/app/theme.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
+import 'package:mizan/features/contacts/accounts_screen.dart';
 import 'package:mizan/features/sales/invoice_dialog.dart';
 
 import '../test/core_test.dart' hide main;
@@ -28,6 +29,7 @@ Future<void> font(String family, String path) async {
 
 void main() {
   for (final (name, size) in [
+    ('1280', const Size(1280, 720)),
     ('1366', const Size(1366, 768)),
     ('1920', const Size(1920, 1080)),
     ('150pct', const Size(910, 512)),
@@ -120,6 +122,26 @@ void main() {
         await settle();
         await shot('sec$sec');
       }
+      c.read(statementTargetProvider.notifier).set(cust);
+      c.read(navProvider.notifier).go(Sec.accounts, 1);
+      await settle();
+      await shot('statement');
+      final posted = await tester.runAsync(
+        () => id("SELECT id FROM invoices WHERE doc_type='sale'"),
+      );
+      showInvoiceDialog(
+        tester.element(find.byType(Shell)),
+        'sale',
+        editId: posted,
+        correct: true,
+      );
+      await settle();
+      await shot('invoice-posted');
+      Navigator.of(
+        tester.element(find.byType(Shell)),
+        rootNavigator: true,
+      ).pop();
+      await settle();
       showInvoiceDialog(tester.element(find.byType(Shell)), 'sale');
       await settle();
       await shot('invoice');

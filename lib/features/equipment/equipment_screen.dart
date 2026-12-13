@@ -31,8 +31,9 @@ class EquipmentScreen extends ConsumerWidget {
             Col(
               'النوع',
               'kind',
-              fmt: (r) =>
-                  r['kind'] == 'inbound' ? 'مقلع ← مركز' : 'مركز ← زبون',
+              fmt: (r) => r['kind'] == 'inbound'
+                  ? 'من المقلع إلى المركز'
+                  : 'من المركز إلى الزبون',
             ),
             const Col('المقلع', 'quarry'),
             const Col('المادة', 'pname'),

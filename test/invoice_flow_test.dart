@@ -166,8 +166,8 @@ void main() {
     await open(t, editId: inv, correct: true);
     expect(find.text('حفظ كمسودة'), findsNothing);
     expect(find.text('مرحّلة'), findsOneWidget);
-    expect(find.text('جديد (Ctrl+N)'), findsOneWidget);
-    expect(find.text('طباعة المحفوظ'), findsOneWidget);
+    expect(find.byTooltip('جديد (Ctrl+N)'), findsOneWidget);
+    expect(find.byTooltip('طباعة المحفوظ'), findsOneWidget);
     await key(LogicalKeyboardKey.keyN, control: true);
     expect(find.textContaining('فاتورة مبيعات جديد'), findsOneWidget);
     await close();

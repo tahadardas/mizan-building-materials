@@ -1237,9 +1237,9 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     return Text(
       [
         if (sales || receivable != 0)
-          'كزبون: السابق ${side(receivable, ours: true)} ← المتوقع ${side(r, ours: true)}',
+          'كزبون: السابق ${side(receivable, ours: true)}، المتوقع ${side(r, ours: true)}',
         if (!sales || payable != 0)
-          'كمورد: السابق ${side(payable, ours: false)} ← المتوقع ${side(p, ours: false)}',
+          'كمورد: السابق ${side(payable, ours: false)}، المتوقع ${side(p, ours: false)}',
         'العملة $cur',
       ].join('   •   '),
       style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
@@ -1352,10 +1352,23 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     );
   }
 
+  /// A title-row action: with its words when there is room, an icon with a
+  /// tooltip on a narrow window, so the title is never cut.
+  Widget _barButton(String label, IconData icon, VoidCallback? onPressed) =>
+      MediaQuery.sizeOf(context).width < 1400
+      ? IconButton(
+          tooltip: label,
+          onPressed: onPressed,
+          icon: Icon(icon, size: 20),
+        )
+      : TextButton.icon(
+          onPressed: onPressed,
+          icon: Icon(icon, size: 18),
+          label: Text(label),
+        );
+
   Widget _status() {
-    final (label, color) = widget.editId == null
-        ? ('جديدة', C.muted)
-        : widget.correct
+    final (label, color) = widget.correct
         ? ('مرحّلة', C.success)
         : ('مسودة', C.accent);
     return Container(
@@ -1603,12 +1616,12 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                         Row(
                           children: [
                             Flexible(
+                              // the title gets room before the spacers do
+                              flex: 4,
                               child: Text(
                                 bidi(
                                   widget.editId != null
-                                      ? (widget.correct
-                                            ? 'تصحيح $titleType مرحّل'
-                                            : 'تعديل مسودة $titleType')
+                                      ? '${widget.correct ? 'تصحيح' : 'تعديل'} $titleType'
                                       : '$titleType جديد${original != null ? ' - على الفاتورة ${docNo(original!)}' : ''}',
                                 ),
                                 overflow: TextOverflow.ellipsis,
@@ -1619,8 +1632,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                                 ),
                               ),
                             ),
-                            gap(),
-                            _status(),
+                            if (widget.editId != null) ...[gap(), _status()],
                             const Spacer(),
                             // number and previous/next share the title row, so
                             // the lines keep the height on small screens
@@ -1634,20 +1646,20 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                                 onJump: _goNumber,
                               ),
                               const Spacer(),
-                              TextButton.icon(
-                                onPressed: busy ? null : _new,
-                                icon: const Icon(Icons.add, size: 18),
-                                label: const Text('جديد (Ctrl+N)'),
+                              _barButton(
+                                'جديد (Ctrl+N)',
+                                Icons.add,
+                                busy ? null : _new,
                               ),
                               if (widget.editId != null)
-                                TextButton.icon(
-                                  onPressed: () => openDocument(
+                                _barButton(
+                                  'طباعة المحفوظ',
+                                  Icons.print,
+                                  () => openDocument(
                                     context,
                                     ref,
                                     'invoice:${widget.editId}',
                                   ),
-                                  icon: const Icon(Icons.print, size: 18),
-                                  label: const Text('طباعة المحفوظ'),
                                 ),
                             ],
                             if (isSale && !isReturn)

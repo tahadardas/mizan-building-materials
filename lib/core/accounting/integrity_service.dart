@@ -144,7 +144,7 @@ class IntegrityService {
     );
     add('تخصيص تكلفة مكرر لطبقة سالبة', [
       for (final r in dupSettle)
-        'طبقة ${r['layer_id']} ← ${r['in_source_type']}/${r['in_source_id']}',
+        'طبقة ${r['layer_id']} - ${r['in_source_type']}/${r['in_source_id']}',
     ]);
     final settleJe = await db.q(
       'SELECT s.id FROM negative_stock_settlements s WHERE s.cost_diff<>0 AND (s.journal_entry_id IS NULL OR NOT EXISTS(SELECT 1 FROM journal_entries e WHERE e.id=s.journal_entry_id))',

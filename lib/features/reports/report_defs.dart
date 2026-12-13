@@ -1053,7 +1053,7 @@ final reportDefs2 = <RDef>[
           for (final r in rows)
             [
               '${r['name']}',
-              '${r['start_date']} → ${r['end_date']}',
+              '${r['start_date']} إلى ${r['end_date']}',
               '${r['cur']}',
               _m(r['earned'], r['cur']),
               _m(r['advance_deducted'], r['cur']),

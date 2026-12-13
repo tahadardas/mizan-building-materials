@@ -364,7 +364,7 @@ class PayrollService {
         date: end,
         sourceType: 'payroll',
         sourceId: id,
-        description: 'أجور ${e['name']} $start → $end',
+        description: 'أجور ${e['name']} من $start إلى $end',
         lines: lines,
       );
       await acc.audit(

@@ -518,7 +518,7 @@ class _SV extends ConsumerState<StatementView> {
             'date': '',
             'kind': r['kind'],
             'docno': '',
-            'description': '↳',
+            'description': '—',
             'd': null,
             'c': null,
             'run': null,
@@ -841,16 +841,17 @@ class _SV extends ConsumerState<StatementView> {
               if (rf.isEmpty || rf.endsWith(':0')) return;
               if (await openDocument(context, ref, rf, edit: true)) _run();
             },
+            // sized to show the balance without scrolling on a 1280 screen
             cols: [
-              const Col('التاريخ', 'date'),
-              Col('نوع المستند', 'kind', flex: 2, fmt: _t),
-              const Col('الرقم', 'docno'),
-              const Col('البيان', 'description', flex: 3),
-              if (!summary) const Col('المادة', 'item', flex: 2),
-              if (!summary) const Col('الكمية', 'qty'),
+              const Col('التاريخ', 'date', width: 96),
+              Col('نوع المستند', 'kind', width: 110, fmt: _t),
+              const Col('الرقم', 'docno', width: 66),
+              const Col('البيان', 'description', flex: 2),
+              if (!summary) const Col('المادة', 'item', width: 100),
+              if (!summary) const Col('الكمية', 'qty', width: 64),
               for (final (title, key) in [
-                if (!summary) ('سعر الوحدة', 'price'),
-                if (!summary) ('قيمة المادة', 'line'),
+                if (!summary) ('السعر', 'price'),
+                if (!summary) ('القيمة', 'line'),
                 ('مدين', 'd'),
                 ('دائن', 'c'),
                 ('الرصيد', 'run'),
@@ -859,6 +860,7 @@ class _SV extends ConsumerState<StatementView> {
                   title,
                   key,
                   type: CT.money,
+                  width: 84,
                   fmt: (r) =>
                       r[key] == null ? '' : fmtMoney(r[key] as int, cur),
                 ),

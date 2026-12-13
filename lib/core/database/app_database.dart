@@ -42,7 +42,7 @@ class AppDatabase extends _$AppDatabase {
     final fk = await customSelect('PRAGMA foreign_key_check').get();
     for (final r in fk.take(10)) {
       out.add(
-        'foreign_key: ${r.data['table']} صف ${r.data['rowid']} ← ${r.data['parent']}',
+        'foreign_key: ${r.data['table']} صف ${r.data['rowid']} - ${r.data['parent']}',
       );
     }
     return out;

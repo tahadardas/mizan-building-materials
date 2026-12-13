@@ -362,7 +362,7 @@ class _PS extends ConsumerState<_Payroll> {
                   'الفترة',
                   'start_date',
                   flex: 2,
-                  fmt: (r) => '${r['start_date']} → ${r['end_date']}',
+                  fmt: (r) => '${r['start_date']} إلى ${r['end_date']}',
                 ),
                 const Col(
                   'المستحق',

@@ -96,7 +96,7 @@ class _S extends ConsumerState<ReportsScreen> {
       _shown = TableDoc(
         title: def.title,
         subtitle:
-            'الفترة: ${params.from} → ${params.to}${params.cur.isEmpty ? '' : ' - العملة: ${params.cur}'}$product',
+            'الفترة: من ${params.from} إلى ${params.to}${params.cur.isEmpty ? '' : ' - العملة: ${params.cur}'}$product',
         info: ['العملة المحاسبية: $base', if (r.note.isNotEmpty) r.note],
         headers: r.headers,
         rows: r.rows,

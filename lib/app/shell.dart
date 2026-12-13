@@ -193,6 +193,7 @@ class Shell extends ConsumerWidget {
                         ),
                       ),
                     ),
+                    const SizedBox(width: 12),
                     Text(
                       s.fullName,
                       style: const TextStyle(color: Colors.white70),

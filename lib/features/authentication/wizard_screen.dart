@@ -197,7 +197,7 @@ class _S extends ConsumerState<WizardScreen> {
               CurrencyService.quoteLabel(other, base).replaceAll('؟', ''),
             ),
             const Text(
-              'مثال: 1 USD = 15000 SYP → اكتب 15000',
+              'مثال: 1 USD = 15000 SYP فاكتب 15000',
               style: TextStyle(color: C.muted, fontSize: 12),
             ),
           ],
