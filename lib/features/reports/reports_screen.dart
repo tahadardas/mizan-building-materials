@@ -10,6 +10,7 @@ import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
 import 'doc_opener.dart';
 import 'report_defs.dart';
+import 'tax_dialog.dart';
 
 class ReportsScreen extends ConsumerStatefulWidget {
   const ReportsScreen({super.key});
@@ -24,6 +25,24 @@ class _S extends ConsumerState<ReportsScreen> {
       to = kept.text('to', today()),
       q = kept.text('q');
   late String currency = kept.get('cur', '');
+
+  /// A statement covers the fiscal year unless told otherwise, whatever period
+  /// the day-to-day reports are on.
+  late final fiscalFrom = kept.text(
+        'fiscalFrom',
+        '${today().substring(0, 4)}-01-01',
+      ),
+      fiscalTo = kept.text('fiscalTo', today());
+  TextEditingController _from(RDef d) =>
+      d.filters.contains('fiscal') ? fiscalFrom : from;
+  TextEditingController _to(RDef d) =>
+      d.filters.contains('fiscal') ? fiscalTo : to;
+
+  /// The fiscal year of a year-end report: the closed one until July.
+  late int year = kept.get(
+    'year',
+    DateTime.now().month < 7 ? DateTime.now().year - 1 : DateTime.now().year,
+  );
   late int productId = kept.get('product', 0);
 
   /// The shown result with the filters that produced it: print, PDF, Excel
@@ -74,9 +93,10 @@ class _S extends ConsumerState<ReportsScreen> {
       return;
     }
     final def = cur!;
+    final yearly = def.filters.contains('year');
     final params = RParams(
-      from: from.text,
-      to: to.text,
+      from: yearly ? '$year-01-01' : _from(def).text,
+      to: yearly ? '$year-12-31' : _to(def).text,
       cur: currency,
       q: q.text,
       productId: productId,
@@ -84,6 +104,7 @@ class _S extends ConsumerState<ReportsScreen> {
     kept
       ..set('report', def.id)
       ..set('cur', currency)
+      ..set('year', year)
       ..set('product', productId);
     final product = def.filters.contains('product') && productId != 0
         ? ' - المادة: ${products.where((o) => o.id == productId).firstOrNull?.label ?? ''}'
@@ -98,6 +119,10 @@ class _S extends ConsumerState<ReportsScreen> {
       data = r;
       final range = def.filters.contains('range')
           ? 'الفترة: من ${params.from} إلى ${params.to}'
+          : def.filters.contains('asof')
+          ? 'كما في ${params.to}'
+          : yearly
+          ? 'السنة المالية $year'
           : 'حتى تاريخه';
       _heading = [
         ref.read(centerNameProvider) ?? '',
@@ -113,6 +138,7 @@ class _S extends ConsumerState<ReportsScreen> {
         ],
         headers: r.headers,
         rows: all,
+        footer: r.footer,
         strong: {
           for (var i = 0; i < r.lead.length; i++) i,
           for (final i in r.strong) r.lead.length + i,
@@ -225,12 +251,50 @@ class _S extends ConsumerState<ReportsScreen> {
                         if (cur!.filters.contains('range')) ...[
                           SizedBox(
                             width: 180,
-                            child: DateF(from, 'من', onChanged: _stale),
+                            child: DateF(_from(cur!), 'من', onChanged: _stale),
                           ),
                           gap(),
                           SizedBox(
                             width: 180,
-                            child: DateF(to, 'إلى', onChanged: _stale),
+                            child: DateF(_to(cur!), 'إلى', onChanged: _stale),
+                          ),
+                          gap(),
+                        ],
+                        if (cur!.filters.contains('asof')) ...[
+                          SizedBox(
+                            width: 180,
+                            child: DateF(to, 'كما في', onChanged: _stale),
+                          ),
+                          gap(),
+                        ],
+                        if (cur!.filters.contains('year')) ...[
+                          SizedBox(
+                            width: 160,
+                            child: DD(
+                              label: 'السنة المالية',
+                              options: [
+                                for (var i = 0; i < 6; i++)
+                                  Opt(
+                                    DateTime.now().year - i,
+                                    '${DateTime.now().year - i}',
+                                  ),
+                              ],
+                              value: year,
+                              onChanged: (v) {
+                                year = v as int;
+                                _run();
+                              },
+                            ),
+                          ),
+                          gap(),
+                          FilledButton.icon(
+                            icon: const Icon(Icons.edit_note, size: 20),
+                            label: const Text('بيانات البيان'),
+                            onPressed: () async {
+                              if (await showTaxDialog(context, ref, year)) {
+                                _run();
+                              }
+                            },
                           ),
                           gap(),
                         ],
@@ -331,6 +395,7 @@ class _S extends ConsumerState<ReportsScreen> {
                                     flex: switch (d.headers[i]) {
                                       'البيان' => 5,
                                       'العملة' || 'الوحدة' || 'النوع' => 2,
+                                      '#' => 1,
                                       _ => d.numeric.contains(i) ? 2 : 3,
                                     },
                                     type: d.numeric.contains(i)

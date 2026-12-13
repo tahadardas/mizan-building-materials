@@ -2,6 +2,7 @@ import '../../core/accounting/aging.dart';
 import '../../core/fixed.dart';
 import '../../core/services.dart';
 import '../../core/widgets/common.dart';
+import 'statements.dart';
 
 class RParams {
   RParams({
@@ -27,6 +28,7 @@ class RData {
     this.subtotals = const [],
     this.strong = const {},
     this.noteInRows = false,
+    this.footer = const [],
   });
   final List<String> headers;
   final List<List<String>> rows;
@@ -46,6 +48,9 @@ class RData {
 
   /// The note only repeats what [lead] and [subtotals] already show.
   final bool noteInRows;
+
+  /// Printed under the table: declaration and signature lines.
+  final List<String> footer;
 }
 
 /// A total line: [cells] by column, everything else empty.
@@ -1133,49 +1138,27 @@ final reportDefs2 = <RDef>[
   ),
   RDef(
     'pnl',
-    'الأرباح والخسائر',
-    'مالية',
-    (sv, p) async {
-      final rows = await sv.db.q(
-        "SELECT a.code,a.name,a.type,COALESCE(SUM(l.credit_base-l.debit_base),0) v FROM accounts a JOIN journal_lines l ON l.account_id=a.id JOIN journal_entries e ON e.id=l.entry_id WHERE a.type IN ('revenue','expense') AND e.date BETWEEN ? AND ? GROUP BY a.id ORDER BY a.code",
-        [p.from, p.to],
-      );
-      final base = await sv.accounting.baseCurrency();
-      final net = rows.fold<int>(0, (a, r) => a + (r['v'] as int));
-      return RData(
-        ['الحساب', 'النوع', 'المبلغ ($base)'],
-        [
-          for (final r in rows)
-            [
-              '${r['code']} ${r['name']}',
-              r['type'] == 'revenue' ? 'إيراد' : 'مصروف',
-              _m(r['type'] == 'revenue' ? r['v'] : -(r['v'] as int)),
-            ],
-        ],
-        numeric: {2},
-        subtotals: [
-          if (rows.isNotEmpty)
-            for (final (title, type, sign) in [
-              ('مجموع الإيرادات', 'revenue', 1),
-              ('مجموع المصاريف', 'expense', -1),
-            ])
-              [
-                title,
-                '',
-                _m(
-                  sign *
-                      rows
-                          .where((r) => r['type'] == type)
-                          .fold<int>(0, (a, r) => a + (r['v'] as int)),
-                ),
-              ],
-        ],
-        totals: ['صافي الربح/الخسارة', '', _m(net)],
-        note: 'بالعملة المحاسبية؛ تكلفة البضاعة المباعة ضمن المصاريف',
-      );
-    },
+    'قائمة الدخل (الأرباح والخسائر)',
+    'القوائم الختامية',
+    incomeStatement,
     needs: 'profit.view',
-    filters: {'range'},
+    filters: {'range', 'fiscal'},
+  ),
+  RDef(
+    'balance_sheet',
+    'الميزانية العمومية',
+    'القوائم الختامية',
+    balanceSheet,
+    needs: 'profit.view',
+    filters: {'asof'},
+  ),
+  RDef(
+    'tax_return',
+    'البيان الضريبي',
+    'القوائم الختامية',
+    taxReturn,
+    needs: 'profit.view',
+    filters: {'year'},
   ),
   RDef(
     'trial',

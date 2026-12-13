@@ -58,12 +58,4 @@ void main() {
     expect(r.lead.first[3], 'رصيد سابق');
     expect(r.subtotals.map((x) => x.first), everyElement('المجموع'));
   });
-
-  test('profit and loss totals each side', () async {
-    final r = await run('pnl', from: '2026-01-01');
-    expect(r.subtotals.map((x) => x.first), [
-      'مجموع الإيرادات',
-      'مجموع المصاريف',
-    ]);
-  });
 }
