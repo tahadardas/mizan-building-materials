@@ -322,11 +322,16 @@ class Picker extends StatefulWidget {
   State<Picker> createState() => _PickerState();
 }
 
-class _PickerState extends State<Picker> {
+class _PickerState extends State<Picker> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => _keep;
+  bool _keep = false;
+
   static const _rowHeight = 40.0;
   late final TextEditingController _c;
   late final FocusNode _f;
   final _scroll = ScrollController();
+  final _list = GlobalKey();
   Opt? _cur;
 
   bool get _invalid => _cur == null && _c.text.trim().isNotEmpty;
@@ -389,10 +394,13 @@ class _PickerState extends State<Picker> {
       widget.onChanged(null);
     }
     setState(() {});
+    _keep = _invalid;
+    updateKeepAlive();
   }
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final none = _invalid && searchOpts(widget.options, _c.text).isEmpty;
     return RawAutocomplete<Opt>(
       textEditingController: _c,
@@ -408,30 +416,46 @@ class _PickerState extends State<Picker> {
         widget.onChanged(o);
         FocusScope.of(context).nextFocus();
       },
-      fieldViewBuilder: (ctx, c, f, submit) => TextField(
-        controller: c,
-        focusNode: f,
-        autofocus: widget.autofocus,
-        textInputAction: TextInputAction.next,
-        onChanged: _typed,
-        onSubmitted: (_) {
-          // Enter picks the highlighted suggestion (arrow keys move it); a
-          // name that matches nothing keeps the focus here
-          final q = c.text.trim();
-          if (q.isEmpty || (_cur != null && _cur!.label == q)) {
-            FocusScope.of(ctx).nextFocus();
-          } else if (searchOpts(widget.options, q).isEmpty) {
-            f.requestFocus();
-          } else {
-            submit();
+      // Esc belongs to the open list first; the app-wide shortcut would
+      // otherwise close the whole dialog
+      fieldViewBuilder: (ctx, c, f, submit) => Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: (node, e) {
+          if (e is! KeyDownEvent ||
+              e.logicalKey != LogicalKeyboardKey.escape ||
+              _list.currentContext == null) {
+            return KeyEventResult.ignored;
           }
+          // the list's actions are above this node, not above [ctx]
+          Actions.invoke(node.context!, const DismissIntent());
+          return KeyEventResult.handled;
         },
-        decoration: InputDecoration(
-          labelText: widget.label,
-          suffixIcon: const Icon(Icons.arrow_drop_down),
-          errorText: none
-              ? 'لا توجد نتائج'
-              : (_invalid && !f.hasFocus ? 'اختر من القائمة' : null),
+        child: TextField(
+          controller: c,
+          focusNode: f,
+          autofocus: widget.autofocus,
+          textInputAction: TextInputAction.next,
+          onChanged: _typed,
+          onSubmitted: (_) {
+            // Enter picks the highlighted suggestion (arrow keys move it); a
+            // name that matches nothing keeps the focus here
+            final q = c.text.trim();
+            if (q.isEmpty || (_cur != null && _cur!.label == q)) {
+              FocusScope.of(ctx).nextFocus();
+            } else if (searchOpts(widget.options, q).isEmpty) {
+              f.requestFocus();
+            } else {
+              submit();
+            }
+          },
+          decoration: InputDecoration(
+            labelText: widget.label,
+            suffixIcon: const Icon(Icons.arrow_drop_down),
+            errorText: none
+                ? 'لا توجد نتائج'
+                : (_invalid && !f.hasFocus ? 'اختر من القائمة' : null),
+          ),
         ),
       ),
       optionsViewBuilder: (ctx, onSel, opts) {
@@ -450,6 +474,7 @@ class _PickerState extends State<Picker> {
         return Align(
           alignment: AlignmentDirectional.topStart,
           child: Material(
+            key: _list, // mounted exactly while the list is open
             elevation: 4,
             borderRadius: BorderRadius.circular(6),
             child: ConstrainedBox(

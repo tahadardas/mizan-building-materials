@@ -92,6 +92,9 @@ void main() {
     expect(focusedLabel(), 'المادة');
     await key(LogicalKeyboardKey.insert);
     expect(find.widgetWithText(TextField, 'السعر'), findsNWidgets(2));
+    // the new line's product list is open: the first Esc only closes it
+    await key(LogicalKeyboardKey.escape);
+    expect(find.textContaining('غير محفوظة'), findsNothing);
     await key(LogicalKeyboardKey.escape);
     expect(find.textContaining('غير محفوظة'), findsOneWidget);
     // Esc again backs out of the question, the invoice and its input stay

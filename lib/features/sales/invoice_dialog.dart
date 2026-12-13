@@ -83,10 +83,12 @@ class _Line {
 
   /// The user typed this price: a price list never overwrites it.
   bool manualPrice = false;
-  final focus = FocusNode();
+  final focus = FocusNode(), qtyFocus = FocusNode(), priceFocus = FocusNode();
 
   void dispose() {
     focus.dispose();
+    qtyFocus.dispose();
+    priceFocus.dispose();
     qty.dispose();
     price.dispose();
   }
@@ -140,6 +142,7 @@ class InvoiceDialog extends ConsumerStatefulWidget {
 class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
   @override
   void dispose() {
+    _linesScroll.dispose();
     for (final l in lines) {
       l.dispose();
     }
@@ -401,17 +404,39 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
       '${l.productId}:${l.unitId}:${l.qty.text}:${l.price.text}',
   ].join('|');
 
+  final _linesScroll = ScrollController();
+
+  /// Focuses [node] of line [i]. A long list does not build far rows, so it is
+  /// scrolled there first.
+  void _focusLine(int i, FocusNode node, [int tries = 3]) {
+    if (!mounted) return;
+    if (node.context?.mounted == true) {
+      node.requestFocus();
+      return;
+    }
+    if (!_linesScroll.hasClients || tries == 0) return;
+    final p = _linesScroll.position;
+    _linesScroll.jumpTo(
+      i >= lines.length - 1
+          ? p.maxScrollExtent
+          : (p.maxScrollExtent * i / lines.length).clamp(0, p.maxScrollExtent),
+    );
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _focusLine(i, node, tries - 1),
+    );
+  }
+
   void _addLine() {
     // never pile up empty lines
     if (lines.isNotEmpty && lines.last.productId == null) {
-      lines.last.focus.requestFocus();
+      _focusLine(lines.length - 1, lines.last.focus);
       return;
     }
     final l = _Line();
     setState(() => lines.add(l));
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) l.focus.requestFocus();
-    });
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _focusLine(lines.length - 1, l.focus),
+    );
   }
 
   void _removeLine(int i) {
@@ -798,6 +823,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
           l.qty.text.trim().isNotEmpty ||
           l.price.text.trim().isNotEmpty;
       if (started && !isReturn && qtyOf(l.qty) <= 0) {
+        _bad = l.productId == null ? l.focus : l.qtyFocus;
         throw AppException('أدخل كمية صحيحة في البند ${n + 1} أو احذفه');
       }
     }
@@ -813,12 +839,21 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     }
     final ls = lines.where((l) => qtyOf(l.qty) > 0).toList();
     for (final l in ls) {
-      if (!isReturn && l.price.text.trim().isEmpty)
-        throw AppException('السعر غير محدد لأحد البنود؛ أدخله قبل الحفظ');
-      if (l.productId == null || l.unitId == null)
-        throw AppException('أكمل بيانات المادة والوحدة في جميع البنود');
-      if (l.maxQty != null && qtyOf(l.qty) > l.maxQty!)
-        throw AppException('كمية المرتجع تتجاوز المتبقي القابل للإرجاع');
+      final n = lines.indexOf(l) + 1;
+      if (l.productId == null || l.unitId == null) {
+        _bad = l.focus;
+        throw AppException('أكمل بيانات المادة والوحدة في البند $n');
+      }
+      if (!isReturn && l.price.text.trim().isEmpty) {
+        _bad = l.priceFocus;
+        throw AppException('السعر غير محدد في البند $n؛ أدخله قبل الحفظ');
+      }
+      if (l.maxQty != null && qtyOf(l.qty) > l.maxQty!) {
+        _bad = l.qtyFocus;
+        throw AppException(
+          'كمية المرتجع في البند $n تتجاوز المتبقي القابل للإرجاع',
+        );
+      }
     }
     final r = cur == base ? Fx.rScale : rateOf(rate);
     if (r <= 0) throw AppException('أدخل سعر الصرف');
@@ -906,6 +941,17 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     return (r == null || r.isEmpty) ? null : r;
   }
 
+  /// The field that stopped the last save: the keyboard goes there.
+  FocusNode? _bad;
+
+  Future<void> _new() async {
+    if (!await mayLeave() || !mounted) return;
+    final nav = Navigator.of(context, rootNavigator: true);
+    final ctx = nav.context;
+    nav.pop(true);
+    await showInvoiceDialog(ctx, widget.docType);
+  }
+
   Future<void> _save({bool post = true, bool print = false}) async {
     if (busy) return;
     setState(() => busy = true);
@@ -933,7 +979,18 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     );
     if (!mounted) return;
     setState(() => busy = false);
-    if (!ok) return;
+    if (!ok) {
+      final bad = _bad;
+      _bad = null;
+      // after the button that was pressed has settled
+      if (bad != null) {
+        final i = lines.indexWhere(
+          (l) => [l.focus, l.qtyFocus, l.priceFocus].contains(bad),
+        );
+        WidgetsBinding.instance.addPostFrameCallback((_) => _focusLine(i, bad));
+      }
+      return;
+    }
     ref.read(tickProvider.notifier).bump();
     markClean();
     if (!print || id == null) {
@@ -1256,6 +1313,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                     ),
               ),
               child: ListView(
+                controller: _linesScroll,
                 padding: const EdgeInsets.all(8),
                 children: [
                   for (var i = 0; i < lines.length; i++) _lineRow(i),
@@ -1289,6 +1347,29 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
               child: SizedBox(width: min, child: table),
             );
           },
+        ),
+      ),
+    );
+  }
+
+  Widget _status() {
+    final (label, color) = widget.editId == null
+        ? ('جديدة', C.muted)
+        : widget.correct
+        ? ('مرحّلة', C.success)
+        : ('مسودة', C.accent);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        border: Border.all(color: color),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
         ),
       ),
     );
@@ -1377,6 +1458,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                     l.qty,
                     isReturn ? 'الكمية (≤${Fx.qty(l.maxQty ?? 0)})' : 'الكمية',
                     num: true,
+                    focusNode: l.qtyFocus,
                     onChanged: (_) {
                       setState(() {});
                       _previewReturn(l);
@@ -1393,18 +1475,23 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                         ? 'السعر غير محدد'
                         : null,
                     num: true,
+                    focusNode: l.priceFocus,
                     readOnly: isReturn,
                     onChanged: (_) => setState(() => l.manualPrice = true),
                     // Enter on a complete line goes to the next line's product
                     onSubmit: () {
-                      if (isReturn ||
-                          l.productId == null ||
-                          qtyOf(l.qty) <= 0) {
+                      if (isReturn) {
                         FocusScope.of(context).nextFocus();
+                      } else if (l.productId == null) {
+                        l.focus.requestFocus();
+                      } else if (qtyOf(l.qty) <= 0) {
+                        l.qtyFocus.requestFocus();
+                      } else if (l.price.text.trim().isEmpty) {
+                        l.priceFocus.requestFocus();
                       } else if (i == lines.length - 1) {
                         _addLine();
                       } else {
-                        lines[i + 1].focus.requestFocus();
+                        _focusLine(i + 1, lines[i + 1].focus);
                       }
                     },
                   ),
@@ -1483,6 +1570,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
               _save(print: true),
           once(LogicalKeyboardKey.escape): closeWindow,
           if (!isReturn) ...{
+            once(LogicalKeyboardKey.keyN, control: true): _new,
             once(LogicalKeyboardKey.insert): _addLine,
             once(LogicalKeyboardKey.home, control: true): () async {
               if (!typingNow()) {
@@ -1514,20 +1602,25 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                       children: [
                         Row(
                           children: [
-                            Text(
-                              bidi(
-                                widget.editId != null
-                                    ? (widget.correct
-                                          ? 'تصحيح $titleType مرحّل'
-                                          : 'تعديل مسودة $titleType')
-                                    : '$titleType جديد${original != null ? ' - على الفاتورة ${docNo(original!)}' : ''}',
-                              ),
-                              style: const TextStyle(
-                                fontSize: 19,
-                                fontWeight: FontWeight.w800,
-                                color: C.primary,
+                            Flexible(
+                              child: Text(
+                                bidi(
+                                  widget.editId != null
+                                      ? (widget.correct
+                                            ? 'تصحيح $titleType مرحّل'
+                                            : 'تعديل مسودة $titleType')
+                                      : '$titleType جديد${original != null ? ' - على الفاتورة ${docNo(original!)}' : ''}',
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w800,
+                                  color: C.primary,
+                                ),
                               ),
                             ),
+                            gap(),
+                            _status(),
                             const Spacer(),
                             // number and previous/next share the title row, so
                             // the lines keep the height on small screens
@@ -1541,6 +1634,21 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                                 onJump: _goNumber,
                               ),
                               const Spacer(),
+                              TextButton.icon(
+                                onPressed: busy ? null : _new,
+                                icon: const Icon(Icons.add, size: 18),
+                                label: const Text('جديد (Ctrl+N)'),
+                              ),
+                              if (widget.editId != null)
+                                TextButton.icon(
+                                  onPressed: () => openDocument(
+                                    context,
+                                    ref,
+                                    'invoice:${widget.editId}',
+                                  ),
+                                  icon: const Icon(Icons.print, size: 18),
+                                  label: const Text('طباعة المحفوظ'),
+                                ),
                             ],
                             if (isSale && !isReturn)
                               FilterChip(
@@ -1809,10 +1917,14 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                               icon: const Icon(Icons.print),
                               label: const Text('حفظ وطباعة (Ctrl+P)'),
                             ),
-                            OutlinedButton(
-                              onPressed: busy ? null : () => _save(post: false),
-                              child: const Text('حفظ كمسودة'),
-                            ),
+                            // a posted document cannot go back to a draft
+                            if (!widget.correct)
+                              OutlinedButton(
+                                onPressed: busy
+                                    ? null
+                                    : () => _save(post: false),
+                                child: const Text('حفظ كمسودة'),
+                              ),
                             OutlinedButton(
                               onPressed: closeWindow,
                               child: const Text('إغلاق (Esc)'),

@@ -3,6 +3,7 @@ import 'dart:ui' show AppExitResponse;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'common.dart';
+import 'fields.dart';
 
 /// One rule for every editing window: nothing typed is lost silently, and
 /// nothing closes in the middle of saving. Covers Esc, the close buttons, the
@@ -43,7 +44,8 @@ mixin Unsaved<T extends ConsumerStatefulWidget> on ConsumerState<T> {
       toast(context, 'انتظر حتى يكتمل الحفظ', error: true);
       return false;
     }
-    if (!isDirty) return true;
+    // a name typed but not chosen is input too
+    if (!isDirty && Picker.unresolved(context) == null) return true;
     return confirm(
       context,
       'توجد تعديلات غير محفوظة. هل تريد الإغلاق وتجاهلها؟',
