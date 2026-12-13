@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/widgets/screen_keys.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
+import '../../app/view_memory.dart';
 import '../../app/theme.dart';
 import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
@@ -67,10 +68,11 @@ class _PL extends ConsumerState<_ProductsList> {
     super.dispose();
   }
 
-  final q = TextEditingController();
+  late final kept = Kept(ref, 'products');
+  late final q = kept.text('q');
   final deb = Debouncer();
   int stamp = 0;
-  bool inactive = false;
+  late bool inactive = kept.get('inactive', false);
 
   void reload() => setState(() => stamp++);
 
@@ -109,6 +111,7 @@ class _PL extends ConsumerState<_ProductsList> {
                 selected: inactive,
                 onSelected: (v) {
                   inactive = v;
+                  kept.set('inactive', v);
                   reload();
                 },
               ),

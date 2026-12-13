@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../core/widgets/screen_keys.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
+import '../../app/view_memory.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
@@ -21,12 +22,13 @@ class InvoicesScreen extends ConsumerStatefulWidget {
 class _S extends ConsumerState<InvoicesScreen> {
   final searchFocus = FocusNode();
 
-  final q = TextEditingController();
-  final from = TextEditingController(text: monthStart()),
-      to = TextEditingController(text: today());
+  late final kept = Kept(ref, 'invoices:${widget.docType}');
+  late final q = kept.text('q');
+  late final from = kept.text('from', monthStart()),
+      to = kept.text('to', today());
   final deb = Debouncer();
   late Future<List<DRow>> f;
-  String kind = 'main'; // main | returns
+  late String kind = kept.get('kind', 'main'); // main | returns
 
   String get type =>
       kind == 'main' ? widget.docType : '${widget.docType}_return';
@@ -239,6 +241,7 @@ class _S extends ConsumerState<InvoicesScreen> {
                 selected: {kind},
                 onSelectionChanged: (v) {
                   kind = v.first;
+                  kept.set('kind', kind);
                   reload();
                 },
               ),

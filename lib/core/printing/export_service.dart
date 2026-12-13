@@ -1,3 +1,4 @@
+import '../permissions/permissions.dart';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -323,7 +324,9 @@ class ExportService {
 
   static Future<void> _auth(TableDoc d, String action) async {
     final a = authorizer;
-    if (a != null) await a(d, action);
+    // not wired means nothing is allowed, never everything
+    if (a == null) throw PermissionDenied('${d.module ?? 'reports'}:export');
+    await a(d, action);
   }
 
   /// Copy of document data to the clipboard (same right as export).

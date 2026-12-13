@@ -41,7 +41,12 @@ void main() {
     await pump(null);
     await copy();
     expect(copied, isEmpty);
+    // nothing wired to check the session: still nothing is copied
     await pump('products');
+    await copy();
+    expect(copied, isEmpty);
+    DataGrid.copyAuthorizer = (_, _) async {};
+    addTearDown(() => DataGrid.copyAuthorizer = null);
     await copy();
     expect(copied, ['77']);
   });

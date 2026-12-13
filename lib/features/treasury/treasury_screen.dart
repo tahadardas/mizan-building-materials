@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/widgets/screen_keys.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
+import '../../app/view_memory.dart';
 import '../../core/permissions/permissions.dart';
 import '../../app/theme.dart';
 import '../../core/fixed.dart';
@@ -60,9 +61,10 @@ class _Movements extends ConsumerStatefulWidget {
 }
 
 class _MS extends ConsumerState<_Movements> {
-  int? box;
-  final from = TextEditingController(text: monthStart()),
-      to = TextEditingController(text: today());
+  late final kept = Kept(ref, 'cash');
+  late int? box = kept.get<int?>('box', null);
+  late final from = kept.text('from', monthStart()),
+      to = kept.text('to', today());
   late Future<(List<DRow>, List<DRow>)> f;
 
   @override
@@ -130,6 +132,7 @@ class _MS extends ConsumerState<_Movements> {
                   child: InkWell(
                     onTap: () {
                       box = b['id'] as int;
+                      kept.set('box', box);
                       reload();
                     },
                     child: Card(
@@ -267,9 +270,10 @@ class _VS extends ConsumerState<_Vouchers> {
     super.dispose();
   }
 
-  final from = TextEditingController(text: monthStart()),
-      to = TextEditingController(text: today()),
-      q = TextEditingController();
+  late final kept = Kept(ref, 'vouchers');
+  late final from = kept.text('from', monthStart()),
+      to = kept.text('to', today()),
+      q = kept.text('q');
   final deb = Debouncer();
   late Future<List<DRow>> f;
 

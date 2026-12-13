@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
+import '../../app/view_memory.dart';
 import '../../app/theme.dart';
 import '../../core/printing/export_service.dart';
 import '../../core/widgets/common.dart';
@@ -17,12 +18,18 @@ class ReportsScreen extends ConsumerStatefulWidget {
 }
 
 class _S extends ConsumerState<ReportsScreen> {
+  late final kept = Kept(ref, 'reports');
   RDef? cur;
-  final from = TextEditingController(text: monthStart()),
-      to = TextEditingController(text: today()),
-      q = TextEditingController();
-  String currency = '';
-  int productId = 0;
+  late final from = kept.text('from', monthStart()),
+      to = kept.text('to', today()),
+      q = kept.text('q');
+  late String currency = kept.get('cur', '');
+  late int productId = kept.get('product', 0);
+
+  /// The shown result with the filters that produced it: print, PDF, Excel
+  /// and copy use this, never the fields as they are edited now.
+  TableDoc? _shown;
+  int _ask = 0;
   List<Opt> products = [const Opt(0, 'كل المواد')];
   RData? data;
   bool busy = false;
@@ -48,6 +55,11 @@ class _S extends ConsumerState<ReportsScreen> {
               ],
             );
         });
+    final last = kept.get<String?>('report', null);
+    final s = ref.read(sessionProvider)!;
+    cur = defs.where((d) => d.id == last && s.can(d.needs)).firstOrNull;
+    if (cur != null)
+      WidgetsBinding.instance.addPostFrameCallback((_) => _run());
   }
 
   Future<void> _run() async {
@@ -58,38 +70,51 @@ class _S extends ConsumerState<ReportsScreen> {
       toast(context, 'ليس لديك صلاحية هذا التقرير', error: true);
       return;
     }
+    final def = cur!;
+    final params = RParams(
+      from: from.text,
+      to: to.text,
+      cur: currency,
+      q: q.text,
+      productId: productId,
+    );
+    kept
+      ..set('report', def.id)
+      ..set('cur', currency)
+      ..set('product', productId);
+    final product = def.filters.contains('product') && productId != 0
+        ? ' - المادة: ${products.where((o) => o.id == productId).firstOrNull?.label ?? ''}'
+        : '';
+    final mine = ++_ask;
+    _shown = null; // nothing to export until the new result is here
     setState(() => busy = true);
     await guard(context, () async {
-      data = await cur!.build(
-        sv,
-        RParams(
-          from: from.text,
-          to: to.text,
-          cur: currency,
-          q: q.text,
-          productId: productId,
-        ),
+      final r = await def.build(sv, params);
+      // a slower, older answer never replaces a newer one
+      if (mine != _ask) return;
+      data = r;
+      _shown = TableDoc(
+        title: def.title,
+        subtitle:
+            'الفترة: ${params.from} → ${params.to}${params.cur.isEmpty ? '' : ' - العملة: ${params.cur}'}$product',
+        info: ['العملة المحاسبية: $base', if (r.note.isNotEmpty) r.note],
+        headers: r.headers,
+        rows: r.rows,
+        totals: r.totals,
+        numeric: r.numeric,
+        landscape: r.headers.length > 6,
+        module: 'reports',
+        needs: {def.needs},
       );
     });
-    if (mounted) setState(() => busy = false);
+    if (mounted && mine == _ask) setState(() => busy = false);
   }
 
-  TableDoc? _doc() {
-    final d = data;
-    if (d == null || cur == null) return null;
-    return TableDoc(
-      title: cur!.title,
-      subtitle:
-          'الفترة: ${from.text} → ${to.text}${currency.isEmpty ? '' : ' - العملة: $currency'}${cur!.filters.contains('product') && productId != 0 ? ' - المادة: ${products.firstWhere((o) => o.id == productId).label}' : ''}',
-      info: ['العملة المحاسبية: $base', if (d.note.isNotEmpty) d.note],
-      headers: d.headers,
-      rows: d.rows,
-      totals: d.totals,
-      numeric: d.numeric,
-      landscape: d.headers.length > 6,
-      module: 'reports',
-      needs: {cur!.needs},
-    );
+  TableDoc? _doc() => _shown;
+
+  void _stale() {
+    _shown = null;
+    deb(_run);
   }
 
   @override
@@ -132,6 +157,7 @@ class _S extends ConsumerState<ReportsScreen> {
                       onTap: () {
                         cur = r;
                         data = null;
+                        _shown = null;
                         setState(() {});
                         _run();
                       },
@@ -162,16 +188,12 @@ class _S extends ConsumerState<ReportsScreen> {
                         if (cur!.filters.contains('range')) ...[
                           SizedBox(
                             width: 180,
-                            child: DateF(
-                              from,
-                              'من',
-                              onChanged: () => deb(_run),
-                            ),
+                            child: DateF(from, 'من', onChanged: _stale),
                           ),
                           gap(),
                           SizedBox(
                             width: 180,
-                            child: DateF(to, 'إلى', onChanged: () => deb(_run)),
+                            child: DateF(to, 'إلى', onChanged: _stale),
                           ),
                           gap(),
                         ],
@@ -214,7 +236,7 @@ class _S extends ConsumerState<ReportsScreen> {
                             width: 240,
                             child: TextField(
                               controller: q,
-                              onChanged: (_) => deb(_run),
+                              onChanged: (_) => _stale(),
                               decoration: const InputDecoration(
                                 hintText: 'بحث / تصفية',
                                 prefixIcon: Icon(Icons.search, size: 20),

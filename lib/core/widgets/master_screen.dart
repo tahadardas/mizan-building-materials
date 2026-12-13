@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
+import '../../app/view_memory.dart';
 import '../database/app_database.dart';
 import '../fixed.dart';
 import 'common.dart';
@@ -62,11 +63,12 @@ class MasterScreen extends ConsumerStatefulWidget {
 }
 
 class _S extends ConsumerState<MasterScreen> {
-  final q = TextEditingController();
+  late final kept = Kept(ref, 'master:${widget.cfg.table}');
+  late final q = kept.text('q');
   final deb = Debouncer();
   final searchFocus = FocusNode();
   int stamp = 0;
-  bool showInactive = false;
+  late bool showInactive = kept.get('inactive', false);
 
   /// SQL (without LIMIT) and arguments of the current search; searching runs
   /// over every record, paging only limits what is shown.
@@ -135,6 +137,7 @@ class _S extends ConsumerState<MasterScreen> {
                 selected: showInactive,
                 onSelected: (v) {
                   showInactive = v;
+                  kept.set('inactive', v);
                   reload();
                 },
               ),

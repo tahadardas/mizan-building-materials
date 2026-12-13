@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
+import '../../app/view_memory.dart';
 import '../../core/accounting/accounting_service.dart';
 import '../../core/accounting/aging.dart';
 import '../../core/fixed.dart';
@@ -195,13 +196,19 @@ class StatementView extends ConsumerStatefulWidget {
 class _SV extends ConsumerState<StatementView> {
   List<Opt> contacts = [];
   int? contact;
-  String cur = 'USD', account = '1200', side = 'all';
+  String cur = 'USD', account = '1200';
+  late final kept = Kept(ref, 'statement');
+  late String side = kept.get('side', 'all');
+
+  /// Summary hides the material lines; the balances are the same.
+  late bool summary = kept.get('summary', false);
+  int _run_ = 0; // only the latest answer is shown
 
   /// For a party with both sides: '1200', '2100' or 'net'.
   String? role;
   bool hasBoth = false;
-  final from = TextEditingController(text: '${DateTime.now().year}-01-01'),
-      to = TextEditingController(text: today());
+  late final from = kept.text('from', '${DateTime.now().year}-01-01'),
+      to = kept.text('to', today());
   List<DRow> rows = [];
   // period totals, and the two sides of a party that is customer AND supplier
   int totD = 0, totC = 0, closing = 0, owesUs = 0, weOwe = 0;
@@ -228,8 +235,9 @@ class _SV extends ConsumerState<StatementView> {
               ),
             )
             .toList();
-    cur = await sv.accounting.baseCurrency();
-    contact = ref.read(statementTargetProvider);
+    cur = kept.get('cur', await sv.accounting.baseCurrency());
+    contact =
+        ref.read(statementTargetProvider) ?? kept.get<int?>('contact', null);
     if (mounted) setState(() => loaded = true);
     if (contact != null) _run();
   }
@@ -238,6 +246,12 @@ class _SV extends ConsumerState<StatementView> {
   /// the account's own point of view: debit = increases what they owe us,
   /// credit = decreases it. Balance > 0: they owe us; < 0: we owe them.
   Future<void> _run() async {
+    final mine = ++_run_;
+    kept
+      ..set('contact', contact)
+      ..set('cur', cur)
+      ..set('side', side)
+      ..set('summary', summary);
     if (contact == null) return;
     final sv = ref.read(servicesProvider);
     final db = sv.db;
@@ -491,7 +505,7 @@ class _SV extends ConsumerState<StatementView> {
       sumC += r['c'] as int;
       if (side == 'd' && (r['d'] as int) == 0) continue;
       if (side == 'c' && (r['c'] as int) == 0) continue;
-      final items = r['items'] as List<DRow>;
+      final items = summary ? const <DRow>[] : r['items'] as List<DRow>;
       if (items.length == 1) {
         out.add({...r, ...items.first, 'run': run});
       } else {
@@ -537,7 +551,7 @@ class _SV extends ConsumerState<StatementView> {
       [await sv.accounting.accountId(code), contact, cur, to.text],
     );
     final receivable = await side_('1200'), payable = -await side_('2100');
-    if (mounted) {
+    if (mounted && mine == _run_) {
       setState(() {
         totD = sumD;
         totC = sumC;
@@ -583,20 +597,17 @@ class _SV extends ConsumerState<StatementView> {
       title: 'كشف حساب: $name',
       subtitle:
           '${account == '1200' ? 'زبون' : 'مورد'} - الرصيد الموجب: عليه لنا - العملة $cur - من ${from.text} إلى ${to.text}',
-      headers: const [
+      headers: [
         'التاريخ',
         'نوع المستند',
         'الرقم',
         'البيان',
-        'المادة',
-        'الكمية',
-        'سعر الوحدة',
-        'قيمة المادة',
+        if (!summary) ...['المادة', 'الكمية', 'سعر الوحدة', 'قيمة المادة'],
         'مدين',
         'دائن',
         'الرصيد',
       ],
-      numeric: const {5, 6, 7, 8, 9, 10},
+      numeric: summary ? const {4, 5, 6} : const {5, 6, 7, 8, 9, 10},
       footer: [
         'مجموع المدين: ${m(totD)} | مجموع الدائن: ${m(totC)} | الرصيد: ${_balanceText(closing)}',
         if (owesUs != 0 && weOwe != 0)
@@ -611,10 +622,12 @@ class _SV extends ConsumerState<StatementView> {
             _t(r),
             '${r['docno']}',
             '${r['description'] ?? ''}',
-            '${r['item'] ?? ''}',
-            '${r['qty'] ?? ''}',
-            mm(r['price']),
-            mm(r['line']),
+            if (!summary) ...[
+              '${r['item'] ?? ''}',
+              '${r['qty'] ?? ''}',
+              mm(r['price']),
+              mm(r['line']),
+            ],
             mm(r['d']),
             mm(r['c']),
             mm(r['run']),
@@ -725,6 +738,18 @@ class _SV extends ConsumerState<StatementView> {
                 ),
               ),
             SizedBox(
+              width: 120,
+              child: DD(
+                label: 'العرض',
+                options: const [Opt('full', 'تفصيلي'), Opt('short', 'مختصر')],
+                value: summary ? 'short' : 'full',
+                onChanged: (v) {
+                  summary = v == 'short';
+                  _run();
+                },
+              ),
+            ),
+            SizedBox(
               width: 170,
               child: DD(
                 label: 'الحركات',
@@ -829,11 +854,11 @@ class _SV extends ConsumerState<StatementView> {
               Col('نوع المستند', 'kind', flex: 2, fmt: _t),
               const Col('الرقم', 'docno'),
               const Col('البيان', 'description', flex: 3),
-              const Col('المادة', 'item', flex: 2),
-              const Col('الكمية', 'qty'),
-              for (final (title, key) in const [
-                ('سعر الوحدة', 'price'),
-                ('قيمة المادة', 'line'),
+              if (!summary) const Col('المادة', 'item', flex: 2),
+              if (!summary) const Col('الكمية', 'qty'),
+              for (final (title, key) in [
+                if (!summary) ('سعر الوحدة', 'price'),
+                if (!summary) ('قيمة المادة', 'line'),
                 ('مدين', 'd'),
                 ('دائن', 'c'),
                 ('الرصيد', 'run'),

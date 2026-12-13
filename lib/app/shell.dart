@@ -58,7 +58,7 @@ class Shell extends ConsumerWidget {
       Sec.treasury: Cmd.treasury,
     };
     // a shortcut reaches no further than the sidebar does
-    void go(int sec, [int tab = 0]) {
+    void go(int sec, [int tab = -1]) {
       final need = items[sec].$3;
       if (need == null || s.can(need)) {
         ref.read(navProvider.notifier).go(sec, tab);

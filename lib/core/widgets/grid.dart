@@ -1,3 +1,4 @@
+import '../permissions/permissions.dart';
 import 'commands.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -268,7 +269,11 @@ class _DataGridState extends State<DataGrid> {
       return;
     }
     try {
-      await DataGrid.copyAuthorizer?.call(widget.copyModule, widget.copyNeeds);
+      final check = DataGrid.copyAuthorizer;
+      if (check == null && widget.copyModule != null) {
+        throw PermissionDenied('${widget.copyModule}:export');
+      }
+      await check?.call(widget.copyModule, widget.copyNeeds);
     } catch (e) {
       if (mounted) toast(context, '$e', error: true);
       return;

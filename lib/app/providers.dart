@@ -44,7 +44,9 @@ typedef NavState = ({int section, int tab, int nonce});
 class NavNotifier extends Notifier<NavState> {
   @override
   NavState build() => (section: 0, tab: 0, nonce: 0);
-  void go(int section, [int tab = 0]) =>
+
+  /// Without a [tab] the section reopens on the one it was left on.
+  void go(int section, [int tab = -1]) =>
       state = (section: section, tab: tab, nonce: state.nonce + 1);
 }
 
