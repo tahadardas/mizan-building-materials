@@ -65,7 +65,12 @@ class _S extends ConsumerState<TabsPage> with TickerProviderStateMixin {
           child: TabBarView(
             controller: _c,
             physics: const NeverScrollableScrollPhysics(),
-            children: [for (final t in widget.tabs) t.$2],
+            // the view clips at its edge: the room for a filter's floating
+            // label has to be inside each page
+            children: [
+              for (final t in widget.tabs)
+                Padding(padding: const EdgeInsets.only(top: 10), child: t.$2),
+            ],
           ),
         ),
       ],

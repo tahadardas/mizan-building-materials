@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import '../permissions/permissions.dart';
 import 'commands.dart';
 import 'package:flutter/material.dart';
@@ -165,7 +166,8 @@ class _DataGridState extends State<DataGrid> {
   Widget _cell(Col c, DRow r, {bool head = false, bool bold = false}) {
     final t = head ? c.title : c.text(r);
     final style = TextStyle(
-      fontSize: 13,
+      fontSize: head ? 12 : 13,
+      height: head ? 1.25 : null,
       fontWeight: head || bold ? FontWeight.w700 : FontWeight.w400,
       color: head
           ? Colors.white
@@ -178,10 +180,18 @@ class _DataGridState extends State<DataGrid> {
       head || c.numeric ? t : bidi(t),
       style: style,
       overflow: TextOverflow.ellipsis,
-      maxLines: 1,
+      // a long heading wraps instead of losing its end
+      maxLines: head ? 2 : 1,
+      textAlign: head && c.numeric ? TextAlign.end : null,
     );
-    if (c.numeric && !head)
-      w = Directionality(textDirection: TextDirection.ltr, child: w);
+    if (c.numeric && !head) {
+      // part of an amount is a wrong amount: it shrinks rather than losing
+      // digits
+      w = Directionality(
+        textDirection: TextDirection.ltr,
+        child: FittedBox(fit: BoxFit.scaleDown, child: w),
+      );
+    }
     final align = c.numeric
         ? AlignmentDirectional.centerEnd
         : AlignmentDirectional.centerStart;
@@ -339,7 +349,8 @@ class _DataGridState extends State<DataGrid> {
   /// Columns keep a readable width; a narrower window scrolls sideways.
   double get _minWidth => widget.cols.fold(
     0,
-    (a, c) => a + (c.width ?? (c.numeric ? 90.0 : 80.0 * c.flex)),
+    (a, c) =>
+        a + (c.width ?? (c.numeric ? 84.0 : math.max(70.0, 36.0 * c.flex))),
   );
 
   @override
@@ -356,7 +367,7 @@ class _DataGridState extends State<DataGrid> {
               children: [
                 Container(
                   color: C.primary,
-                  height: 38,
+                  height: 44,
                   child: Row(
                     children: [
                       for (final c in widget.cols)

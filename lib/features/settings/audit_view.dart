@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../app/theme.dart';
+import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 
@@ -33,6 +34,9 @@ const _entities = {
   'custody': 'عهدة',
   'exchange_rates': 'أسعار الصرف',
   'invoices': 'فاتورة',
+  'equipment_expense': 'مصروف آلية',
+  'equipment_hours': 'ساعات تشغيل',
+  'stock_count': 'جرد',
   'invoice': 'فاتورة',
   'vouchers': 'سند',
   'voucher': 'سند',
@@ -66,12 +70,47 @@ const _keys = {
   'currency_code': 'العملة',
   'amount': 'المبلغ',
   'notes': 'ملاحظات',
+  'type': 'النوع',
+  'no': 'الرقم',
+  'net': 'الصافي',
+  'diff': 'الفرق',
+  'draft': 'مسودة',
+  'items': 'عدد البنود',
+  'employee': 'رقم العامل',
+  'ot': 'ساعات إضافية',
+  'late': 'ساعات تأخير',
+  'short': 'ساعات ناقصة',
+  'note': 'ملاحظة',
+  'ref': 'المرجع',
+  'acknowledged_open': 'أُقرّ بوجود بنود مفتوحة',
+  'neg_products': 'مواد بالسالب',
+  'unbilled_receipts': 'استلامات غير مفوترة',
 };
 
-String _val(Object? v) {
+/// Stored integers are fixed-point; these say which scale each one has.
+const _money = {'amount', 'total', 'net', 'diff', 'wage'};
+const _hours = {'ot', 'late', 'short'};
+
+const _words = {
+  'full': 'يوم كامل',
+  'half': 'نصف يوم',
+  'absent': 'غائب',
+  'inbound': 'من المقلع إلى المركز',
+  'outbound': 'من المركز إلى الزبون',
+};
+
+String _val(String key, Object? v) {
   if (v == true) return 'نعم';
   if (v == false) return 'لا';
   if (v == null) return '—';
+  if (v is int) {
+    if (_money.contains(key)) return Fx.money(v);
+    if (_hours.contains(key)) return Fx.qty(v);
+    if (key == 'rate') return Fx.fmt(v, Fx.rScale, trim: true);
+  }
+  if (key == 'type') return typeLabel('$v');
+  if (key == 'status') return _words['$v'] ?? statusLabel('$v');
+  if (key == 'kind') return _words['$v'] ?? typeLabel('$v');
   return '$v';
 }
 
@@ -84,7 +123,7 @@ String humanize(String? raw) {
       return [
         for (final e in j.entries)
           if (e.value != null && '${e.value}'.isNotEmpty)
-            '${_keys[e.key] ?? e.key}: ${_val(e.value)}',
+            '${_keys[e.key] ?? e.key}: ${_val('${e.key}', e.value)}',
       ].join('  •  ');
     }
   } catch (_) {}

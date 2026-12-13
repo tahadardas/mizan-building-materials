@@ -251,6 +251,7 @@ class _S extends ConsumerState<InvoicesScreen> {
           Expanded(
             child: AsyncBox<List<DRow>>(
               future: f,
+              onRetry: reload,
               builder: (_, rows) => DataGrid(
                 copyModule: module,
                 cols: [
@@ -274,6 +275,11 @@ class _S extends ConsumerState<InvoicesScreen> {
                   const Col('الحالة', 'status', type: CT.status),
                 ],
                 rows: rows,
+                empty: q.text.trim().isNotEmpty
+                    ? 'لا نتائج لـ «${q.text.trim()}» في هذه المدة'
+                    : kind == 'returns'
+                    ? 'لا مرتجعات في هذه المدة. لإنشاء مرتجع افتح الفاتورة الأصلية واختر «مرتجع»'
+                    : 'لا فواتير بين ${from.text} و ${to.text}. وسّع المدة أو أضف فاتورة (Ctrl+N)',
                 onOpen: _view,
                 menu: [
                   MenuAct('عرض / طباعة', _view, icon: Icons.visibility),

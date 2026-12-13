@@ -432,7 +432,7 @@ class _SS extends ConsumerState<_System> {
     final sv = ref.read(servicesProvider);
     final out = <String>[];
     for (final r in await sv.integrity.run()) {
-      out.add('${r.ok ? '✓' : '✗'} ${r.title}');
+      out.add('${r.ok ? 'سليم' : 'خلل'}: ${r.title}');
       for (final d in r.details) {
         out.add('    • $d');
       }
@@ -536,7 +536,7 @@ class _SS extends ConsumerState<_System> {
                     Text(
                       c,
                       style: TextStyle(
-                        color: c.startsWith('✓') ? C.success : C.danger,
+                        color: c.startsWith('سليم') ? C.success : C.danger,
                         fontWeight: FontWeight.w600,
                       ),
                     ),

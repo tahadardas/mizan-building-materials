@@ -129,7 +129,7 @@ class _S extends ConsumerState<ReportsScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SizedBox(
-          width: 250,
+          width: 210,
           child: Card(
             child: ListView(
               padding: const EdgeInsets.all(6),
@@ -288,7 +288,7 @@ class _S extends ConsumerState<ReportsScreen> {
                                   Col(
                                     d.headers[i],
                                     '$i',
-                                    flex: d.numeric.contains(i) ? 1 : 2,
+                                    flex: d.numeric.contains(i) ? 2 : 3,
                                     type: d.numeric.contains(i)
                                         ? CT.int_
                                         : CT.text,

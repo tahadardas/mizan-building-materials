@@ -100,6 +100,7 @@ class _S extends ConsumerState<MasterScreen> {
   Future<void> _edit(DRow? r) async {
     final ok = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (_) => _MasterForm(widget.cfg, r),
     );
     if (ok == true) reload();
@@ -160,6 +161,9 @@ class _S extends ConsumerState<MasterScreen> {
                 copyModule: c.module,
                 cols: c.cols,
                 rows: rows,
+                empty: q.text.trim().isNotEmpty
+                    ? 'لا نتائج لـ «${q.text.trim()}»'
+                    : 'لا سجلات بعد. أضف أول سجل بالزر أعلاه (Ctrl+N)',
                 onOpen: s.can('${c.module}:edit') ? _edit : null,
                 menu: [
                   if (s.can('${c.module}:edit'))
@@ -202,7 +206,47 @@ class _FS extends ConsumerState<_MasterForm> {
   final ctl = <String, TextEditingController>{};
   final vals = <String, Object?>{};
   final opts = <String, List<Opt>>{};
+  final nodes = <String, FocusNode>{};
+
+  /// Field key to the message shown under it.
+  final errors = <String, String>{};
+  Map<String, String> _typed = const {};
+  Map<String, Object?> _chosen = const {};
   bool loading = true, busy = false;
+
+  bool get _dirty =>
+      !loading &&
+      (ctl.entries.any((e) => e.value.text != _typed[e.key]) ||
+          vals.entries.any((e) => e.value != _chosen[e.key]));
+
+  bool _typedField(String key) => widget.cfg.fields.any(
+    (f) =>
+        f.key == key &&
+        const [FT.text, FT.money, FT.qty, FT.int_].contains(f.type),
+  );
+
+  Future<void> _close() async {
+    if (busy) return;
+    if (_dirty &&
+        !await confirm(
+          context,
+          'توجد تعديلات غير محفوظة. هل تريد الإغلاق وتجاهلها؟',
+        )) {
+      return;
+    }
+    if (mounted) Navigator.pop(context, false);
+  }
+
+  @override
+  void dispose() {
+    for (final c in ctl.values) {
+      c.dispose();
+    }
+    for (final n in nodes.values) {
+      n.dispose();
+    }
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -239,7 +283,10 @@ class _FS extends ConsumerState<_MasterForm> {
         };
       }
       ctl[f.key] = TextEditingController(text: t);
+      nodes[f.key] = FocusNode();
     }
+    _typed = {for (final e in ctl.entries) e.key: e.value.text};
+    _chosen = Map.of(vals);
     if (mounted) setState(() => loading = false);
   }
 
@@ -248,6 +295,7 @@ class _FS extends ConsumerState<_MasterForm> {
     final sv = ref.read(servicesProvider);
     final out = <String, Object?>{};
     final editing = widget.row != null;
+    final bad = <String, String>{};
     for (final f in widget.cfg.fields) {
       if (editing && f.lockOnEdit) continue;
       final t = ctl[f.key]!.text.trim();
@@ -270,15 +318,28 @@ class _FS extends ConsumerState<_MasterForm> {
       if (f.required &&
           (out[f.key] == null ||
               (out[f.key] is String && (out[f.key] as String).isEmpty))) {
-        toast(context, 'الحقل مطلوب: ${f.label}', error: true);
-        return;
-      }
-      if ((f.type == FT.money || f.type == FT.qty || f.type == FT.int_) &&
+        bad[f.key] = 'أدخل ${f.label}';
+      } else if ((f.type == FT.money ||
+              f.type == FT.qty ||
+              f.type == FT.int_) &&
           t.isNotEmpty &&
           out[f.key] == null) {
-        toast(context, 'قيمة غير صحيحة: ${f.label}', error: true);
-        return;
+        bad[f.key] = 'اكتب رقماً صحيحاً، مثل 1250.5';
       }
+    }
+    setState(
+      () => errors
+        ..clear()
+        ..addAll(bad),
+    );
+    if (bad.isNotEmpty) {
+      final first = bad.keys.first;
+      nodes[first]?.requestFocus();
+      // a list or date field shows no message of its own
+      if (!nodes.containsKey(first) || !_typedField(first)) {
+        toast(context, bad[first]!, error: true);
+      }
+      return;
     }
     setState(() => busy = true);
     final c = widget.cfg;
@@ -299,59 +360,68 @@ class _FS extends ConsumerState<_MasterForm> {
     return KeyScope(
       bindings: {
         once(LogicalKeyboardKey.keyS, control: true): _save,
-        once(LogicalKeyboardKey.escape): () => Navigator.pop(context),
+        once(LogicalKeyboardKey.escape): _close,
       },
-      child: Dialog(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560, maxHeight: 640),
-          child: loading
-              ? const SizedBox(
-                  height: 160,
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              : Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        widget.row == null
-                            ? 'إضافة ${c.title}'
-                            : 'تعديل ${c.title}',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          color: C.primary,
-                        ),
-                      ),
-                      gap(14),
-                      Flexible(
-                        child: SingleChildScrollView(
-                          child: Column(
-                            children: [
-                              for (final f in c.fields) ...[_field(f), gap(10)],
-                            ],
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped) _close();
+        },
+        child: Dialog(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560, maxHeight: 640),
+            child: loading
+                ? const SizedBox(
+                    height: 160,
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                : Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          widget.row == null
+                              ? 'إضافة ${c.title}'
+                              : 'تعديل ${c.title}',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: C.primary,
                           ),
                         ),
-                      ),
-                      gap(8),
-                      Row(
-                        children: [
-                          FilledButton(
-                            onPressed: busy ? null : _save,
-                            child: const Text('حفظ (Ctrl+S)'),
+                        gap(14),
+                        Flexible(
+                          child: SingleChildScrollView(
+                            child: Column(
+                              children: [
+                                for (final f in c.fields) ...[
+                                  _field(f),
+                                  gap(10),
+                                ],
+                              ],
+                            ),
                           ),
-                          gap(),
-                          OutlinedButton(
-                            onPressed: () => Navigator.pop(context),
-                            child: const Text('إغلاق'),
-                          ),
-                        ],
-                      ),
-                    ],
+                        ),
+                        gap(8),
+                        Row(
+                          children: [
+                            FilledButton(
+                              onPressed: busy ? null : _save,
+                              child: const Text('حفظ (Ctrl+S)'),
+                            ),
+                            gap(),
+                            OutlinedButton(
+                              onPressed: _close,
+                              child: const Text('إغلاق'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+          ),
         ),
       ),
     );
@@ -359,6 +429,7 @@ class _FS extends ConsumerState<_MasterForm> {
 
   Widget _field(FieldSpec f) {
     final locked = widget.row != null && f.lockOnEdit;
+    final label = f.required ? '${f.label} (مطلوب)' : f.label;
     switch (f.type) {
       case FT.bool_:
         return SwitchListTile(
@@ -371,7 +442,7 @@ class _FS extends ConsumerState<_MasterForm> {
         return IgnorePointer(
           ignoring: locked,
           child: DD(
-            label: f.label,
+            label: label,
             options: opts[f.key] ?? [],
             value: vals[f.key],
             allowNone: !f.required,
@@ -379,15 +450,28 @@ class _FS extends ConsumerState<_MasterForm> {
           ),
         );
       case FT.date:
-        return DateF(ctl[f.key]!, f.label);
+        return DateF(ctl[f.key]!, label);
       case FT.multiline:
-        return TF(ctl[f.key]!, f.label, lines: 3);
+        return TF(ctl[f.key]!, label, lines: 3);
       case FT.money:
       case FT.qty:
       case FT.int_:
-        return TF(ctl[f.key]!, f.label, num: true, readOnly: locked);
+        return TF(
+          ctl[f.key]!,
+          label,
+          num: true,
+          readOnly: locked,
+          focusNode: nodes[f.key],
+          error: errors[f.key],
+        );
       default:
-        return TF(ctl[f.key]!, f.label, readOnly: locked);
+        return TF(
+          ctl[f.key]!,
+          label,
+          readOnly: locked,
+          focusNode: nodes[f.key],
+          error: errors[f.key],
+        );
     }
   }
 }

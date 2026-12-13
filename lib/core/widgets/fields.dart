@@ -514,7 +514,13 @@ class _PickerState extends State<Picker> with AutomaticKeepAliveClientMixin {
 }
 
 class AsyncBox<T> extends StatelessWidget {
-  const AsyncBox({super.key, required this.future, required this.builder});
+  const AsyncBox({
+    super.key,
+    required this.future,
+    required this.builder,
+    this.onRetry,
+  });
+  final VoidCallback? onRetry;
   final Future<T> future;
   final Widget Function(BuildContext, T) builder;
 
@@ -524,9 +530,27 @@ class AsyncBox<T> extends StatelessWidget {
     builder: (c, s) {
       if (s.hasError)
         return Center(
-          child: Text(
-            'تعذر التحميل: ${s.error}',
-            style: const TextStyle(color: C.danger),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'تعذر التحميل. ${s.error}',
+                style: const TextStyle(color: C.danger),
+                textAlign: TextAlign.center,
+              ),
+              gap(),
+              if (onRetry == null)
+                const Text(
+                  'انتقل إلى قسم آخر ثم عد للمحاولة من جديد',
+                  style: TextStyle(color: C.muted),
+                )
+              else
+                OutlinedButton.icon(
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('إعادة المحاولة'),
+                ),
+            ],
           ),
         );
       if (!s.hasData)

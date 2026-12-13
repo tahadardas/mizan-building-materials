@@ -106,7 +106,11 @@ class DashboardScreen extends ConsumerWidget {
                         style: const TextStyle(color: C.muted, fontSize: 12),
                       ),
                       Directionality(
-                        textDirection: TextDirection.ltr,
+                        // numbers read left to right; a phrase like
+                        // '0 من 3' keeps the Arabic order
+                        textDirection: value.contains(' من ')
+                            ? TextDirection.rtl
+                            : TextDirection.ltr,
                         child: Align(
                           alignment: AlignmentDirectional.centerStart,
                           child: Text(

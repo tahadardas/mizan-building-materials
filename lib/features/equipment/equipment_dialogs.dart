@@ -202,13 +202,7 @@ Future<bool> showTripDialog(BuildContext context, {int? editId}) async {
         children: [
           Expanded(child: TF(count, 'عدد النقلات', num: true)),
           gap(),
-          Expanded(
-            child: TF(
-              qty,
-              'الكمية الفعلية (بوحدة المخزون الأساسية)',
-              num: true,
-            ),
-          ),
+          Expanded(child: TF(qty, 'الكمية (وحدة المخزون)', num: true)),
         ],
       ),
       Row(

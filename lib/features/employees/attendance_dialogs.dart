@@ -247,10 +247,12 @@ class _S extends ConsumerState<AttendanceSheet> {
                 style: TextStyle(color: C.muted, fontSize: 12),
               ),
             ),
-            OutlinedButton(
-              onPressed: () => Navigator.maybePop(context),
-              child: const Text('إغلاق'),
-            ),
+            // as a tab of the workers section there is nothing to close
+            if (ModalRoute.of(context) is DialogRoute)
+              OutlinedButton(
+                onPressed: () => Navigator.maybePop(context),
+                child: const Text('إغلاق'),
+              ),
           ],
         ),
       ],

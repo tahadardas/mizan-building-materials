@@ -209,6 +209,8 @@ class Shell extends ConsumerWidget {
               ),
               Expanded(
                 child: Row(
+                  // a short screen starts at the top, never floats centred
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     SizedBox(
                       width: folded ? 56 : 180,

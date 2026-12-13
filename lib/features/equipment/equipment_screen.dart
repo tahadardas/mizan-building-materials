@@ -249,6 +249,7 @@ class _LS extends ConsumerState<_List> {
             stamp: stamp,
             builder: (_, rows) => DataGrid(
               copyModule: 'equipment',
+              empty: 'لا سجلات بعد. أضف أول سجل بالزر أعلاه',
               onOpen: (r) async {
                 final k = switch ((widget.key as ValueKey?)?.value) {
                   'trips' => 'trip',

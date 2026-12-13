@@ -1751,7 +1751,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                               gap(),
                               SizedBox(
                                 width: 130,
-                                child: TF(suppRef, 'رقم وصل المورد'),
+                                child: TF(suppRef, 'رقم الوصل'),
                               ),
                             ],
                           ],

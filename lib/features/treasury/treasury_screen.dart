@@ -415,6 +415,8 @@ class _VS extends ConsumerState<_Vouchers> {
               future: f,
               builder: (_, rows) => DataGrid(
                 copyModule: 'treasury',
+                empty:
+                    'لا سندات مطابقة بين ${from.text} و ${to.text}. وسّع المدة أو أضف سنداً من تبويب «الصناديق والحركة»',
                 cols: [
                   Col('الرقم', 'number', fmt: docNo),
                   Col(

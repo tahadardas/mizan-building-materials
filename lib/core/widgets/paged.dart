@@ -92,7 +92,11 @@ class _PagedBoxState extends State<PagedBox> {
               if (page > 0) _go(page - 1);
             },
           },
-          child: AsyncBox<List<DRow>>(future: f, builder: widget.builder),
+          child: AsyncBox<List<DRow>>(
+            future: f,
+            builder: widget.builder,
+            onRetry: () => _go(page),
+          ),
         ),
       ),
       if (page > 0 || more)

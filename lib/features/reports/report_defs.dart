@@ -989,7 +989,7 @@ final reportDefs2 = <RDef>[
         numeric: {2, 3, 4, 5, 6, 7},
         totals: [
           '',
-          cd == cc ? 'الإجمالي (متوازن ✓)' : 'الإجمالي (غير متوازن!)',
+          cd == cc ? 'الإجمالي (متوازن)' : 'الإجمالي (غير متوازن!)',
           _m(sum('opening_debit')),
           _m(sum('opening_credit')),
           _m(sum('debit')),
