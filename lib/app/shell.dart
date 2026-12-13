@@ -96,9 +96,16 @@ class Shell extends ConsumerWidget {
         ('${Cmd.receipt.hint}', Icons.south_west, receipt),
       if (s.can('treasury.payment'))
         ('${Cmd.payment.hint}', Icons.north_east, payment),
-      ('دوام', Icons.fact_check_outlined, () => showAttendanceDialog(context)),
-      ('نقلة', Icons.local_shipping, () => showTripDialog(context)),
-      ('تأجير تركس', Icons.construction, () => showRentalDialog(context)),
+      if (s.can('attendance.manage'))
+        (
+          'دوام',
+          Icons.fact_check_outlined,
+          () => showAttendanceDialog(context),
+        ),
+      if (s.can('equipment.trips'))
+        ('نقلة', Icons.local_shipping, () => showTripDialog(context)),
+      if (s.can('equipment.rentals'))
+        ('تأجير تركس', Icons.construction, () => showRentalDialog(context)),
     ];
 
     return CallbackShortcuts(

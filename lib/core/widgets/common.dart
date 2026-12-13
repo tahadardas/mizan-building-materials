@@ -77,12 +77,17 @@ void toast(BuildContext c, String msg, {bool error = false}) {
   });
 }
 
+/// Screens and dialogs with an action under way.
+final _running = <BuildContext>{};
+
 /// Runs [fn] and shows Arabic success/failure message. Returns true on success.
+/// A second press from the same place while [fn] is working does nothing.
 Future<bool> guard(
   BuildContext c,
   Future<void> Function() fn, {
   String? ok,
 }) async {
+  if (!_running.add(c)) return false;
   try {
     // never act on a screen that shows a name nobody actually chose
     final pending = Picker.unresolved(c);
@@ -95,6 +100,8 @@ Future<bool> guard(
   } catch (e) {
     if (c.mounted)
       toast(c, e is Exception || e is Error ? _clean(e) : '$e', error: true);
+  } finally {
+    _running.remove(c);
   }
   return false;
 }
