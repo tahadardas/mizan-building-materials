@@ -27,7 +27,11 @@ class TableDoc {
     this.module,
     this.needs = const {},
     this.types = const {},
+    this.strong = const {},
   });
+
+  /// Rows that are a previous balance or a total: printed bold and shaded.
+  final Set<int> strong;
 
   /// Columns whose kind the heading does not already say.
   final Map<int, ColType> types;
@@ -219,9 +223,11 @@ Future<Uint8List> _buildPdf((Uint8List, TableDoc) a) async {
             for (var i = 0; i < d.rows.length; i++)
               pw.TableRow(
                 decoration: pw.BoxDecoration(
-                  color: i.isOdd ? PdfColors.grey100 : PdfColors.white,
+                  color: d.strong.contains(i)
+                      ? PdfColors.grey300
+                      : (i.isOdd ? PdfColors.grey100 : PdfColors.white),
                 ),
-                children: rowCells(d.rows[i]),
+                children: rowCells(d.rows[i], bold: d.strong.contains(i)),
               ),
             if (d.totals != null)
               pw.TableRow(

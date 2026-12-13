@@ -203,6 +203,9 @@ class _SV extends ConsumerState<StatementView> {
   /// Summary hides the material lines; the balances are the same.
   late bool summary = kept.get('summary', false);
   late bool showAging = kept.get('aging', false);
+
+  /// Off: a movement and its cancellation add to nothing and are left out.
+  late bool showUndone = kept.get('undone', false);
   int _run_ = 0; // only the latest answer is shown
 
   /// For a party with both sides: '1200', '2100' or 'net'.
@@ -253,7 +256,8 @@ class _SV extends ConsumerState<StatementView> {
       ..set('cur', cur)
       ..set('side', side)
       ..set('summary', summary)
-      ..set('aging', showAging);
+      ..set('aging', showAging)
+      ..set('undone', showUndone);
     if (contact == null) return;
     final sv = ref.read(servicesProvider);
     final db = sv.db;
@@ -335,8 +339,15 @@ class _SV extends ConsumerState<StatementView> {
       });
     }
 
+    // documents whose cancellation also falls in the period: the pair adds to
+    // nothing, so neither line is worth reading
+    final undone = {
+      for (final e in entries)
+        if (e['kind'] == 'reversal') '${e['st']}:${e['sid']}',
+    };
     final session = sv.session!;
     for (final e in entries) {
+      if (!showUndone && undone.contains('${e['st']}:${e['sid']}')) continue;
       final st = e['st'] as String;
       final ref = '$st:${e['sid']}';
       final undo = e['kind'] == 'reversal';
@@ -616,8 +627,10 @@ class _SV extends ConsumerState<StatementView> {
     return TableDoc(
       needs: const {'contacts:view'},
       title: 'كشف حساب: $name',
-      subtitle:
-          '${account == '1200' ? 'زبون' : 'مورد'} - العملة $cur - من ${from.text} إلى ${to.text}',
+      subtitle: [
+        ref.read(centerNameProvider) ?? '',
+        '${account == '1200' ? 'زبون' : 'مورد'} - العملة $cur - من ${from.text} إلى ${to.text}',
+      ].where((x) => x.isNotEmpty).join(' • '),
       headers: _heads,
       numeric: const {3, 4, 5},
       totals: _cells(_sum),
@@ -707,6 +720,13 @@ class _SV extends ConsumerState<StatementView> {
                   onChanged: (v) => set(() => side = v as String),
                 ),
                 gap(),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('إظهار الحركات الملغاة'),
+                  subtitle: const Text('القيد الملغى وقيد عكسه'),
+                  value: showUndone,
+                  onChanged: (v) => set(() => showUndone = v == true),
+                ),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('إظهار أعمار الدين'),
@@ -851,6 +871,7 @@ class _SV extends ConsumerState<StatementView> {
         gap(),
         Expanded(
           child: DataGrid(
+            ruled: true,
             copyModule: 'contacts',
             rowColor: (r) => r['ref'] == '' ? C.stripe : null,
             onOpen: (r) async {

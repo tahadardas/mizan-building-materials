@@ -23,6 +23,10 @@ class RData {
     this.totals,
     this.note = '',
     this.refs,
+    this.lead = const [],
+    this.subtotals = const [],
+    this.strong = const {},
+    this.noteInRows = false,
   });
   final List<String> headers;
   final List<List<String>> rows;
@@ -32,6 +36,29 @@ class RData {
 
   /// Optional per-row document reference (`kind:id`) opened on double click.
   final List<String?>? refs;
+
+  /// Previous-balance rows shown above [rows], and the total rows below them
+  /// (one per currency). Neither is a movement.
+  final List<List<String>> lead, subtotals;
+
+  /// Rows of [rows] that open or close a group, set apart like the above.
+  final Set<int> strong;
+
+  /// The note only repeats what [lead] and [subtotals] already show.
+  final bool noteInRows;
+}
+
+/// A total line: [cells] by column, everything else empty.
+List<String> _line(int width, Map<int, String> cells) => [
+  for (var i = 0; i < width; i++) cells[i] ?? '',
+];
+
+/// Adds [values] into the running sums of [cur].
+void _add(Map<String, List<int>> sums, String cur, List<int> values) {
+  final t = sums.putIfAbsent(cur, () => List.filled(values.length, 0));
+  for (var i = 0; i < values.length; i++) {
+    t[i] += values[i];
+  }
 }
 
 typedef RBuild = Future<RData> Function(Services sv, RParams p);
@@ -149,7 +176,24 @@ Future<RData> _salesByPeriod(
       return c != 0 ? c : pa[1].compareTo(pb[1]);
     });
   final base = await sv.accounting.baseCurrency();
+  final sums = <String, List<int>>{};
+  for (final k in keys) {
+    final m = agg[k]!;
+    _add(sums, k.split('|')[1], [m['n']!, m['t']!, m['p']!, m['r']!, m['b']!]);
+  }
   return RData(
+    subtotals: [
+      for (final e in sums.entries)
+        _line(7, {
+          0: 'المجموع',
+          1: e.key,
+          2: '${e.value[0]}',
+          3: _m(e.value[1], e.key),
+          4: _m(e.value[2], e.key),
+          5: _m(e.value[3], e.key),
+          6: _m(e.value[4]),
+        }),
+    ],
     [
       'الفترة',
       'العملة',
@@ -236,7 +280,20 @@ Future<RData> _byItem(
         'base': agg[k]!['b'],
       },
   ];
+  final sums = <String, List<int>>{};
+  for (final r in rows) {
+    _add(sums, r['cur'] as String, [r['amt'] as int, r['base'] as int]);
+  }
   return RData(
+    subtotals: [
+      for (final e in sums.entries)
+        _line(5, {
+          0: 'المجموع',
+          1: e.key,
+          3: _m(e.value[0], e.key),
+          4: _m(e.value[1]),
+        }),
+    ],
     [
       nameHeader,
       'العملة',
@@ -256,7 +313,7 @@ Future<RData> _byItem(
     ],
     numeric: {2, 3, 4},
     totals: [
-      'الإجمالي',
+      'المجموع',
       '',
       '',
       '',
@@ -275,20 +332,36 @@ Future<RData> _partyBalances(
     "SELECT c.name,l.currency_code cur,SUM(l.debit_orig-l.credit_orig) b FROM journal_lines l JOIN accounts a ON a.id=l.account_id JOIN contacts c ON c.id=l.contact_id JOIN journal_entries e ON e.id=l.entry_id WHERE a.code=? AND e.date<=? AND c.name LIKE ?${_cur(p, 'l.currency_code')} GROUP BY c.id,cur HAVING b<>0 ORDER BY c.name",
     [acct, p.to, _like(p)],
   );
+  final sums = <String, List<int>>{};
+  for (final r in rows) {
+    final v = r['b'] as int;
+    _add(sums, '${r['cur']}', [v > 0 ? v : 0, v < 0 ? -v : 0]);
+  }
   return RData(
-    [recv ? 'الزبون' : 'المورد', 'العملة', 'الرصيد'],
+    [recv ? 'الزبون' : 'المورد', 'العملة', 'مدين', 'دائن'],
     [
       for (final r in rows)
-        [
-          '${r['name']}',
-          '${r['cur']}',
-          _m(((r['b'] as int) * (recv ? 1 : -1)), r['cur']),
-        ],
+        ['${r['name']}', '${r['cur']}', ..._sides(r['b'] as int, r['cur'])],
     ],
-    numeric: {2},
-    note: 'الأرصدة بالعملة الأصلية لكل طرف حتى ${p.to}',
+    numeric: {2, 3},
+    subtotals: [
+      for (final e in sums.entries)
+        _line(4, {
+          0: 'المجموع',
+          1: e.key,
+          2: _m(e.value[0], e.key),
+          3: _m(e.value[1], e.key),
+        }),
+    ],
+    note: 'مدين: عليه لنا • دائن: له علينا • الأرصدة بعملتها حتى ${p.to}',
   );
 }
+
+/// A ledger balance on its debit or credit side.
+List<String> _sides(int v, Object? cur) => [
+  v > 0 ? _m(v, cur) : '',
+  v < 0 ? _m(-v, cur) : '',
+];
 
 /// Line detail from the same accounting-signed documents as the grouped
 /// reports: discounts, returns (negative) and later cancellations (on the date
@@ -352,7 +425,29 @@ Future<RData> _salesItems(
     ]);
   }
   final one = curs.length == 1;
+  final sums = <String, List<int>>{};
+  if (!one) {
+    for (final l in lines) {
+      final sg = l.v['sign'] as int;
+      final g = l.i['line_total'] as int, dc = l.i['alloc_discount'] as int;
+      _add(sums, l.v['currency_code'] as String, [
+        sg * g,
+        sg * dc,
+        sg * (g - dc),
+      ]);
+    }
+  }
   return RData(
+    subtotals: [
+      for (final e in sums.entries)
+        _line(12, {
+          0: 'المجموع',
+          8: _m(e.value[0], e.key),
+          9: _m(e.value[1], e.key),
+          10: _m(e.value[2], e.key),
+          11: e.key,
+        }),
+    ],
     [
       'التاريخ',
       'النوع',
@@ -422,30 +517,34 @@ Future<RData> _agingReport(Services sv, RParams p, bool recv) async {
   return RData(
     [recv ? 'الزبون' : 'المورد', 'العملة', ...Aging.labels, 'الإجمالي'],
     rows,
+    subtotals: [
+      for (final e in sums.entries)
+        ['المجموع', e.key, for (final v in e.value) _m(v, e.key)],
+    ],
     numeric: {2, 3, 4, 5, 6, 7},
     note:
-        'العمر محسوب من تاريخ كل فاتورة غير مسددة حتى ${p.to}؛ الدفعات تُسدّد أقدم الفواتير أولاً. ${sums.entries.map((e) => 'إجمالي ${e.key}: ${_m(e.value[5], e.key)}').join(' ، ')}',
+        'العمر محسوب من تاريخ كل فاتورة غير مسددة حتى ${p.to}؛ الدفعات تُسدّد أقدم الفواتير أولاً.',
   );
 }
 
 final reportDefs = <RDef>[
   RDef(
     'sales_daily',
-    'المبيعات اليومية',
+    'الحركة اليومية - مبيعات',
     'تجارية ومخزنية',
     _salesItems,
     filters: {'range', 'cur', 'product'},
   ),
   RDef(
     'sales_monthly',
-    'المبيعات الشهرية',
+    'ملخص الحركة - مبيعات شهرياً',
     'تجارية ومخزنية',
     (sv, p) => _salesByPeriod(sv, p, 'sale', 7),
     filters: {'range', 'cur'},
   ),
   RDef(
     'purch_daily',
-    'المشتريات اليومية',
+    'الحركة اليومية - مشتريات',
     'تجارية ومخزنية',
     (sv, p) => _salesItems(sv, p, 'purchase'),
     needs: 'cost.view',
@@ -453,7 +552,7 @@ final reportDefs = <RDef>[
   ),
   RDef(
     'purch_monthly',
-    'المشتريات الشهرية',
+    'ملخص الحركة - مشتريات شهرياً',
     'تجارية ومخزنية',
     (sv, p) => _salesByPeriod(sv, p, 'purchase', 7),
     needs: 'cost.view',
@@ -461,7 +560,7 @@ final reportDefs = <RDef>[
   ),
   RDef(
     'sales_product',
-    'المبيعات حسب المادة',
+    'إجمالي حركة المواد - مبيعات',
     'تجارية ومخزنية',
     (sv, p) => _byItem(sv, p, 'sale', 'p.name', 'المادة'),
   ),
@@ -495,7 +594,7 @@ final reportDefs = <RDef>[
     needs: 'reports:view',
     filters: {'range', 'cur', 'q'},
   ),
-  RDef('stock_balances', 'أرصدة المواد', 'تجارية ومخزنية', (sv, p) async {
+  RDef('stock_balances', 'جرد المواد', 'تجارية ومخزنية', (sv, p) async {
     final rows = await sv.db.q(
       "SELECT p.code,p.name,u.name unit,COALESCE(b.qty,0) q,p.min_stock mn FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 AND p.name LIKE ? ORDER BY p.code",
       [_like(p)],
@@ -525,32 +624,82 @@ final reportDefs = <RDef>[
   }, filters: {'q'}),
   RDef('product_moves', 'حركة مادة', 'تجارية ومخزنية', (sv, p) async {
     final rows = await sv.db.q(
-      "SELECT m.date,p.name,u.name unit,m.type,m.qty_base,m.doc_no,m.notes,m.source_type st,m.source_id sid FROM inventory_movements m JOIN products p ON p.id=m.product_id JOIN units u ON u.id=p.base_unit_id WHERE p.name LIKE ? AND m.date BETWEEN ? AND ? ORDER BY m.date,m.id",
-      [_like(p), p.from, p.to],
+      "SELECT m.product_id pid,m.date,p.name,u.name unit,m.type,m.qty_base,m.doc_no,m.notes,m.source_type st,m.source_id sid FROM inventory_movements m JOIN products p ON p.id=m.product_id JOIN units u ON u.id=p.base_unit_id WHERE p.name LIKE ? AND m.date<=? ORDER BY p.name,m.product_id,m.date,m.id",
+      [_like(p), p.to],
     );
-    return RData(
-      ['التاريخ', 'المادة', 'النوع', 'الكمية', 'المستند', 'ملاحظات'],
-      [
-        for (final r in rows)
-          [
-            '${r['date']}',
-            '${r['name']}',
-            _mt('${r['type']}'),
-            _q(r['qty_base']),
-            '${r['doc_no'] ?? ''}',
-            '${r['notes'] ?? ''}',
-          ],
-      ],
-      numeric: {3},
-      refs: [for (final r in rows) '${r['st']}:${r['sid']}'],
-      note: () {
-        final per = <String, int>{};
-        for (final r in rows) {
-          per['${r['unit']}'] =
-              (per['${r['unit']}'] ?? 0) + (r['qty_base'] as int);
+    final byItem = <int, List<DRow>>{};
+    for (final r in rows) {
+      byItem.putIfAbsent(r['pid'] as int, () => []).add(r);
+    }
+    final out = <List<String>>[];
+    final refs = <String?>[];
+    final strong = <int>{};
+    void row(List<String> cells, [String? ref]) {
+      if (ref == null) strong.add(out.length);
+      out.add(cells);
+      refs.add(ref);
+    }
+
+    var count = 0;
+    for (final moves in byItem.values) {
+      final within = [
+        for (final r in moves)
+          if ((r['date'] as String).compareTo(p.from) >= 0) r,
+      ];
+      if (within.isEmpty) continue;
+      final name = '${moves.first['name']}', unit = '${moves.first['unit']}';
+      var run = moves
+          .where((r) => (r['date'] as String).compareTo(p.from) < 0)
+          .fold<int>(0, (a, r) => a + (r['qty_base'] as int));
+      row(_line(8, {0: p.from, 1: name, 3: 'رصيد سابق', 4: unit, 7: _q(run)}));
+      var inn = 0, gone = 0;
+      for (final r in within) {
+        final q = r['qty_base'] as int;
+        run += q;
+        if (q > 0) {
+          inn += q;
+        } else {
+          gone -= q;
         }
-        return 'اكتب اسم المادة في خانة البحث • ${rows.length} حركة • صافي الحركة حسب الوحدة: ${per.entries.map((e) => '${e.key} ${_q(e.value)}').join('، ')}';
-      }(),
+        count++;
+        row([
+          '${r['date']}',
+          name,
+          '${_mt('${r['type']}')} ${r['doc_no'] ?? ''}'.trim(),
+          '${r['notes'] ?? ''}',
+          unit,
+          q > 0 ? _q(q) : '',
+          q < 0 ? _q(-q) : '',
+          _q(run),
+        ], '${r['st']}:${r['sid']}');
+      }
+      row(
+        _line(8, {
+          1: name,
+          3: 'المجموع',
+          4: unit,
+          5: _q(inn),
+          6: _q(gone),
+          7: _q(run),
+        }),
+      );
+    }
+    return RData(
+      [
+        'التاريخ',
+        'المادة',
+        'المستند',
+        'البيان',
+        'الوحدة',
+        'وارد',
+        'صادر',
+        'الرصيد',
+      ],
+      out,
+      numeric: {5, 6, 7},
+      refs: refs,
+      strong: strong,
+      note: 'اكتب اسم المادة في خانة البحث لعرض مادة واحدة • $count حركة',
     );
   }, filters: {'range', 'q'}),
   RDef('stock_counts', 'جرد المخزون', 'تجارية ومخزنية', (sv, p) async {
@@ -583,11 +732,17 @@ final reportDefs = <RDef>[
           ],
       ],
       numeric: {3, 4, 5, 6},
+      totals: rows.isEmpty
+          ? null
+          : _line(8, {
+              0: 'المجموع',
+              6: _m(rows.fold<int>(0, (a, r) => a + (r['diff_value'] as int))),
+            }),
     );
   }, filters: {'range', 'q'}),
   RDef(
     'stock_value',
-    'قيمة المخزون',
+    'جرد المواد بالقيمة',
     'تجارية ومخزنية',
     (sv, p) async {
       final rows = await sv.db.q(
@@ -613,7 +768,7 @@ final reportDefs = <RDef>[
         ],
         numeric: {1, 2, 3},
         totals: [
-          'الإجمالي',
+          'المجموع',
           '',
           '',
           _m(rows.fold<int>(0, (a, r) => a + (r['v'] as int))),
@@ -668,7 +823,7 @@ final reportDefs = <RDef>[
         ],
         numeric: {1, 2, 3, 4, 5},
         totals: [
-          'الإجمالي',
+          'المجموع',
           '',
           _m(t('rev')),
           _m(t('cost')),
@@ -717,7 +872,7 @@ final reportDefs = <RDef>[
         ],
         numeric: {3, 4, 5, 6},
         totals: [
-          'الإجمالي',
+          'المجموع',
           '',
           '',
           '',
@@ -758,7 +913,20 @@ Future<RData> _ledger(
     "SELECT e.date,e.source_type st,e.source_id sid,e.description,a.name acc,l.currency_code cur,l.debit_orig d,l.credit_orig c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE $where AND e.date BETWEEN ? AND ? AND COALESCE(e.description,'') LIKE ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
     [...args, p.from, p.to, _like(p)],
   );
+  final sums = <String, List<int>>{};
+  for (final r in rows) {
+    _add(sums, '${r['cur']}', [r['d'] as int, r['c'] as int]);
+  }
   return RData(
+    subtotals: [
+      for (final e in sums.entries)
+        _line(7, {
+          0: 'المجموع',
+          4: e.key,
+          5: _m(e.value[0], e.key),
+          6: _m(e.value[1], e.key),
+        }),
+    ],
     ['التاريخ', 'المستند', 'البيان', 'الحساب', 'العملة', 'مدين', 'دائن'],
     [
       for (final r in rows)
@@ -778,7 +946,7 @@ Future<RData> _ledger(
 }
 
 final reportDefs2 = <RDef>[
-  RDef('cash_moves', 'حركة الصندوق', 'مالية', (sv, p) async {
+  RDef('cash_moves', 'دفتر الصندوق', 'مالية', (sv, p) async {
     final rows = await sv.db.q(
       "SELECT e.date,c.id boxid,c.name box,e.source_type st,e.source_id sid,e.description,l.currency_code cur,l.debit_orig d,l.credit_orig cr FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
       [p.from, p.to],
@@ -788,11 +956,15 @@ final reportDefs2 = <RDef>[
     final q = p.q.trim().toLowerCase();
     // the balance each box held before the period (stated once, not per row)
     final opening = <String, int>{};
+    final names = <String, String>{
+      for (final r in rows) '${r['boxid']}|${r['cur']}': '${r['box']}',
+    };
     for (final r in await sv.db.q(
-      "SELECT c.id boxid,l.currency_code cur,SUM(l.debit_orig-l.credit_orig) v FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date<?${_cur(p, 'l.currency_code')} GROUP BY c.id,l.currency_code",
+      "SELECT c.id boxid,c.name box,l.currency_code cur,SUM(l.debit_orig-l.credit_orig) v FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date<?${_cur(p, 'l.currency_code')} GROUP BY c.id,l.currency_code",
       [p.from],
     )) {
       opening['${r['boxid']}|${r['cur']}'] = r['v'] as int;
+      names['${r['boxid']}|${r['cur']}'] = '${r['box']}';
     }
     final run = {...opening};
     final inn = <String, int>{}, out = <String, int>{};
@@ -843,6 +1015,27 @@ final reportDefs2 = <RDef>[
       out_rows,
       numeric: {5, 6, 7},
       refs: refs,
+      lead: [
+        for (final k in names.keys.toList()..sort())
+          _line(8, {
+            0: p.from,
+            1: names[k]!,
+            3: 'رصيد سابق',
+            4: k.split('|')[1],
+            7: _m(opening[k] ?? 0, k.split('|')[1]),
+          }),
+      ],
+      subtotals: [
+        for (final c in curs)
+          _line(8, {
+            0: 'المجموع',
+            4: c,
+            5: _m(inn[c] ?? 0, c),
+            6: _m(out[c] ?? 0, c),
+            7: _m((open0[c] ?? 0) + (inn[c] ?? 0) - (out[c] ?? 0), c),
+          }),
+      ],
+      noteInRows: q.isEmpty,
       // each currency separately: opening + in - out = closing
       note: [
         for (final c in curs)
@@ -862,7 +1055,20 @@ final reportDefs2 = <RDef>[
         "SELECT c.name box,l.currency_code cur,e.source_type st,SUM(l.debit_orig) din,SUM(l.credit_orig) dout FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ?${_cur(p, 'l.currency_code')} GROUP BY c.id,e.source_type ORDER BY c.id,e.source_type",
         [p.from, p.to],
       );
+      final sums = <String, List<int>>{};
+      for (final r in rows) {
+        _add(sums, '${r['cur']}', [r['din'] as int, r['dout'] as int]);
+      }
       return RData(
+        subtotals: [
+          for (final e in sums.entries)
+            _line(5, {
+              0: 'المجموع',
+              1: e.key,
+              3: _m(e.value[0], e.key),
+              4: _m(e.value[1], e.key),
+            }),
+        ],
         ['الصندوق', 'العملة', 'نوع المستند', 'المقبوضات', 'المدفوعات'],
         [
           for (final r in rows)
@@ -882,7 +1088,7 @@ final reportDefs2 = <RDef>[
   ),
   RDef(
     'customers_bal',
-    'كشوف حساب الزبائن (الأرصدة)',
+    'أرصدة الزبائن',
     'مالية',
     (sv, p) => _partyBalances(sv, p, '1200', true),
     needs: 'reports.financial',
@@ -890,7 +1096,7 @@ final reportDefs2 = <RDef>[
   ),
   RDef(
     'suppliers_bal',
-    'كشوف حساب الموردين (الأرصدة)',
+    'أرصدة الموردين',
     'مالية',
     (sv, p) => _partyBalances(sv, p, '2100', false),
     needs: 'reports.financial',
@@ -906,12 +1112,12 @@ final reportDefs2 = <RDef>[
         [],
       );
       return RData(
-        ['الحساب', 'العملة', 'الرصيد'],
+        ['الحساب', 'العملة', 'مدين', 'دائن'],
         [
           for (final r in rows)
-            ['${r['acc']}', '${r['cur']}', _m((r['b'] as int).abs(), r['cur'])],
+            ['${r['acc']}', '${r['cur']}', ..._sides(r['b'] as int, r['cur'])],
         ],
-        numeric: {2},
+        numeric: {2, 3},
         note: 'الرصيد الحالي لكل عملة',
       );
     },
@@ -920,7 +1126,7 @@ final reportDefs2 = <RDef>[
   ),
   RDef(
     'expenses',
-    'المصاريف',
+    'دفتر أستاذ المصاريف',
     'مالية',
     (sv, p) => _ledger(sv, p, "a.code IN ('5200','5300','5400','5700')", []),
     needs: 'reports.financial',
@@ -947,6 +1153,23 @@ final reportDefs2 = <RDef>[
             ],
         ],
         numeric: {2},
+        subtotals: [
+          if (rows.isNotEmpty)
+            for (final (title, type, sign) in [
+              ('مجموع الإيرادات', 'revenue', 1),
+              ('مجموع المصاريف', 'expense', -1),
+            ])
+              [
+                title,
+                '',
+                _m(
+                  sign *
+                      rows
+                          .where((r) => r['type'] == type)
+                          .fold<int>(0, (a, r) => a + (r['v'] as int)),
+                ),
+              ],
+        ],
         totals: ['صافي الربح/الخسارة', '', _m(net)],
         note: 'بالعملة المحاسبية؛ تكلفة البضاعة المباعة ضمن المصاريف',
       );
@@ -956,7 +1179,7 @@ final reportDefs2 = <RDef>[
   ),
   RDef(
     'trial',
-    'ميزان المراجعة الداخلي',
+    'ميزان المراجعة',
     'مالية',
     (sv, p) async {
       final rows = await sv.accounting.trialBalance(from: p.from, to: p.to);
@@ -1033,6 +1256,15 @@ final reportDefs2 = <RDef>[
             ],
         ],
         numeric: {1, 2, 3, 4, 5},
+        totals: rows.isEmpty
+            ? null
+            : [
+                'المجموع',
+                for (final k in ['f', 'h', 'x'])
+                  '${rows.fold<int>(0, (a, r) => a + (r[k] as int))}',
+                for (final k in ['ot', 'sh'])
+                  _q(rows.fold<int>(0, (a, r) => a + (r[k] as int))),
+              ],
       );
     },
     needs: 'employees:view',
@@ -1047,7 +1279,25 @@ final reportDefs2 = <RDef>[
         "SELECT v.id,e.name,v.currency_code cur,v.start_date,v.end_date,sgn.sg*v.earned earned,sgn.sg*v.advance_deducted advance_deducted,sgn.sg*v.net net FROM payroll_entries v JOIN employees e ON e.id=v.employee_id ${_signed('v', 'payroll', 'end_date')} WHERE e.name LIKE ?${_cur(p, 'v.currency_code')} ORDER BY v.end_date DESC",
         [..._signedArgs(p), _like(p)],
       );
+      final sums = <String, List<int>>{};
+      for (final r in rows) {
+        _add(sums, '${r['cur']}', [
+          r['earned'] as int,
+          r['advance_deducted'] as int,
+          r['net'] as int,
+        ]);
+      }
       return RData(
+        subtotals: [
+          for (final e in sums.entries)
+            _line(6, {
+              0: 'المجموع',
+              2: e.key,
+              3: _m(e.value[0], e.key),
+              4: _m(e.value[1], e.key),
+              5: _m(e.value[2], e.key),
+            }),
+        ],
         ['العامل', 'الفترة', 'العملة', 'المستحق', 'السلف المخصومة', 'الصافي'],
         [
           for (final r in rows)
@@ -1118,8 +1368,22 @@ final reportDefs2 = <RDef>[
         ],
         numeric: {4, 5, 7, 8},
         refs: [for (final r in rows) 'rental:${r['id']}'],
+        subtotals: [
+          for (final cur in {for (final r in rows) '${r['cur']}'})
+            _line(9, {
+              0: 'المجموع',
+              6: cur,
+              for (final (at, key) in [(7, 'total'), (8, 'paid')])
+                at: _m(
+                  rows
+                      .where((r) => r['cur'] == cur)
+                      .fold<int>(0, (a, r) => a + (r[key] as int)),
+                  cur,
+                ),
+            }),
+        ],
         totals: [
-          'الإجمالي',
+          'المجموع',
           '',
           '',
           '',
@@ -1163,6 +1427,19 @@ final reportDefs2 = <RDef>[
             ],
         ],
         numeric: {3, 4},
+        subtotals: [
+          for (final cur in {for (final r in rows) '${r['cur']}'})
+            _line(5, {
+              0: 'المجموع',
+              2: cur,
+              3: _m(
+                rows
+                    .where((r) => r['cur'] == cur)
+                    .fold<int>(0, (a, r) => a + (r['amt'] as int)),
+                cur,
+              ),
+            }),
+        ],
       );
     },
     needs: 'equipment:view',
@@ -1189,6 +1466,13 @@ final reportDefs2 = <RDef>[
             ],
         ],
         numeric: {1, 2, 3},
+        totals: rows.isEmpty
+            ? null
+            : () {
+                final rev = rows.fold<int>(0, (a, r) => a + (r['rev'] as int));
+                final exp = rows.fold<int>(0, (a, r) => a + (r['exp'] as int));
+                return ['المجموع', _m(rev), _m(exp), _m(rev - exp)];
+              }(),
         note: 'بالعملة المحاسبية',
       );
     },
@@ -1229,7 +1513,7 @@ Future<RData> _trips(Services sv, RParams p, String kind) async {
     numeric: {4, 5, 6},
     refs: [for (final r in rows) 'trip:${r['id']}'],
     totals: [
-      'الإجمالي',
+      'المجموع',
       '',
       '',
       '',

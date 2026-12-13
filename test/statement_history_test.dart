@@ -85,7 +85,22 @@ void main() {
     await upTo('2026-02-28');
     expect(find.textContaining(fmtMoney(d('400'), 'USD')), findsWidgets);
     expect(find.textContaining('عكس'), findsNothing);
+    // once both sides of a cancellation are in the period they add to nothing:
+    // neither is listed, and the balance is that of the receipt alone
     await upTo('2026-03-31');
+    expect(find.textContaining('عكس'), findsNothing);
+    expect(find.textContaining('فاتورة مبيعات'), findsNothing);
+    expect(
+      find.textContaining('${fmtMoney(d('100'), 'USD')} USD (له علينا)'),
+      findsOneWidget,
+    );
+    // the history is still there for whoever asks for it
+    await tester.tap(find.text('خيارات الكشف'));
+    await settle();
+    await tester.tap(find.text('إظهار الحركات الملغاة'));
+    await settle();
+    await tester.tap(find.text('تم'));
+    await settle();
     expect(find.textContaining('عكس'), findsWidgets);
     expect(find.textContaining(fmtMoney(d('100'), 'USD')), findsWidgets);
     await tester.pumpWidget(const SizedBox());

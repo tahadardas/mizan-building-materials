@@ -73,10 +73,15 @@ class DataGrid extends StatefulWidget {
     this.footer,
     this.dense = false,
     this.rowColor,
+    this.ruled = false,
     this.copyModule,
     this.copyNeeds = const {},
   });
   final Color? Function(DRow r)? rowColor;
+
+  /// Lines between the columns, as in a ledger. A row marked `_strong` is a
+  /// previous-balance or total line.
+  final bool ruled;
 
   /// Access scope of the data shown; copying re-checks the LIVE session
   /// against it through [copyAuthorizer] (hiding a menu item is not security).
@@ -195,7 +200,7 @@ class _DataGridState extends State<DataGrid> {
     final align = c.numeric
         ? AlignmentDirectional.centerEnd
         : AlignmentDirectional.centerStart;
-    final box = Padding(
+    final padded = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Align(
         alignment: align,
@@ -206,6 +211,15 @@ class _DataGridState extends State<DataGrid> {
         ),
       ),
     );
+    final box = !widget.ruled
+        ? padded
+        : DecoratedBox(
+            decoration: const BoxDecoration(
+              border: BorderDirectional(start: BorderSide(color: C.line)),
+            ),
+            position: DecorationPosition.foreground,
+            child: SizedBox(height: double.infinity, child: padded),
+          );
     return c.width != null
         ? SizedBox(width: c.width, child: box)
         : Expanded(flex: c.flex, child: box);
@@ -413,11 +427,14 @@ class _DataGridState extends State<DataGrid> {
                                       ? C.secondary.withValues(alpha: .28)
                                       : i == _hover
                                       ? C.secondary.withValues(alpha: .08)
+                                      : r['_strong'] == true
+                                      ? C.line
                                       : (widget.rowColor?.call(r) ??
                                             (i.isOdd ? C.stripe : C.surface)),
                                   child: Row(
                                     children: [
-                                      for (final c in widget.cols) _cell(c, r),
+                                      for (final c in widget.cols)
+                                        _cell(c, r, bold: r['_strong'] == true),
                                     ],
                                   ),
                                 ),

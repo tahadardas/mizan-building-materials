@@ -29,6 +29,9 @@ class _S extends ConsumerState<ReportsScreen> {
   /// The shown result with the filters that produced it: print, PDF, Excel
   /// and copy use this, never the fields as they are edited now.
   TableDoc? _shown;
+
+  /// Center, period and currency of the shown result, above the table.
+  String _heading = '';
   int _ask = 0;
   List<Opt> products = [const Opt(0, 'كل المواد')];
   RData? data;
@@ -93,14 +96,29 @@ class _S extends ConsumerState<ReportsScreen> {
       // a slower, older answer never replaces a newer one
       if (mine != _ask) return;
       data = r;
+      final range = def.filters.contains('range')
+          ? 'الفترة: من ${params.from} إلى ${params.to}'
+          : 'حتى تاريخه';
+      _heading = [
+        ref.read(centerNameProvider) ?? '',
+        '$range${params.cur.isEmpty ? '' : ' - العملة: ${params.cur}'}$product',
+      ].where((x) => x.isNotEmpty).join(' • ');
+      final all = [...r.lead, ...r.rows, ...r.subtotals];
       _shown = TableDoc(
         title: def.title,
-        subtitle:
-            'الفترة: من ${params.from} إلى ${params.to}${params.cur.isEmpty ? '' : ' - العملة: ${params.cur}'}$product',
-        info: ['العملة المحاسبية: $base', if (r.note.isNotEmpty) r.note],
+        subtitle: _heading,
+        info: [
+          'العملة المحاسبية: $base',
+          if (r.note.isNotEmpty && !r.noteInRows) r.note,
+        ],
         headers: r.headers,
-        rows: r.rows,
-        totals: r.totals,
+        rows: all,
+        strong: {
+          for (var i = 0; i < r.lead.length; i++) i,
+          for (final i in r.strong) r.lead.length + i,
+          for (var i = all.length - r.subtotals.length; i < all.length; i++) i,
+        },
+        totals: r.rows.isEmpty ? null : r.totals,
         numeric: r.numeric,
         landscape: r.headers.length > 6,
         module: 'reports',
@@ -111,6 +129,17 @@ class _S extends ConsumerState<ReportsScreen> {
   }
 
   TableDoc? _doc() => _shown;
+
+  /// [at] is the row's place in the report, for opening its document.
+  Map<String, Object?> _row(
+    List<String> cells, {
+    int? at,
+    bool strong = false,
+  }) => {
+    '_i': at,
+    if (strong) '_strong': true,
+    for (var i = 0; i < cells.length; i++) '$i': cells[i],
+  };
 
   void _stale() {
     _shown = null;
@@ -180,6 +209,14 @@ class _S extends ConsumerState<ReportsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     pageTitle(cur!.title, actions: [ExportBar(doc: _doc)]),
+                    if (_heading.isNotEmpty && d != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Text(
+                          bidi(_heading),
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
                     Wrap(
                       spacing: 10,
                       runSpacing: 8,
@@ -252,7 +289,7 @@ class _S extends ConsumerState<ReportsScreen> {
                           ),
                       ],
                     ),
-                    if (d != null && d.note.isNotEmpty)
+                    if (d != null && d.note.isNotEmpty && !d.noteInRows)
                       Padding(
                         padding: const EdgeInsets.only(top: 6),
                         child: Text(
@@ -265,6 +302,7 @@ class _S extends ConsumerState<ReportsScreen> {
                       child: d == null
                           ? const SizedBox()
                           : DataGrid(
+                              ruled: true,
                               copyModule: 'reports',
                               copyNeeds: {cur!.needs},
                               onOpen: d.refs == null
@@ -288,7 +326,13 @@ class _S extends ConsumerState<ReportsScreen> {
                                   Col(
                                     d.headers[i],
                                     '$i',
-                                    flex: d.numeric.contains(i) ? 2 : 3,
+                                    // the description gets the room that
+                                    // one-word columns do not need
+                                    flex: switch (d.headers[i]) {
+                                      'البيان' => 5,
+                                      'العملة' || 'الوحدة' || 'النوع' => 2,
+                                      _ => d.numeric.contains(i) ? 2 : 3,
+                                    },
                                     type: d.numeric.contains(i)
                                         ? CT.int_
                                         : CT.text,
@@ -296,14 +340,17 @@ class _S extends ConsumerState<ReportsScreen> {
                                   ),
                               ],
                               rows: [
+                                for (final x in d.lead) _row(x, strong: true),
                                 for (var ri = 0; ri < d.rows.length; ri++)
-                                  {
-                                    '_i': ri,
-                                    for (var i = 0; i < d.rows[ri].length; i++)
-                                      '$i': d.rows[ri][i],
-                                  },
+                                  _row(
+                                    d.rows[ri],
+                                    at: ri,
+                                    strong: d.strong.contains(ri),
+                                  ),
+                                for (final x in d.subtotals)
+                                  _row(x, strong: true),
                               ],
-                              footer: d.totals == null
+                              footer: d.totals == null || d.rows.isEmpty
                                   ? null
                                   : {
                                       for (var i = 0; i < d.totals!.length; i++)
