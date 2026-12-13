@@ -202,6 +202,7 @@ class _SV extends ConsumerState<StatementView> {
 
   /// Summary hides the material lines; the balances are the same.
   late bool summary = kept.get('summary', false);
+  late bool showAging = kept.get('aging', false);
   int _run_ = 0; // only the latest answer is shown
 
   /// For a party with both sides: '1200', '2100' or 'net'.
@@ -251,7 +252,8 @@ class _SV extends ConsumerState<StatementView> {
       ..set('contact', contact)
       ..set('cur', cur)
       ..set('side', side)
-      ..set('summary', summary);
+      ..set('summary', summary)
+      ..set('aging', showAging);
     if (contact == null) return;
     final sv = ref.read(servicesProvider);
     final db = sv.db;
@@ -397,17 +399,15 @@ class _SV extends ConsumerState<StatementView> {
                   [e['sid']],
                 ))
                   <String, Object?>{
-                    'item': x['name'],
-                    'qty': '${Fx.qty(x['qty'] as int)} ${x['unit']}',
-                    'price': x['unit_price'],
-                    'line': x['line_total'],
+                    'text':
+                        '${x['name']}: ${Fx.qty(x['qty'] as int)} ${x['unit']} × ${fmtMoney(x['unit_price'] as int, cur)} = ${fmtMoney(x['line_total'] as int, cur)}',
                   },
               ]
             : <DRow>[];
         final done = pair(
           t,
           no,
-          undo ? '${e['description']} ($title)' : title,
+          undo ? '${e['description']} ($title)' : '',
           undo
               ? 'عكس الدفعة النقدية'
               : (t.endsWith('return')
@@ -423,15 +423,7 @@ class _SV extends ConsumerState<StatementView> {
           items: items,
         );
         if (!done) {
-          add(
-            e,
-            t,
-            no,
-            undo ? '${e['description']} ($title)' : title,
-            d,
-            cr,
-            ref,
-          );
+          add(e, t, no, undo ? '${e['description']} ($title)' : '', d, cr, ref);
         }
         add(
           e,
@@ -447,7 +439,7 @@ class _SV extends ConsumerState<StatementView> {
         final done = pair(
           'rental',
           no,
-          undo ? '${e['description']} (تأجير آلية)' : 'تأجير آلية',
+          undo ? '${e['description']} (تأجير آلية)' : '',
           undo ? 'عكس الدفعة النقدية' : 'سداد نقدي للتأجير',
           gross: e['rtotal'] as int,
           paid: e['rpaid'] as int,
@@ -457,10 +449,8 @@ class _SV extends ConsumerState<StatementView> {
               ? const []
               : [
                   {
-                    'item': 'ساعات تأجير',
-                    'qty': Fx.qty(e['hours'] as int),
-                    'price': e['hour_rate'],
-                    'line': e['rtotal'],
+                    'text':
+                        'ساعات تأجير: ${Fx.qty(e['hours'] as int)} × ${fmtMoney(e['hour_rate'] as int, cur)} = ${fmtMoney(e['rtotal'] as int, cur)}',
                   },
                 ],
         );
@@ -470,12 +460,16 @@ class _SV extends ConsumerState<StatementView> {
         final title = kind == 'receipt'
             ? 'سند قبض'
             : (kind == 'payment' ? 'سند دفع' : '${e['description']}');
-        final note = (e['vdesc'] ?? '') == '' ? '' : ' - ${e['vdesc']}';
+        final note = '${e['vdesc'] ?? ''}';
         add(
           e,
           kind,
           '${e['vy']}-${e['vnum']}',
-          undo ? '${e['description']} ($title)' : '$title$note',
+          undo
+              ? '${e['description']} ($title)'
+              : (kind == 'receipt' || kind == 'payment'
+                    ? note
+                    : [title, note].where((x) => x.isNotEmpty).join(' - ')),
           d + sum(carriage, 'd'),
           cr + sum(carriage, 'c'),
           ref,
@@ -507,21 +501,25 @@ class _SV extends ConsumerState<StatementView> {
       if (side == 'd' && (r['d'] as int) == 0) continue;
       if (side == 'c' && (r['c'] as int) == 0) continue;
       final items = summary ? const <DRow>[] : r['items'] as List<DRow>;
-      if (items.length == 1) {
-        out.add({...r, ...items.first, 'run': run});
-      } else {
-        out.add({...r, 'run': run});
-        // detail lines: no money columns of their own, same document behind
+      final doc = '${_kinds['${r['kind']}'] ?? ''} ${r['docno']}'.trim();
+      final money = {'run': run.abs(), 'side': _sideOf(run)};
+      final one = items.length == 1 && '${r['description']}'.isEmpty;
+      out.add({
+        ...r,
+        ...money,
+        'doc': doc,
+        if (one) 'description': items.first['text'],
+        if (r['d'] == 0) 'd': null,
+        if (r['c'] == 0) 'c': null,
+      });
+      // detail lines: no money of their own, the same document behind them
+      if (!one) {
         for (final it in items) {
           out.add({
-            ...it,
             'date': '',
             'kind': r['kind'],
-            'docno': '',
-            'description': '—',
-            'd': null,
-            'c': null,
-            'run': null,
+            'doc': '',
+            'description': '– ${it['text']}',
             'ref': r['ref'],
           });
         }
@@ -530,11 +528,10 @@ class _SV extends ConsumerState<StatementView> {
     out.insert(0, {
       'date': from.text,
       'kind': '',
-      'docno': '',
+      'doc': '',
       'description': 'رصيد سابق',
-      'd': 0,
-      'c': 0,
-      'run': open,
+      'run': open.abs(),
+      'side': _sideOf(open),
       'ref': '',
     });
     name = contacts.where((o) => o.id == contact).firstOrNull?.label ?? '';
@@ -578,57 +575,62 @@ class _SV extends ConsumerState<StatementView> {
     'other': 'حركة أخرى',
   };
 
-  Color? _color(DRow r) => C.tints['${r['kind']}'];
+  static String _sideOf(int v) => v == 0 ? '' : (v > 0 ? 'عليه' : 'له');
+
+  static const _heads = [
+    'التاريخ',
+    'المستند',
+    'البيان',
+    'مدين',
+    'دائن',
+    'الرصيد',
+    'له/عليه',
+  ];
+
+  List<String> _cells(DRow r) {
+    String m(Object? v) => v == null ? '' : fmtMoney(v as int, cur);
+    return [
+      '${r['date']}',
+      '${r['doc']}',
+      '${r['description'] ?? ''}',
+      m(r['d']),
+      m(r['c']),
+      m(r['run']),
+      '${r['side'] ?? ''}',
+    ];
+  }
+
+  DRow get _sum => {
+    'date': '',
+    'doc': '',
+    'description': 'المجموع',
+    'd': totD,
+    'c': totC,
+    'run': closing.abs(),
+    'side': _sideOf(closing),
+  };
 
   TableDoc? _doc() {
     if (rows.isEmpty) return null;
     String m(int v) => fmtMoney(v, cur);
-    String mm(Object? v) => v == null ? '' : m(v as int);
     return TableDoc(
       needs: const {'contacts:view'},
       title: 'كشف حساب: $name',
       subtitle:
-          '${account == '1200' ? 'زبون' : 'مورد'} - الرصيد الموجب: عليه لنا - العملة $cur - من ${from.text} إلى ${to.text}',
-      headers: [
-        'التاريخ',
-        'نوع المستند',
-        'الرقم',
-        'البيان',
-        if (!summary) ...['المادة', 'الكمية', 'سعر الوحدة', 'قيمة المادة'],
-        'مدين',
-        'دائن',
-        'الرصيد',
-      ],
-      numeric: summary ? const {4, 5, 6} : const {5, 6, 7, 8, 9, 10},
+          '${account == '1200' ? 'زبون' : 'مورد'} - العملة $cur - من ${from.text} إلى ${to.text}',
+      headers: _heads,
+      numeric: const {3, 4, 5},
+      totals: _cells(_sum),
       footer: [
-        'مجموع المدين: ${m(totD)} | مجموع الدائن: ${m(totC)} | الرصيد: ${_balanceText(closing)}',
+        'الرصيد النهائي: ${_balanceText(closing)}',
         if (owesUs != 0 && weOwe != 0)
           'منه: ذمته كزبون ${m(owesUs)} — ذمتنا له كمورد ${m(weOwe)}',
-        if (aging != null)
+        if (showAging && aging != null)
           'أعمار الدين حتى ${to.text}: ${[for (var i = 0; i < 5; i++) '${Aging.labels[i]}: ${m(aging!.values[i])}'].join(' | ')} | الإجمالي المستحق: ${m(aging!.total)}',
       ],
-      rows: [
-        for (final r in rows)
-          [
-            '${r['date']}',
-            _t(r),
-            '${r['docno']}',
-            '${r['description'] ?? ''}',
-            if (!summary) ...[
-              '${r['item'] ?? ''}',
-              '${r['qty'] ?? ''}',
-              mm(r['price']),
-              mm(r['line']),
-            ],
-            mm(r['d']),
-            mm(r['c']),
-            mm(r['run']),
-          ],
-      ],
+      rows: [for (final r in rows) _cells(r)],
     );
   }
-
-  String _t(DRow r) => _kinds['${r['kind']}'] ?? '';
 
   String _balanceText(int v) =>
       '${fmtMoney(v.abs(), cur)} $cur${v == 0
@@ -637,42 +639,93 @@ class _SV extends ConsumerState<StatementView> {
           ? ' (عليه لنا)'
           : ' (له علينا)'}';
 
-  Widget _totals() {
-    Widget item(String label, String value, [Color? color]) => Text.rich(
-      TextSpan(
-        text: '$label: ',
+  /// The last line of the statement: who owes whom, in words.
+  Widget _totals() => Card(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Wrap(
+        spacing: 28,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          TextSpan(
-            text: value,
-            style: TextStyle(fontWeight: FontWeight.w800, color: color),
+          Text.rich(
+            TextSpan(
+              text: 'الرصيد النهائي: ',
+              children: [
+                TextSpan(
+                  text: _balanceText(closing),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: closing < 0 ? C.danger : C.success,
+                  ),
+                ),
+              ],
+            ),
+            style: const TextStyle(fontSize: 16),
           ),
+          // both sides, so the voucher's "due" figure can be found here
+          if (owesUs != 0 && weOwe != 0)
+            Text(
+              'منه: ذمته كزبون ${fmtMoney(owesUs, cur)} — ذمتنا له كمورد ${fmtMoney(weOwe, cur)}',
+              style: const TextStyle(color: C.muted),
+            ),
         ],
       ),
-    );
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Wrap(
-          spacing: 28,
-          runSpacing: 4,
-          children: [
-            item('مجموع المدين', fmtMoney(totD, cur)),
-            item('مجموع الدائن', fmtMoney(totC, cur)),
-            item(
-              'الرصيد',
-              _balanceText(closing),
-              closing < 0 ? C.danger : C.success,
+    ),
+  );
+
+  /// Choices used now and then, kept off the screen until asked for.
+  Future<void> _options() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dc) => StatefulBuilder(
+        builder: (dc, set) => AlertDialog(
+          title: const Text('خيارات الكشف'),
+          content: SizedBox(
+            width: 320,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DD(
+                  label: 'العرض',
+                  options: const [
+                    Opt('full', 'تفصيلي (مع المواد)'),
+                    Opt('short', 'إجمالي (بدون المواد)'),
+                  ],
+                  value: summary ? 'short' : 'full',
+                  onChanged: (v) => set(() => summary = v == 'short'),
+                ),
+                gap(),
+                DD(
+                  label: 'الحركات',
+                  options: const [
+                    Opt('all', 'كل الحركات'),
+                    Opt('d', 'المدينة فقط'),
+                    Opt('c', 'الدائنة فقط'),
+                  ],
+                  value: side,
+                  onChanged: (v) => set(() => side = v as String),
+                ),
+                gap(),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('إظهار أعمار الدين'),
+                  value: showAging,
+                  onChanged: (v) => set(() => showAging = v == true),
+                ),
+              ],
             ),
-            // both sides, so the voucher's "due" figure can be found here
-            if (owesUs != 0 && weOwe != 0)
-              item(
-                'منه',
-                'ذمته كزبون ${fmtMoney(owesUs, cur)} — ذمتنا له كمورد ${fmtMoney(weOwe, cur)}',
-              ),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(dc),
+              child: const Text('تم'),
+            ),
           ],
         ),
       ),
     );
+    if (mounted) _run();
   }
 
   @override
@@ -730,34 +783,6 @@ class _SV extends ConsumerState<StatementView> {
                 ),
               ),
             SizedBox(
-              width: 120,
-              child: DD(
-                label: 'العرض',
-                options: const [Opt('full', 'تفصيلي'), Opt('short', 'مختصر')],
-                value: summary ? 'short' : 'full',
-                onChanged: (v) {
-                  summary = v == 'short';
-                  _run();
-                },
-              ),
-            ),
-            SizedBox(
-              width: 170,
-              child: DD(
-                label: 'الحركات',
-                options: const [
-                  Opt('all', 'كل الحركات'),
-                  Opt('d', 'المدينة فقط'),
-                  Opt('c', 'الدائنة فقط'),
-                ],
-                value: side,
-                onChanged: (v) {
-                  side = v as String;
-                  _run();
-                },
-              ),
-            ),
-            SizedBox(
               width: 90,
               child: DD(
                 label: 'العملة',
@@ -771,10 +796,32 @@ class _SV extends ConsumerState<StatementView> {
             ),
             SizedBox(width: 180, child: DateF(from, 'من', onChanged: _run)),
             SizedBox(width: 180, child: DateF(to, 'إلى', onChanged: _run)),
+            OutlinedButton.icon(
+              onPressed: _options,
+              icon: const Icon(Icons.tune, size: 18),
+              label: const Text('خيارات الكشف'),
+            ),
+            // a choice that hides movements is never invisible
+            if (summary)
+              InputChip(
+                label: const Text('إجمالي'),
+                onDeleted: () {
+                  summary = false;
+                  _run();
+                },
+              ),
+            if (side != 'all')
+              InputChip(
+                label: Text(side == 'd' ? 'المدينة فقط' : 'الدائنة فقط'),
+                onDeleted: () {
+                  side = 'all';
+                  _run();
+                },
+              ),
             ExportBar(doc: _doc),
           ],
         ),
-        if (aging != null && contact != null) ...[
+        if (showAging && aging != null && contact != null) ...[
           gap(6),
           Wrap(
             spacing: 8,
@@ -801,57 +848,22 @@ class _SV extends ConsumerState<StatementView> {
             ],
           ),
         ],
-        gap(6),
-        Wrap(
-          spacing: 10,
-          runSpacing: 4,
-          children: [
-            for (final k in const [
-              'sale',
-              'receipt',
-              'purchase',
-              'payment',
-              'rental',
-              'sale_return',
-            ])
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 14,
-                    height: 14,
-                    decoration: BoxDecoration(
-                      color: _color({'kind': k}),
-                      border: Border.all(color: C.line),
-                    ),
-                  ),
-                  gap(4),
-                  Text(_kinds[k]!, style: const TextStyle(fontSize: 12)),
-                ],
-              ),
-          ],
-        ),
         gap(),
         Expanded(
           child: DataGrid(
             copyModule: 'contacts',
-            rowColor: _color,
+            rowColor: (r) => r['ref'] == '' ? C.stripe : null,
             onOpen: (r) async {
               final rf = '${r['ref'] ?? ''}';
               if (rf.isEmpty || rf.endsWith(':0')) return;
               if (await openDocument(context, ref, rf, edit: true)) _run();
             },
-            // sized to show the balance without scrolling on a 1280 screen
+            // the ledger order: what happened, then its effect and the balance
             cols: [
               const Col('التاريخ', 'date', width: 96),
-              Col('نوع المستند', 'kind', width: 110, fmt: _t),
-              const Col('الرقم', 'docno', width: 66),
-              const Col('البيان', 'description', flex: 2),
-              if (!summary) const Col('المادة', 'item', width: 100),
-              if (!summary) const Col('الكمية', 'qty', width: 64),
-              for (final (title, key) in [
-                if (!summary) ('السعر', 'price'),
-                if (!summary) ('القيمة', 'line'),
+              const Col('المستند', 'doc', width: 160),
+              const Col('البيان', 'description', flex: 3),
+              for (final (title, key) in const [
                 ('مدين', 'd'),
                 ('دائن', 'c'),
                 ('الرصيد', 'run'),
@@ -860,11 +872,13 @@ class _SV extends ConsumerState<StatementView> {
                   title,
                   key,
                   type: CT.money,
-                  width: 84,
+                  width: 120,
                   fmt: (r) =>
                       r[key] == null ? '' : fmtMoney(r[key] as int, cur),
                 ),
+              const Col('له/عليه', 'side', width: 70),
             ],
+            footer: rows.isEmpty ? null : _sum,
             rows: rows,
             empty: 'اختر حساباً لعرض الكشف',
           ),

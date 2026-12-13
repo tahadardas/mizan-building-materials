@@ -81,23 +81,38 @@ void main() {
     }
 
     await settle();
+    // the ledger layout: one money line per movement, materials under it
     for (final t in [
-      'الرمل',
-      'البحص',
-      '5 م³',
-      '2 م³',
-      fmtMoney(d('11'), 'USD'),
-      fmtMoney(d('13'), 'USD'),
+      'المستند',
+      'البيان',
+      'مدين',
+      'دائن',
+      'الرصيد',
+      'رصيد سابق',
     ]) {
       expect(find.text(t), findsOneWidget, reason: t);
     }
-    // totals bar: 5*11 + 2*13 = 81 owed by him
-    expect(find.textContaining('مجموع المدين'), findsOneWidget);
+    for (final t in ['الرمل: 5 م³', 'البحص: 2 م³']) {
+      expect(find.textContaining(t), findsOneWidget, reason: t);
+    }
+    for (final t in ['الكمية', 'القيمة', 'أعمار الدين:', 'نوع المستند']) {
+      expect(find.textContaining(t), findsNothing, reason: t);
+    }
+    // 5*11 + 2*13 = 81 owed by him, said in words
+    expect(find.text('المجموع'), findsOneWidget);
     expect(
       find.textContaining('${fmtMoney(d('81'), 'USD')} USD (عليه لنا)'),
       findsOneWidget,
     );
-    final row = find.text('البحص');
+    // ageing and the other choices live behind one button
+    await tester.tap(find.text('خيارات الكشف'));
+    await settle();
+    await tester.tap(find.text('إظهار أعمار الدين'));
+    await settle();
+    await tester.tap(find.text('تم'));
+    await settle();
+    expect(find.textContaining('أعمار الدين:'), findsOneWidget);
+    final row = find.textContaining('البحص: 2');
     await tester.tap(row);
     await tester.pump(const Duration(milliseconds: 60));
     await tester.tap(row);

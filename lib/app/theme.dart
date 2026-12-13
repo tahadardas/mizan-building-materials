@@ -17,17 +17,6 @@ class C {
   static const warning = Color(0xFFD97706);
   static const readOnly = bg;
   static const dangerTint = Color(0xFFFDE2E2);
-
-  /// Row tints of the statement, one per kind of movement.
-  static const tints = <String, Color>{
-    'sale': Color(0xFFDCFCE7),
-    'sale_return': Color(0xFFFEF9C3),
-    'purchase': Color(0xFFFFEDD5),
-    'purchase_return': Color(0xFFFCE7F3),
-    'receipt': Color(0xFFDBEAFE),
-    'payment': Color(0xFFEDE9FE),
-    'rental': Color(0xFFCFFAFE),
-  };
 }
 
 /// Shared sizes, so screens do not choose their own.
