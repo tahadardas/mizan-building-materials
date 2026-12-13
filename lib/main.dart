@@ -8,6 +8,7 @@ import 'app/providers.dart';
 import 'app/recovery.dart';
 import 'app/root.dart';
 import 'app/theme.dart';
+import 'app/window_title.dart';
 import 'core/database/app_database.dart';
 import 'core/services.dart';
 import 'core/widgets/busy.dart';
@@ -139,9 +140,10 @@ class _MizanAppState extends ConsumerState<MizanApp> {
   @override
   void initState() {
     super.initState();
-    Future.microtask(
-      () => ref.read(firstRunProvider.notifier).set(widget.firstRun),
-    );
+    Future.microtask(() {
+      ref.read(firstRunProvider.notifier).set(widget.firstRun);
+      ref.read(centerNameProvider.notifier).set(widget.centerName);
+    });
     AppExit.closing = _shutDown;
   }
 
@@ -167,11 +169,18 @@ class _MizanAppState extends ConsumerState<MizanApp> {
     super.dispose();
   }
 
+  String? _titled;
+
   @override
-  Widget build(BuildContext context) => MaterialApp(
+  Widget build(BuildContext context) {
     // the business's own name from its settings, never a hard-coded one
-    title:
-        'ميزان — ${widget.centerName.isEmpty ? 'مركز الرحمن لمواد البناء' : widget.centerName}',
+    final title = appTitle(ref.watch(centerNameProvider) ?? widget.centerName);
+    if (title != _titled) setWindowTitle(_titled = title);
+    return _app(title);
+  }
+
+  Widget _app(String title) => MaterialApp(
+    title: title,
     navigatorKey: _nav,
     debugShowCheckedModeBanner: false,
     theme: buildTheme(),

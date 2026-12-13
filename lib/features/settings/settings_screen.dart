@@ -192,6 +192,9 @@ class _CS extends ConsumerState<_Center> {
                         'center',
                         newData: {'allow_negative_stock': negStock},
                       );
+                      ref
+                          .read(centerNameProvider.notifier)
+                          .set(name.text.trim());
                     }, ok: 'تم الحفظ'),
                     child: const Text('حفظ'),
                   ),

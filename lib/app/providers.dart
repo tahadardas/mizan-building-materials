@@ -28,6 +28,17 @@ class TickNotifier extends Notifier<int> {
 
 final tickProvider = NotifierProvider<TickNotifier, int>(TickNotifier.new);
 
+/// The business's name from the settings; null until the app has read it.
+final centerNameProvider = NotifierProvider<CenterNameNotifier, String?>(
+  CenterNameNotifier.new,
+);
+
+class CenterNameNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+  void set(String v) => state = v;
+}
+
 /// First-run flag.
 final firstRunProvider = NotifierProvider<FirstRunNotifier, bool>(
   FirstRunNotifier.new,

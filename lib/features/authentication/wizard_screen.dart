@@ -155,6 +155,7 @@ class _S extends ConsumerState<WizardScreen> {
         rethrow;
       }
       ref.read(sessionProvider.notifier).set(created);
+      ref.read(centerNameProvider.notifier).set(name.text.trim());
     });
     if (!mounted) return;
     setState(() => busy = false);
