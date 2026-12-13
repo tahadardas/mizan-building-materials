@@ -149,7 +149,7 @@ class TF extends StatelessWidget {
       hintText: hint,
       errorText: error,
       suffixIcon: suffix,
-      fillColor: readOnly ? const Color(0xFFF1F5F9) : null,
+      fillColor: readOnly ? C.readOnly : null,
       filled: readOnly,
     ),
   );

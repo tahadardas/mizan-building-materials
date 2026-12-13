@@ -577,16 +577,7 @@ class _SV extends ConsumerState<StatementView> {
     'other': 'حركة أخرى',
   };
 
-  Color? _color(DRow r) => switch (r['kind']) {
-    'sale' => const Color(0xFFDCFCE7),
-    'sale_return' => const Color(0xFFFEF9C3),
-    'purchase' => const Color(0xFFFFEDD5),
-    'purchase_return' => const Color(0xFFFCE7F3),
-    'receipt' => const Color(0xFFDBEAFE),
-    'payment' => const Color(0xFFEDE9FE),
-    'rental' => const Color(0xFFCFFAFE),
-    _ => null,
-  };
+  Color? _color(DRow r) => C.tints['${r['kind']}'];
 
   TableDoc? _doc() {
     if (rows.isEmpty) return null;
@@ -799,7 +790,7 @@ class _SV extends ConsumerState<StatementView> {
                     '${Aging.labels[i]}: ${fmtMoney(aging!.values[i], cur)}',
                   ),
                   backgroundColor: i >= 2 && aging!.values[i] > 0
-                      ? const Color(0xFFFDE2E2)
+                      ? C.dangerTint
                       : null,
                 ),
               Text(

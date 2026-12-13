@@ -161,7 +161,7 @@ class DashboardScreen extends ConsumerWidget {
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFD97706).withValues(alpha: .12),
+                    color: C.warning.withValues(alpha: .12),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(

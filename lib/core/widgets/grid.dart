@@ -417,7 +417,7 @@ class _DataGridState extends State<DataGrid> {
                 ),
                 if (widget.footer != null)
                   Container(
-                    color: const Color(0xFFE2E8F0),
+                    color: C.line,
                     height: 36,
                     child: Row(
                       children: [
