@@ -87,6 +87,7 @@ class TaxResult {
     required this.family,
     required this.taxable,
     required this.bands,
+    required this.slices,
     required this.tax,
     required this.surcharge,
     required this.prepaid,
@@ -95,6 +96,9 @@ class TaxResult {
   final int disallowed, hospitalityExcess, depreciation, exemptIncome;
   final int losses, donations, profit, exempt, family, taxable;
   final List<(String, int)> bands;
+
+  /// The same bands as figures: amount, percentage, tax.
+  final List<(int, int, int)> slices;
   final int tax, surcharge, prepaid, due;
 }
 
@@ -137,6 +141,7 @@ TaxResult computeTax(
   // bands are positions in the profit; taxing starts where the exemption ends
   final start = exempt + family;
   final bands = <(String, int)>[];
+  final slices = <(int, int, int)>[];
   var low = 0, tax = 0;
   for (final (bound, rate) in basis.bands) {
     final high = bound == null ? null : _lira(bound);
@@ -146,6 +151,7 @@ TaxResult computeTax(
     if (part > 0) {
       final t = Fx.mulDiv(part, rate, 100);
       bands.add(('$rate% على ${Fx.fmt(part, Fx.mScale, decimals: 0)}', t));
+      slices.add((part, rate, t));
       tax += t;
     }
     if (high != null) low = high;
@@ -164,6 +170,7 @@ TaxResult computeTax(
     family: least(family, positive(profit - exempt)),
     taxable: taxable,
     bands: bands,
+    slices: slices,
     tax: tax,
     surcharge: surcharge,
     prepaid: a('prepaid'),

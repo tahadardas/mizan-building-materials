@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/view_memory.dart';
@@ -9,6 +10,7 @@ import '../../core/widgets/export_bar.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
 import 'doc_opener.dart';
+import 'official_form.dart';
 import 'report_defs.dart';
 import 'tax_dialog.dart';
 
@@ -156,6 +158,30 @@ class _S extends ConsumerState<ReportsScreen> {
 
   TableDoc? _doc() => _shown;
 
+  Future<void> _ministryForm() async {
+    final doc = _shown;
+    if (doc == null || busy) return;
+    setState(() => busy = true);
+    try {
+      final blank = await rootBundle.load(officialFormAsset);
+      final bytes = await fillOfficialForm(
+        ref.read(servicesProvider),
+        year,
+        blank.buffer.asUint8List(),
+      );
+      final path = await ExportService.saveFilled(
+        doc,
+        bytes,
+        'البيان الضريبي $year - نموذج 2أ',
+      );
+      if (mounted && path != null) toast(context, 'حُفظ النموذج: $path');
+    } catch (e) {
+      if (mounted) toast(context, '$e', error: true);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   /// [at] is the row's place in the report, for opening its document.
   Map<String, Object?> _row(
     List<String> cells, {
@@ -295,6 +321,15 @@ class _S extends ConsumerState<ReportsScreen> {
                                 _run();
                               }
                             },
+                          ),
+                          gap(),
+                          OutlinedButton.icon(
+                            icon: const Icon(
+                              Icons.assignment_outlined,
+                              size: 20,
+                            ),
+                            label: const Text('نموذج المالية 2/أ (Excel)'),
+                            onPressed: busy ? null : _ministryForm,
                           ),
                           gap(),
                         ],

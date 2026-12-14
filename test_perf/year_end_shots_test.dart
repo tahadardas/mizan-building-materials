@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/app/providers.dart';
 import 'package:mizan/app/theme.dart';
 import 'package:mizan/core/printing/export_service.dart';
+import 'package:mizan/features/reports/official_form.dart';
 import 'package:mizan/features/reports/report_defs.dart';
 import 'package:mizan/features/reports/reports_screen.dart';
 
@@ -35,6 +36,13 @@ void main() {
       await sv.accounting.setSetting('center_name', 'مركز التجربة');
       await sv.accounting.setSetting('tax.2026.rate', '15000');
       await sv.accounting.setSetting('tax.number', '123456');
+      File('build/year_end/form.xlsx').writeAsBytesSync(
+        await fillOfficialForm(
+          sv,
+          2026,
+          File(officialFormAsset).readAsBytesSync(),
+        ),
+      );
       // the same table the print button sends
       final r = await reportDefs2
           .firstWhere((x) => x.id == 'tax_return')

@@ -364,6 +364,16 @@ class ExportService {
     return _save(bytes, fileName, 'xlsx');
   }
 
+  /// A workbook filled elsewhere (the ministry's form), under [d]'s rights.
+  static Future<String?> saveFilled(
+    TableDoc d,
+    Uint8List bytes,
+    String fileName,
+  ) async {
+    await _auth(d, 'export');
+    return _save(bytes, fileName, 'xlsx');
+  }
+
   static String _safeName(String n) =>
       n.replaceAll(RegExp(r'[<>:"/|?*]'), '-').replaceAll(r'\', '-').trim();
 
