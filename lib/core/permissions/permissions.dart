@@ -157,7 +157,17 @@ class Session {
     required this.fullName,
     required this.roleId,
     required Set<String> permissions,
+    this.readOnly = false,
   }) : _perms = Set.unmodifiable(permissions);
+
+  /// A second window: whatever the role holds, only looking, printing and
+  /// exporting. The stored grant is kept whole so it can be re-validated.
+  final bool readOnly;
+  static bool _looks(String p) =>
+      p.endsWith(':view') ||
+      p.endsWith(':print') ||
+      p.endsWith(':export') ||
+      const {'cost.view', 'profit.view', 'reports.financial'}.contains(p);
   final int userId;
   final String username;
   final String fullName;
@@ -165,7 +175,8 @@ class Session {
   final Set<String> _perms;
 
   Set<String> get permissions => _perms;
-  bool can(String perm) => _perms.contains(perm);
+  bool can(String perm) =>
+      _perms.contains(perm) && (!readOnly || _looks(perm));
   void require(String perm) {
     if (!can(perm)) throw PermissionDenied(perm);
   }

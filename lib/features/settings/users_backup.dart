@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../app/window_title.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/accounting/accounting_service.dart';
@@ -423,7 +424,12 @@ class _BS extends ConsumerState<BackupTab> {
       await blocking(
         context,
         wait,
-        () => BackupService.restoreFile(dbFile, path, sv.db.close),
+        () async {
+          // an extra window holds the database open, and Windows cannot
+          // replace a file in use
+          await closeExtraWindows();
+          await BackupService.restoreFile(dbFile, path, sv.db.close);
+        },
       );
     } catch (e) {
       if (mounted)

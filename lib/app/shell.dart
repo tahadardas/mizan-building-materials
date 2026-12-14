@@ -1,4 +1,5 @@
 import '../core/widgets/commands.dart';
+import '../core/widgets/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +17,7 @@ import '../features/sales/invoice_dialog.dart';
 import '../features/employees/attendance_dialogs.dart';
 import '../features/equipment/equipment_dialogs.dart';
 import 'providers.dart';
+import 'secondary_window.dart';
 import 'theme.dart';
 
 /// Whether the side menu is folded to icons.
@@ -198,6 +200,19 @@ class Shell extends ConsumerWidget {
                       s.fullName,
                       style: const TextStyle(color: Colors.white70),
                     ),
+                    if (s.can('reports:view') || s.can('contacts:view'))
+                      IconButton(
+                        tooltip:
+                            'نافذة إضافية لكشف الحساب والتقارير (للشاشة الثانية)',
+                        onPressed: () => guard(
+                          context,
+                          () => openExtraWindow(s.userId),
+                        ),
+                        icon: const Icon(
+                          Icons.open_in_new,
+                          color: Colors.white,
+                        ),
+                      ),
                     IconButton(
                       tooltip: 'تسجيل الخروج',
                       onPressed: () =>

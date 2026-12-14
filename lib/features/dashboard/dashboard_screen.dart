@@ -6,6 +6,7 @@ import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
+import 'monthly_chart.dart';
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
@@ -78,6 +79,7 @@ class DashboardScreen extends ConsumerWidget {
       'low': low,
       'stock': stock,
       'profit': profit,
+      'months': await monthlyFigures(sv, t),
       'provisional': (await sv.profit.costStatus(
         from: ms,
         to: today(),
@@ -237,6 +239,14 @@ class DashboardScreen extends ConsumerWidget {
                   ],
                 ],
               ),
+              if (s.can('reports:view')) ...[
+                gap(12),
+                MonthlyChart(
+                  months: d['months'] as List<MonthFigures>,
+                  base: d['base'] as String,
+                  showProfit: s.canSeeProfit,
+                ),
+              ],
               gap(12),
               SizedBox(
                 height: 330,

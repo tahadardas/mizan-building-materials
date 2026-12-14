@@ -312,16 +312,20 @@ class _S extends ConsumerState<ReportsScreen> {
                               },
                             ),
                           ),
-                          gap(),
-                          FilledButton.icon(
-                            icon: const Icon(Icons.edit_note, size: 20),
-                            label: const Text('بيانات البيان'),
-                            onPressed: () async {
-                              if (await showTaxDialog(context, ref, year)) {
-                                _run();
-                              }
-                            },
-                          ),
+                          // saving these figures belongs to the main window
+                          if (!(ref.read(sessionProvider)?.readOnly ??
+                              false)) ...[
+                            gap(),
+                            FilledButton.icon(
+                              icon: const Icon(Icons.edit_note, size: 20),
+                              label: const Text('بيانات البيان'),
+                              onPressed: () async {
+                                if (await showTaxDialog(context, ref, year)) {
+                                  _run();
+                                }
+                              },
+                            ),
+                          ],
                           gap(),
                           OutlinedButton.icon(
                             icon: const Icon(

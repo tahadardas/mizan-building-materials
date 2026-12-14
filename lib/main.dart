@@ -1,12 +1,15 @@
 import 'dart:io';
+import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'app/instance_lock.dart';
 import 'app/providers.dart';
 import 'app/recovery.dart';
 import 'app/root.dart';
+import 'app/secondary_window.dart';
 import 'app/theme.dart';
 import 'app/window_title.dart';
 import 'core/database/app_database.dart';
@@ -14,20 +17,35 @@ import 'core/services.dart';
 import 'core/widgets/busy.dart';
 import 'core/widgets/unsaved.dart';
 
-Future<void> main() async {
+/// Empty for the program's own window, null if an extra window cannot tell.
+/// The answer comes from the running engine: the command line, which anyone can
+/// type, only says that it is worth waiting for one.
+Future<String?> _windowArguments(List<String> argv) async {
+  // an extra window's engine can start before the plugin is attached to it
+  final extra = argv.firstOrNull == 'multi_window';
+  for (var i = 0; i < (extra ? 100 : 1); i++) {
+    try {
+      return (await WindowController.fromCurrentEngine()).arguments;
+    } catch (_) {
+      if (extra) await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+  }
+  return extra ? null : '';
+}
+
+Future<void> main(List<String> argv) async {
   WidgetsFlutterBinding.ensureInitialized();
   // Data lives next to the program: <install folder>\Mizan\mizan.db
   final dir = Directory(
     p.join(File(Platform.resolvedExecutable).parent.path, 'Mizan'),
   );
   await dir.create(recursive: true);
+  // a second window of this same program: no lock, no upgrade, no sign-in
+  final extra = await _windowArguments(argv);
+  // no answer: show the window's own error rather than a second sign-in screen
+  if (extra != '') return runExtraWindow(dir, extra ?? '');
   // single instance: a second copy (or a restore in progress) must not open the DB
-  final lockFile = await File(
-    p.join(dir.path, 'mizan.lock'),
-  ).open(mode: FileMode.write);
-  try {
-    await lockFile.lock(FileLock.exclusive);
-  } catch (_) {
+  if (await lockInstance(File(p.join(dir.path, 'mizan.lock'))) == null) {
     runApp(
       const Directionality(
         textDirection: TextDirection.rtl,
@@ -173,6 +191,10 @@ class _MizanAppState extends ConsumerState<MizanApp> {
 
   @override
   Widget build(BuildContext context) {
+    // signing out signs out every window
+    ref.listen(sessionProvider, (_, s) {
+      if (s == null) closeExtraWindows();
+    });
     // the business's own name from its settings, never a hard-coded one
     final title = appTitle(ref.watch(centerNameProvider) ?? widget.centerName);
     if (title != _titled) setWindowTitle(_titled = title);
