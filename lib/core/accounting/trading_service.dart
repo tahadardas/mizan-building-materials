@@ -241,7 +241,19 @@ class TradingService {
         );
       }
       // reverse on the original date so the corrected document can keep it
-      await cancel(id, 'تصحيح: $reason', reverseDate: h['date'] as String);
+      try {
+        await cancel(
+          id,
+          'تصحيح: $reason',
+          reverseDate: h['date'] as String,
+          forCorrection: true,
+        );
+      } on AppException catch (e) {
+        if (h['doc_type'] != 'purchase') rethrow;
+        throw AppException(
+          '${e.message}\nلإضافة مادة جديدة فقط سجّلها في فاتورة شراء ثانية.',
+        );
+      }
       final nid = await _insert(i);
       await db.upd('UPDATE invoices SET corrects_id=? WHERE id=?', [id, nid]);
       await db.upd('UPDATE invoices SET corrected_by_id=? WHERE id=?', [
@@ -1334,7 +1346,12 @@ class TradingService {
     }
   }
 
-  Future<void> cancel(int id, String reason, {String? reverseDate}) async {
+  Future<void> cancel(
+    int id,
+    String reason, {
+    String? reverseDate,
+    bool forCorrection = false,
+  }) async {
     final h = await db.q1('SELECT * FROM invoices WHERE id=?', [id]);
     if (h == null) throw AppException('الفاتورة غير موجودة');
     _req('${_mod(h['doc_type'] as String)}:cancel');
@@ -1364,8 +1381,11 @@ class TradingService {
           );
         }
         await _guardCostDependencies(id, h['doc_type'] as String);
-        if (h['doc_type'] == 'purchase')
+        if (h['doc_type'] == 'purchase') {
+          // a correction posts the goods again, which settles them again
+          if (forCorrection) await neg.unsettle('invoice', id, today);
           await neg.guardReceiptCancel('invoice', id);
+        }
         if (h['doc_type'] == 'sale') await neg.onSaleCancel(id);
         if (h['doc_type'] == 'sale_return') await neg.onReturnCancel(id);
         await inv.reverseSource('invoice', id, today);

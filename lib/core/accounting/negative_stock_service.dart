@@ -309,6 +309,42 @@ class NegativeStockService {
     }
   }
 
+  /// Undoes what a receipt settled, so the receipt can be reversed and posted
+  /// again (a correction, inside its transaction): the layers reopen and the
+  /// cost difference is taken back. Refused once a covered line was returned,
+  /// because that return was priced with the settled cost.
+  Future<void> unsettle(String sourceType, int sourceId, String date) async {
+    final rows = await db.q(
+      'SELECT * FROM negative_stock_settlements WHERE in_source_type=? AND in_source_id=? ORDER BY id DESC',
+      [sourceType, sourceId],
+    );
+    if (rows.isEmpty) return;
+    final returned = await db.scalarInt(
+      "SELECT COUNT(*) FROM negative_stock_settlements s JOIN negative_stock_layers l ON l.id=s.layer_id JOIN invoice_items r ON r.original_item_id=l.source_invoice_item_id JOIN invoices v ON v.id=r.invoice_id WHERE s.in_source_type=? AND s.in_source_id=? AND v.status='posted' AND v.doc_type='sale_return'",
+      [sourceType, sourceId],
+    );
+    if (returned > 0) {
+      throw AppException(
+        'لا يمكن تصحيح هذا المستند: غطّى بيعاً بالسالب أُرجع جزء منه. ألغِ المرتجع أولاً، أو سجّل المادة الناقصة في مستند جديد.',
+      );
+    }
+    for (final s in rows) {
+      final sid = s['id'] as int;
+      // only the first settlement of a receipt line carries the postings
+      await inv.reverseSource('neg_settle', sid, date);
+      await acc.reverse('neg_settle', sid, date, 'تصحيح المستند المسوّي');
+      await db.upd(
+        "UPDATE negative_stock_layers SET remaining_negative_qty=remaining_negative_qty+?, remaining_provisional_cost=remaining_provisional_cost+?, status=CASE WHEN remaining_negative_qty+?=original_negative_qty THEN 'open' ELSE 'partial' END WHERE id=?",
+        [s['qty'], s['provisional_cost'], s['qty'], s['layer_id']],
+      );
+      await db.upd(
+        "DELETE FROM cost_adjustments WHERE source_type='neg_settle' AND source_id=?",
+        [sid],
+      );
+      await db.upd('DELETE FROM negative_stock_settlements WHERE id=?', [sid]);
+    }
+  }
+
   /// A receipt being cancelled must not have settled negative layers.
   Future<void> guardReceiptCancel(String sourceType, int sourceId) async {
     final n = await db.scalarInt(

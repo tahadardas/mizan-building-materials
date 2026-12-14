@@ -76,7 +76,12 @@ class DataGrid extends StatefulWidget {
     this.ruled = false,
     this.copyModule,
     this.copyNeeds = const {},
+    this.detail,
   });
+
+  /// Draws a row marked `_line`: a sub-line of the record above it, carrying
+  /// that record's fields so that opening it opens the record.
+  final Widget Function(DRow r)? detail;
   final Color? Function(DRow r)? rowColor;
 
   /// Lines between the columns, as in a ledger. A row marked `_strong` is a
@@ -121,7 +126,7 @@ class _DataGridState extends State<DataGrid> {
   /// What identifies a record across searches, filters and reloads.
   static Object _id(DRow r) => r['id'] == null && r['source_id'] == null
       ? r.values.join('|')
-      : '${r['source_type']}|${r['source_id']}|${r['id']}';
+      : '${r['source_type']}|${r['source_id']}|${r['id']}|${r['_line']}';
 
   @override
   void didUpdateWidget(DataGrid old) {
@@ -166,7 +171,9 @@ class _DataGridState extends State<DataGrid> {
 
   void _open(DRow r) => widget.onOpen?.call(r);
 
-  String _rowText(DRow r) => widget.cols.map((c) => c.text(r)).join('\t');
+  String _rowText(DRow r) => r['_line'] != null
+      ? '${r['_text']}'
+      : widget.cols.map((c) => c.text(r)).join('\t');
 
   Widget _cell(Col c, DRow r, {bool head = false, bool bold = false}) {
     final t = head ? c.title : c.text(r);
@@ -431,12 +438,18 @@ class _DataGridState extends State<DataGrid> {
                                       ? C.line
                                       : (widget.rowColor?.call(r) ??
                                             (i.isOdd ? C.stripe : C.surface)),
-                                  child: Row(
-                                    children: [
-                                      for (final c in widget.cols)
-                                        _cell(c, r, bold: r['_strong'] == true),
-                                    ],
-                                  ),
+                                  child: r['_line'] != null
+                                      ? widget.detail!(r)
+                                      : Row(
+                                          children: [
+                                            for (final c in widget.cols)
+                                              _cell(
+                                                c,
+                                                r,
+                                                bold: r['_strong'] == true,
+                                              ),
+                                          ],
+                                        ),
                                 ),
                               ),
                             );

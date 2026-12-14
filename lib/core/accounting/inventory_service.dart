@@ -148,7 +148,9 @@ class InventoryService {
     final newValue = qtyBase > 0 ? b.value + value : b.value - value;
     if (newValue < 0 &&
         !(allowNeg && newQty <= 0) &&
-        !(b.qty < 0 && newQty <= 0)) {
+        !(b.qty < 0 && newQty <= 0) &&
+        // undoing a receipt that had covered sales: the shortage comes back
+        !(type == 'reversal' && newQty < 0)) {
       throw AppException(
         'العملية تجعل قيمة المخزون سالبة؛ لا يمكن تنفيذها (استخدم مرتجعاً أو تسوية جرد معتمدة)',
       );

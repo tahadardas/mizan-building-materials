@@ -5,6 +5,7 @@ import '../../core/widgets/screen_keys.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/view_memory.dart';
+import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
@@ -47,7 +48,60 @@ class _S extends ConsumerState<InvoicesScreen> {
   Future<List<DRow>> _load() async {
     final rows = await _query();
     more = rows.length > _ps;
-    return more ? rows.sublist(0, _ps) : rows;
+    final shown = more ? rows.sublist(0, _ps) : rows;
+    return widget.docType == 'purchase' ? _withLines(shown) : shown;
+  }
+
+  /// Each invoice followed by its materials, as a statement lists them.
+  Future<List<DRow>> _withLines(List<DRow> invoices) async {
+    if (invoices.isEmpty) return invoices;
+    final items = await ref.read(servicesProvider).db.q(
+      'SELECT i.id,i.invoice_id,i.qty,i.unit_price,i.line_total,p.name pname,u.name uname FROM invoice_items i JOIN products p ON p.id=i.product_id JOIN units u ON u.id=i.unit_id WHERE i.invoice_id IN (${List.filled(invoices.length, '?').join(',')}) ORDER BY i.id',
+      [for (final v in invoices) v['id']],
+    );
+    return [
+      for (final v in invoices) ...[
+        {...v, '_strong': true},
+        for (final i in items)
+          if (i['invoice_id'] == v['id'])
+            {
+              ...v,
+              '_line': i['id'],
+              '_cells': _lineCells(i, v['cur'] as String),
+              '_text': _lineCells(i, v['cur'] as String).join('\t'),
+            },
+      ],
+    ];
+  }
+
+  static List<String> _lineCells(DRow i, String cur) => [
+    '${i['pname']}',
+    '${Fx.qty(i['qty'] as int)} ${i['uname']}',
+    'السعر ${fmtMoney(i['unit_price'] as int, cur)}',
+    fmtMoney(i['line_total'] as int, cur),
+  ];
+
+  Widget _line(DRow r) {
+    final cells = r['_cells'] as List<String>;
+    return Padding(
+      // set in from the invoice number
+      padding: const EdgeInsetsDirectional.only(start: 64),
+      child: Row(
+        children: [
+          for (var i = 0; i < cells.length; i++)
+            Expanded(
+              flex: i == 0 ? 3 : 2,
+              child: Text(
+                bidi(cells[i]),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5, color: C.muted),
+              ),
+            ),
+          const Spacer(flex: 4),
+        ],
+      ),
+    );
   }
 
   Future<List<DRow>> _query() => ref.read(servicesProvider).db.q(
@@ -254,6 +308,7 @@ class _S extends ConsumerState<InvoicesScreen> {
               onRetry: reload,
               builder: (_, rows) => DataGrid(
                 copyModule: module,
+                detail: _line,
                 cols: [
                   Col('الرقم', 'number', fmt: docNo),
                   const Col('التاريخ', 'date'),
