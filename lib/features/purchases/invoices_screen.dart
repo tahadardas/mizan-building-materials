@@ -49,7 +49,7 @@ class _S extends ConsumerState<InvoicesScreen> {
     final rows = await _query();
     more = rows.length > _ps;
     final shown = more ? rows.sublist(0, _ps) : rows;
-    return widget.docType == 'purchase' ? _withLines(shown) : shown;
+    return _withLines(shown);
   }
 
   /// Each invoice followed by its materials, as a statement lists them.
