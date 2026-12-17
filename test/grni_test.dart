@@ -103,6 +103,22 @@ void main() {
     await integrity();
   });
 
+  test('a cancelled sale whose goods covered a negative sale passes the '
+      'invoiced price on to it', () async {
+    final t = await trip('10');
+    final first = await sell(sand, m3, '10', '20', date: '2026-02-05');
+    await sv.accounting.setSetting('allow_negative_stock', '1');
+    await sell(sand, m3, '4', '20', date: '2026-02-06');
+    await sv.trading.cancel(first, 'خطأ', reverseDate: '2026-02-06');
+    expect(await stock(sand), d('6'));
+    expect(await sv_(sand), d('30'));
+    await billTrips([t], '10', '8');
+    expect(await bal('2150'), 0);
+    expect(await sv_(sand), d('48'));
+    expect(await bal('5100'), d('32'));
+    await integrity();
+  });
+
   test('A04: several trips on one invoice', () async {
     final a = await trip('6'), b = await trip('4');
     await billTrips([a, b], '10', '8');

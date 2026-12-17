@@ -177,7 +177,7 @@ class AccountingService {
          LEFT JOIN (
            SELECT l.product_id, SUM(l.original_negative_qty
              - COALESCE((SELECT SUM(s.qty) FROM negative_stock_settlements s WHERE s.layer_id=l.id
-                 AND COALESCE((SELECT MIN(i.date) FROM inventory_movements i WHERE i.source_type=s.in_source_type AND i.source_id=s.in_source_id),substr(s.settled_at,1,10))<=?
+                 AND COALESCE((SELECT MIN(i.date) FROM inventory_movements i WHERE i.source_id=s.in_source_id AND (i.source_type=s.in_source_type OR (s.in_source_type=i.source_type||'_cancel' AND i.type='reversal'))),substr(s.settled_at,1,10))<=?
                  AND NOT ${reversedBy('s.in_source_type', 's.in_source_id')}),0)
              - COALESCE((SELECT SUM(y.qty) FROM layer_returns y JOIN invoices v ON v.id=y.return_invoice_id WHERE y.layer_id=l.id AND v.date<=?
                  AND NOT ${reversedBy("'invoice'", 'v.id')}),0)) q

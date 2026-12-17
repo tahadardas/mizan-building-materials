@@ -345,6 +345,18 @@ class NegativeStockService {
     }
   }
 
+  /// Products of the invoice whose stock and open layers agree (a negative
+  /// balance equals the open layers, a non-negative one has none), by id.
+  Future<Map<int, String>> consistentProducts(int invoiceId) async => {
+    for (final r in await db.q(
+      "SELECT p.id, p.name FROM products p LEFT JOIN stock_balances b ON b.product_id=p.id "
+      "WHERE p.id IN (SELECT product_id FROM invoice_items WHERE invoice_id=?) "
+      "AND MAX(0,-COALESCE(b.qty,0))=(SELECT COALESCE(SUM(remaining_negative_qty),0) FROM negative_stock_layers l WHERE l.product_id=p.id AND l.status IN ('open','partial'))",
+      [invoiceId],
+    ))
+      r['id'] as int: r['name'] as String,
+  };
+
   /// A receipt being cancelled must not have settled negative layers.
   Future<void> guardReceiptCancel(String sourceType, int sourceId) async {
     final n = await db.scalarInt(

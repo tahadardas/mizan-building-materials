@@ -385,6 +385,12 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
         bindings: {
           once(LogicalKeyboardKey.keyS, control: true): _save,
           once(LogicalKeyboardKey.escape): closeWindow,
+          once(LogicalKeyboardKey.home, control: true): () async {
+            if (!typingNow()) _openId(await docFirst(ref, 'voucher'));
+          },
+          once(LogicalKeyboardKey.end, control: true): () async {
+            if (!typingNow()) _openId(await docLast(ref, 'voucher'));
+          },
         },
         child: Dialog(
           child: ConstrainedBox(

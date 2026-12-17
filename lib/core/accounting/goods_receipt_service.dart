@@ -64,6 +64,42 @@ class GoodsReceiptService {
     );
   }
 
+  /// Goods that come back because the movement [out] is being reversed (a
+  /// cancelled sale or purchase return) cover open negative layers like any
+  /// other inbound stock. Called BEFORE the reversing movement is posted.
+  /// What [out] itself had sold negative never existed, so it covers nothing.
+  Future<void> coverByReversal(DRow out, int value, String date) async {
+    final pid = out['product_id'] as int;
+    var qty = -(out['qty_base'] as int), val = value;
+    if (out['type'] == 'sale' && out['source_item_id'] != null) {
+      final own = await db.q1(
+        'SELECT COALESCE(SUM(original_negative_qty),0) q, COALESCE(SUM(provisional_total_cost),0) c FROM negative_stock_layers WHERE source_invoice_item_id=?',
+        [out['source_item_id']],
+      );
+      qty -= own!['q'] as int;
+      val -= own['c'] as int;
+    }
+    if (qty <= 0) return;
+    final open = await db.q1(
+      "SELECT MAX(sale_date) d FROM negative_stock_layers WHERE product_id=? AND status IN ('open','partial')",
+      [pid],
+    );
+    final last = open?['d'] as String?;
+    if (last == null) return;
+    await neg.settle(
+      productId: pid,
+      qtyIn: qty,
+      actualValue: val < 0 ? 0 : val,
+      // a correction reverses on the original date; the cost difference cannot
+      // be recognised before the sale it belongs to
+      date: last.compareTo(date) > 0 ? last : date,
+      inSourceType: '${out['source_type']}_cancel',
+      inSourceId: out['source_id'] as int,
+      itemId: out['id'] as int,
+      docNo: out['doc_no'] as String?,
+    );
+  }
+
   /// Quarry trip received before invoicing: provisional cost = last reliable
   /// cost, or the estimate supplied by an authorised user.
   Future<int> receiveTrip({

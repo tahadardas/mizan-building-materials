@@ -1358,6 +1358,9 @@ class TradingService {
     await db.transaction(() async {
       final st = h['status'];
       if (st == 'cancelled') throw AppException('المستند ملغى مسبقاً');
+      final sound = st == 'posted'
+          ? await neg.consistentProducts(id)
+          : const <int, String>{};
       if (st == 'posted') {
         final rets = await db.scalarInt(
           "SELECT COUNT(*) FROM invoices WHERE original_invoice_id=? AND status='posted'",
@@ -1404,6 +1407,16 @@ class TradingService {
           id,
           reverseDate ?? DateTime.now().toIso8601String().substring(0, 10),
         );
+        // e.g. a return that closed a negative sale, after new stock arrived:
+        // undoing it would leave a negative sale open beside positive stock
+        final now = await neg.consistentProducts(id);
+        for (final p in sound.entries) {
+          if (!now.containsKey(p.key)) {
+            throw AppException(
+              'لا يمكن إلغاء هذا المستند: حركات لاحقة للمادة ${p.value} (بيع بالسالب أو بضاعة وصلت بعده) تعتمد عليه. سجّل التصحيح بفاتورة جديدة.',
+            );
+          }
+        }
       }
       await db.upd(
         'UPDATE equipment_trips SET purchase_invoice_id=NULL WHERE purchase_invoice_id=?',

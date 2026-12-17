@@ -336,6 +336,44 @@ class InventoryService {
       'SELECT * FROM inventory_movements WHERE product_id=? AND id>=? ORDER BY id',
       [productId, from],
     );
+    // The share of a value change [dv] of [units] inbound units that belongs to
+    // the negative sales those units settled.
+    Future<void> passOn(List<DRow> sets, int dv, int units) async {
+      final covered = sets.fold<int>(0, (a, s) => a + (s['qty'] as int));
+      if (covered <= 0 || units <= 0) return;
+      var left = Fx.mulDiv(dv, covered < units ? covered : units, units);
+      var qtyLeft = covered;
+      for (final s in sets) {
+        final item = s['item'] as int;
+        final part = Fx.mulDiv(left, s['qty'] as int, qtyLeft);
+        left -= part;
+        qtyLeft -= s['qty'] as int;
+        final sm =
+            saleMoves[item] ??
+            await db.q1(
+              "SELECT * FROM inventory_movements WHERE source_item_id=? AND type='sale'",
+              [item],
+            );
+        if (part == 0 || sm == null) continue;
+        out.add((
+          movementId: sm['id'] as int,
+          type: 'sale',
+          sourceType: 'invoice',
+          sourceId: sm['source_id'] as int,
+          diff: part,
+        ));
+        await _addReprice(sm['id'] as int, part, sourceType, sourceId);
+        final ch = saleChange[item];
+        final old = ch?.$1 ?? eff(sm) + await settled(item);
+        saleChange[item] = (
+          old,
+          (ch?.$2 ?? old) + part,
+          (sm['qty_base'] as int).abs(),
+        );
+        vb -= part;
+      }
+    }
+
     for (final m in rows) {
       final id = m['id'] as int;
       final q = m['qty_base'] as int;
@@ -365,6 +403,21 @@ class InventoryService {
           sourceId: m['source_id'] as int,
           diff: q > 0 ? -(nv - r) : nv - r,
         ));
+        // goods that came back and covered negative sales pass their share on
+        if (q > 0 && nv != r) {
+          final own = await db.scalarInt(
+            'SELECT COALESCE(SUM(l.original_negative_qty),0) FROM negative_stock_layers l JOIN inventory_movements o ON o.source_item_id=l.source_invoice_item_id WHERE o.id=?',
+            [revOf],
+          );
+          await passOn(
+            await db.q(
+              'SELECT s.qty, l.source_invoice_item_id item FROM negative_stock_settlements s JOIN negative_stock_layers l ON l.id=s.layer_id WHERE s.in_source_type=? AND s.in_source_id=? AND s.in_item_id=? ORDER BY s.id',
+              ['${m['source_type']}_cancel', m['source_id'], revOf],
+            ),
+            nv - r,
+            q - own,
+          );
+        }
       } else if (q > 0) {
         // returned GOODS follow the re-costed sale they undo. The part that
         // only cancelled the sale's own negative layer keeps its provisional
@@ -405,44 +458,14 @@ class InventoryService {
             diff: -dv, // a dearer inbound lowers cost of goods sold
           ));
           // part of it covered earlier negative sales: pass that share on
-          final sets = await db.q(
-            'SELECT s.qty, l.source_invoice_item_id item FROM negative_stock_settlements s JOIN negative_stock_layers l ON l.id=s.layer_id WHERE s.in_source_type=? AND s.in_source_id=? AND s.in_item_id IN (0,?) ORDER BY s.id',
-            [m['source_type'], m['source_id'], m['source_item_id'] ?? 0],
+          await passOn(
+            await db.q(
+              'SELECT s.qty, l.source_invoice_item_id item FROM negative_stock_settlements s JOIN negative_stock_layers l ON l.id=s.layer_id WHERE s.in_source_type=? AND s.in_source_id=? AND s.in_item_id IN (0,?) ORDER BY s.id',
+              [m['source_type'], m['source_id'], m['source_item_id'] ?? 0],
+            ),
+            dv,
+            q,
           );
-          final covered = sets.fold<int>(0, (a, s) => a + (s['qty'] as int));
-          if (covered > 0) {
-            final share = Fx.mulDiv(dv, covered < q ? covered : q, q);
-            var left = share, qtyLeft = covered;
-            for (final s in sets) {
-              final item = s['item'] as int;
-              final part = Fx.mulDiv(left, s['qty'] as int, qtyLeft);
-              left -= part;
-              qtyLeft -= s['qty'] as int;
-              final sm =
-                  saleMoves[item] ??
-                  await db.q1(
-                    "SELECT * FROM inventory_movements WHERE source_item_id=? AND type='sale'",
-                    [item],
-                  );
-              if (part == 0 || sm == null) continue;
-              out.add((
-                movementId: sm['id'] as int,
-                type: 'sale',
-                sourceType: 'invoice',
-                sourceId: sm['source_id'] as int,
-                diff: part,
-              ));
-              await _addReprice(sm['id'] as int, part, sourceType, sourceId);
-              final ch = saleChange[item];
-              final old = ch?.$1 ?? eff(sm) + await settled(item);
-              saleChange[item] = (
-                old,
-                (ch?.$2 ?? old) + part,
-                (sm['qty_base'] as int).abs(),
-              );
-              vb -= part;
-            }
-          }
         }
       } else {
         final o = -q;
@@ -567,6 +590,7 @@ class InventoryService {
         continue;
       }
       final v = (m['value_base'] as int).abs() + repriced;
+      if (q < 0) await receipts?.coverByReversal(m, v, date);
       await move(
         productId: m['product_id'] as int,
         date: date,

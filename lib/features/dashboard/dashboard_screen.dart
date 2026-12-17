@@ -54,16 +54,14 @@ class DashboardScreen extends ConsumerWidget {
     final stock = await db.q(
       "SELECT p.name,u.name unit,COALESCE(b.qty,0) qty FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 ORDER BY p.code",
     );
-    int profit = 0;
     final ms = monthStart();
-    final pr = await db.q(
-      "SELECT a.code, COALESCE(SUM(l.credit_base-l.debit_base),0) v FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE e.date>=? AND a.type IN ('revenue','expense') GROUP BY a.code",
-      [ms],
+    // one source for the tile and the chart: entries dated in this month only
+    final months = await monthlyFigures(sv, t);
+    final adrift = await db.q(
+      "SELECT p.name FROM products p LEFT JOIN stock_balances b ON b.product_id=p.id WHERE MAX(0,-COALESCE(b.qty,0))<>(SELECT COALESCE(SUM(remaining_negative_qty),0) FROM negative_stock_layers l WHERE l.product_id=p.id AND l.status IN ('open','partial')) ORDER BY p.name",
     );
-    for (final r in pr) {
-      profit += r['v'] as int;
-    }
     return {
+      'adrift': adrift.map((r) => r['name']).join('، '),
       'negCount': await sv.db.scalarInt(
         "SELECT COUNT(*) FROM negative_stock_layers WHERE status IN ('open','partial')",
       ),
@@ -78,8 +76,8 @@ class DashboardScreen extends ConsumerWidget {
       'emps': emps,
       'low': low,
       'stock': stock,
-      'profit': profit,
-      'months': await monthlyFigures(sv, t),
+      'profit': months.last.profit,
+      'months': months,
       'provisional': (await sv.profit.costStatus(
         from: ms,
         to: today(),
@@ -158,6 +156,20 @@ class DashboardScreen extends ConsumerWidget {
                   ),
                   child: Text(
                     'فشل النسخ الاحتياطي التلقائي: ${d['backupError']}',
+                    style: const TextStyle(color: C.danger),
+                  ),
+                ),
+                gap(),
+              ],
+              if ((d['adrift'] as String).isNotEmpty) ...[
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: C.danger.withValues(alpha: .1),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'رصيد المواد التالية لا يطابق مبيعاتها بالسالب: ${d['adrift']}. افتح الإعدادات ← سلامة النظام وراجعها قبل الاعتماد على تكلفتها وربحها.',
                     style: const TextStyle(color: C.danger),
                   ),
                 ),
