@@ -2,11 +2,13 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../app/window_title.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/accounting/accounting_service.dart';
 import '../../core/backup/backup_service.dart';
 import '../../core/permissions/permissions.dart';
+import '../../core/widgets/busy.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/form_dialog.dart';
@@ -99,19 +101,8 @@ class _US extends ConsumerState<UsersTab> {
         ),
       ],
       () async {
-        sv.session?.require('users:edit');
-        if (sv.session?.userId == r['id'])
-          throw AppException('لا يمكنك تغيير مجموعة حسابك الحالي');
-        await sv.db.upd('UPDATE users SET role_id=? WHERE id=?', [
-          role,
-          r['id'],
-        ]);
-        await sv.accounting.audit(
-          'update',
-          'users',
-          r['id'],
-          newData: {'role_id': role},
-        );
+        sv.session.need('users:edit');
+        await sv.auth.changeRole(r['id'] as int, role!, sv.session!);
       },
     );
     if (ok) reload();
@@ -143,7 +134,7 @@ class _US extends ConsumerState<UsersTab> {
       'مجموعة صلاحيات جديدة',
       (_) => [TF(n, 'اسم المجموعة')],
       () async {
-        sv.session?.require('users:add');
+        sv.session.need('users:add');
         if (n.text.trim().isEmpty) throw AppException('الاسم مطلوب');
         await sv.db.ins('INSERT INTO roles(name) VALUES(?)', [n.text.trim()]);
         await sv.accounting.audit('create', 'roles', n.text.trim());
@@ -174,6 +165,7 @@ class _US extends ConsumerState<UsersTab> {
               child: AsyncBox<List<DRow>>(
                 future: users,
                 builder: (_, rows) => DataGrid(
+                  copyModule: 'users',
                   cols: const [
                     Col('المستخدم', 'username'),
                     Col('الاسم', 'full_name', flex: 2),
@@ -185,19 +177,14 @@ class _US extends ConsumerState<UsersTab> {
                     MenuAct('تغيير كلمة المرور', _pw, icon: Icons.password),
                     MenuAct('تغيير المجموعة', _role, icon: Icons.swap_horiz),
                     MenuAct('إيقاف / تفعيل', (r) async {
-                      await guard(
-                        context,
-                        () => ref
-                            .read(servicesProvider)
-                            .master
-                            .setActive(
-                              'users',
-                              'users',
-                              r['id']!,
-                              r['active'] != 1,
-                            ),
-                        ok: 'تم',
-                      );
+                      await guard(context, () {
+                        final sv = ref.read(servicesProvider);
+                        return sv.auth.setUserActive(
+                          r['id'] as int,
+                          r['active'] != 1,
+                          sv.session!,
+                        );
+                      }, ok: 'تم');
                       reload();
                     }, icon: Icons.toggle_on),
                   ],
@@ -226,6 +213,7 @@ class _US extends ConsumerState<UsersTab> {
               child: AsyncBox<List<DRow>>(
                 future: roles,
                 builder: (_, rows) => DataGrid(
+                  copyModule: 'users',
                   cols: const [
                     Col('المجموعة', 'name', flex: 2),
                     Col('نظامية', 'is_system', type: CT.bool_),
@@ -391,9 +379,12 @@ class _BS extends ConsumerState<BackupTab> {
   Future<void> _saveSettings() async {
     final a = ref.read(servicesProvider).accounting;
     await guard(context, () async {
-      ref.read(servicesProvider).session?.require('backup:edit');
+      ref.read(servicesProvider).session.need('backup:edit');
       await a.setSetting('backup_dir', dir.text.trim());
-      await a.setSetting('backup_keep', '${int.tryParse(keep.text) ?? 14}');
+      await a.setSetting(
+        'backup_keep',
+        '${int.tryParse(keep.text.replaceAll(',', '')) ?? 14}',
+      );
       await a.setSetting('backup_daily', daily ? '1' : '0');
       await a.setSetting('backup_on_exit', onExit ? '1' : '0');
     }, ok: 'تم حفظ إعدادات النسخ');
@@ -403,7 +394,7 @@ class _BS extends ConsumerState<BackupTab> {
   Future<void> _now() async {
     setState(() => busy = true);
     await guard(context, () async {
-      ref.read(servicesProvider).session?.require('backup:add');
+      ref.read(servicesProvider).session.need('backup:add');
       final p = await ref.read(servicesProvider).backup.backupNow();
       if (mounted) toast(context, 'تم إنشاء النسخة والتحقق منها: $p');
     });
@@ -421,15 +412,30 @@ class _BS extends ConsumerState<BackupTab> {
       return;
     if (!mounted) return;
     var ok = false;
+    const wait = 'جارٍ استعادة البيانات… لا تغلق البرنامج.';
     await guard(context, () async {
-      sv.session?.require('backup:edit');
-      await sv.backup.prepareRestore(path);
+      sv.session.need('backup:edit');
+      await blocking(context, wait, () => sv.backup.prepareRestore(path));
       ok = true;
     });
     if (!ok || !mounted) return;
     final dbFile = sv.db.file!;
-    await sv.db.close();
-    await BackupService.applyRestore(dbFile, path);
+    try {
+      await blocking(
+        context,
+        wait,
+        () async {
+          // an extra window holds the database open, and Windows cannot
+          // replace a file in use
+          await closeExtraWindows();
+          await BackupService.restoreFile(dbFile, path, sv.db.close);
+        },
+      );
+    } catch (e) {
+      if (mounted)
+        toast(context, e is AppException ? e.message : '$e', error: true);
+      // the live connection may be closed: restart so the app reopens the (original) file
+    }
     await Process.start(
       Platform.resolvedExecutable,
       const [],
@@ -446,66 +452,70 @@ class _BS extends ConsumerState<BackupTab> {
       children: [
         SizedBox(
           width: 400,
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'إعدادات النسخ الاحتياطي',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 16,
-                      color: C.primary,
+          child: SingleChildScrollView(
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'إعدادات النسخ الاحتياطي',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                        color: C.primary,
+                      ),
                     ),
-                  ),
-                  gap(),
-                  TF(
-                    dir,
-                    'مجلد النسخ (فارغ = الافتراضي)',
-                    suffix: IconButton(
-                      icon: const Icon(Icons.folder_open),
-                      onPressed: () async {
-                        final d = await FilePicker.getDirectoryPath();
-                        if (d != null) setState(() => dir.text = d);
-                      },
+                    gap(),
+                    TF(
+                      dir,
+                      'مجلد النسخ (فارغ = الافتراضي)',
+                      suffix: IconButton(
+                        icon: const Icon(Icons.folder_open),
+                        onPressed: () async {
+                          final d = await FilePicker.getDirectoryPath();
+                          if (d != null) setState(() => dir.text = d);
+                        },
+                      ),
                     ),
-                  ),
-                  gap(),
-                  TF(keep, 'عدد النسخ المحفوظة', num: true),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('نسخة تلقائية يومية'),
-                    value: daily,
-                    onChanged: (v) => setState(() => daily = v),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('نسخة عند الإغلاق (عند وجود تغييرات)'),
-                    value: onExit,
-                    onChanged: (v) => setState(() => onExit = v),
-                  ),
-                  FilledButton(
-                    onPressed: _saveSettings,
-                    child: const Text('حفظ الإعدادات'),
-                  ),
-                  gap(),
-                  OutlinedButton.icon(
-                    onPressed: busy ? null : _now,
-                    icon: const Icon(Icons.backup),
-                    label: const Text('نسخة احتياطية الآن'),
-                  ),
-                  gap(),
-                  Text(
-                    'آخر نسخة: ${last.isEmpty ? 'لا يوجد' : last.replaceFirst('T', ' ').substring(0, 16)}',
-                    style: const TextStyle(color: C.muted),
-                  ),
-                  const Text(
-                    'تُنشأ النسخ بآلية SQLite الآمنة (متوافقة مع WAL) وتُفحص سلامتها تلقائياً. اختر قرصاً خارجياً/USB كمجلد للنسخ لحماية أفضل.',
-                    style: TextStyle(color: C.muted, fontSize: 12),
-                  ),
-                ],
+                    gap(),
+                    TF(keep, 'عدد النسخ المحفوظة', num: true),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('نسخة تلقائية يومية'),
+                      value: daily,
+                      onChanged: (v) => setState(() => daily = v),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('نسخة عند الإغلاق (عند وجود تغييرات)'),
+                      value: onExit,
+                      onChanged: (v) => setState(() => onExit = v),
+                    ),
+                    BusyButton(
+                      onPressed: _saveSettings,
+                      label: 'حفظ الإعدادات',
+                    ),
+                    gap(),
+                    BusyButton(
+                      kind: BusyKind.outlined,
+                      busy: busy,
+                      onPressed: busy ? null : _now,
+                      icon: Icons.backup,
+                      label: 'نسخة احتياطية الآن',
+                    ),
+                    gap(),
+                    Text(
+                      'آخر نسخة: ${last.isEmpty ? 'لا يوجد' : last.replaceFirst('T', ' ').substring(0, 16)}',
+                      style: const TextStyle(color: C.muted),
+                    ),
+                    const Text(
+                      'تُنشأ النسخ بآلية SQLite الآمنة (متوافقة مع WAL) وتُفحص سلامتها تلقائياً. اختر قرصاً خارجياً/USB كمجلد للنسخ لحماية أفضل.',
+                      style: TextStyle(color: C.muted, fontSize: 12),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -513,6 +523,7 @@ class _BS extends ConsumerState<BackupTab> {
         gap(12),
         Expanded(
           child: DataGrid(
+            copyModule: 'backup',
             cols: [
               Col(
                 'ملف النسخة',

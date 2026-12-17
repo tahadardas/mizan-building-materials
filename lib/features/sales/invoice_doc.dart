@@ -16,7 +16,10 @@ Future<TableDoc> invoiceDoc(Services sv, int id) async {
   final cur = h['currency_code'] as String;
   String m(int v) => fmtMoney(v, cur);
   final type = h['doc_type'] as String;
+  final mod = type.startsWith('purchase') ? 'purchases' : 'sales';
   return TableDoc(
+    module: mod,
+    needs: {'$mod:view'},
     title: '${typeLabel(type)} رقم ${docNo(h)}',
     subtitle: center,
     info: [
@@ -42,6 +45,12 @@ Future<TableDoc> invoiceDoc(Services sv, int id) async {
     footer: [
       'المجموع: ${m(h['subtotal'] as int)}    الخصم: ${m(h['discount'] as int)}${h['transport_mode'] == 'separate' ? '    أجرة النقل: ${m(h['transport_amount'] as int)}' : ''}',
       'الإجمالي: ${m(h['total'] as int)} $cur    المدفوع: ${m(h['paid'] as int)}    المتبقي: ${m(h['remaining'] as int)}',
+      if (h['freight_mode'] == 'external')
+        'أجرة الناقل: ${m(h['freight_amount'] as int)}    المدفوع للناقل: ${m(h['freight_paid'] as int)}    المتبقي للناقل: ${m((h['freight_amount'] as int) - (h['freight_paid'] as int))}',
+      if (h['freight_mode'] == 'own' && h['freight_amount'] != 0)
+        'نقل داخلي: ${m(h['freight_amount'] as int)}',
+      if (h['freight_mode'] != 'none' && h['freight_amount'] != 0)
+        'تكلفة المواد النهائية: ${m((h['total'] as int) + (h['freight_amount'] as int))}',
       if ((h['notes'] as String?)?.isNotEmpty == true) 'ملاحظات: ${h['notes']}',
     ],
   );

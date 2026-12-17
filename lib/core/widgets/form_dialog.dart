@@ -1,6 +1,8 @@
+import 'commands.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../app/theme.dart';
+import 'busy.dart';
 import 'common.dart';
 import 'fields.dart';
 
@@ -12,17 +14,26 @@ Future<bool> formDialog(
   Future<void> Function() onSave, {
   double width = 520,
   String ok = 'حفظ',
+  Widget Function(BuildContext dialogContext)? navBar,
 }) async {
   final r = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => _FormDlg(title, children, onSave, width, ok),
+    builder: (_) => _FormDlg(title, children, onSave, width, ok, navBar),
   );
   return r ?? false;
 }
 
 class _FormDlg extends StatefulWidget {
-  const _FormDlg(this.title, this.children, this.onSave, this.width, this.ok);
+  const _FormDlg(
+    this.title,
+    this.children,
+    this.onSave,
+    this.width,
+    this.ok,
+    this.navBar,
+  );
+  final Widget Function(BuildContext)? navBar;
   final String title, ok;
   final List<Widget> Function(StateSetter) children;
   final Future<void> Function() onSave;
@@ -34,6 +45,30 @@ class _FormDlg extends StatefulWidget {
 class _FS extends State<_FormDlg> {
   bool busy = false;
 
+  /// What each text field held when it first appeared.
+  final _initial = <TextEditingController, String>{};
+
+  void _watch(Element e) {
+    final w = e.widget;
+    if (w is EditableText) {
+      _initial.putIfAbsent(w.controller, () => w.controller.text);
+    }
+    e.visitChildren(_watch);
+  }
+
+  Future<void> _close() async {
+    if (busy) return;
+    final dirty = _initial.entries.any((e) => e.key.text != e.value);
+    if (dirty &&
+        !await confirm(
+          context,
+          'توجد تعديلات غير محفوظة. هل تريد الإغلاق وتجاهلها؟',
+        )) {
+      return;
+    }
+    if (mounted) Navigator.pop(context, false);
+  }
+
   Future<void> _save() async {
     if (busy) return;
     setState(() => busy = true);
@@ -44,11 +79,23 @@ class _FS extends State<_FormDlg> {
   }
 
   @override
-  Widget build(BuildContext context) => CallbackShortcuts(
+  Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.visitChildElements(_watch);
+    });
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) _close();
+      },
+      child: _window(context),
+    );
+  }
+
+  Widget _window(BuildContext context) => KeyScope(
     bindings: {
-      const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
-      const SingleActivator(LogicalKeyboardKey.escape): () =>
-          Navigator.pop(context, false),
+      once(LogicalKeyboardKey.keyS, control: true): _save,
+      once(LogicalKeyboardKey.escape): _close,
     },
     child: Dialog(
       child: ConstrainedBox(
@@ -59,6 +106,7 @@ class _FS extends State<_FormDlg> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (widget.navBar != null) ...[widget.navBar!(context), gap(8)],
               Text(
                 widget.title,
                 style: const TextStyle(
@@ -84,15 +132,13 @@ class _FS extends State<_FormDlg> {
               gap(8),
               Row(
                 children: [
-                  FilledButton(
+                  BusyButton(
+                    busy: busy,
                     onPressed: busy ? null : _save,
-                    child: Text('${widget.ok} (Ctrl+S)'),
+                    label: '${widget.ok} (Ctrl+S)',
                   ),
                   gap(),
-                  OutlinedButton(
-                    onPressed: () => Navigator.pop(context, false),
-                    child: const Text('إغلاق'),
-                  ),
+                  OutlinedButton(onPressed: _close, child: const Text('إغلاق')),
                 ],
               ),
             ],

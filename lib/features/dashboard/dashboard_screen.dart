@@ -6,6 +6,7 @@ import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
+import 'monthly_chart.dart';
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
@@ -48,22 +49,24 @@ class DashboardScreen extends ConsumerWidget {
       'SELECT COUNT(*) FROM employees WHERE active=1',
     );
     final low = await db.q(
-      "SELECT p.name,u.name unit,COALESCE(b.qty,0) qty,p.min_stock FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 AND p.min_stock>0 AND COALESCE(b.qty,0)<=p.min_stock ORDER BY qty LIMIT 50",
+      "SELECT p.name,u.name unit,COALESCE(b.qty,0) qty,p.min_stock FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 AND p.min_stock>0 AND COALESCE(b.qty,0)<=p.min_stock ORDER BY qty",
     );
     final stock = await db.q(
       "SELECT p.name,u.name unit,COALESCE(b.qty,0) qty FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 ORDER BY p.code",
     );
-    int profit = 0;
     final ms = monthStart();
-    final pr = await db.q(
-      "SELECT a.code, COALESCE(SUM(l.credit_base-l.debit_base),0) v FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE e.date>=? AND a.type IN ('revenue','expense') GROUP BY a.code",
-      [ms],
+    // one source for the tile and the chart: entries dated in this month only
+    final months = await monthlyFigures(sv, t);
+    final adrift = await db.q(
+      "SELECT p.name FROM products p LEFT JOIN stock_balances b ON b.product_id=p.id WHERE MAX(0,-COALESCE(b.qty,0))<>(SELECT COALESCE(SUM(remaining_negative_qty),0) FROM negative_stock_layers l WHERE l.product_id=p.id AND l.status IN ('open','partial')) ORDER BY p.name",
     );
-    for (final r in pr) {
-      profit += r['v'] as int;
-    }
     return {
+      'adrift': adrift.map((r) => r['name']).join('، '),
+      'negCount': await sv.db.scalarInt(
+        "SELECT COUNT(*) FROM negative_stock_layers WHERE status IN ('open','partial')",
+      ),
       'base': base,
+      'backupError': await sv.accounting.setting('backup_error', ''),
       'sales': per(sales),
       'purch': per(purch),
       'boxes': boxes,
@@ -73,7 +76,12 @@ class DashboardScreen extends ConsumerWidget {
       'emps': emps,
       'low': low,
       'stock': stock,
-      'profit': profit,
+      'profit': months.last.profit,
+      'months': months,
+      'provisional': (await sv.profit.costStatus(
+        from: ms,
+        to: today(),
+      )).isNotEmpty,
     };
   }
 
@@ -85,10 +93,8 @@ class DashboardScreen extends ConsumerWidget {
             child: Row(
               children: [
                 CircleAvatar(
-                  backgroundColor: (color ?? C.secondary).withValues(
-                    alpha: .12,
-                  ),
-                  child: Icon(icon, color: color ?? C.secondary),
+                  backgroundColor: (color ?? C.accent).withValues(alpha: .12),
+                  child: Icon(icon, color: color ?? C.accent),
                 ),
                 gap(12),
                 Expanded(
@@ -100,14 +106,21 @@ class DashboardScreen extends ConsumerWidget {
                         style: const TextStyle(color: C.muted, fontSize: 12),
                       ),
                       Directionality(
-                        textDirection: TextDirection.ltr,
+                        // numbers read left to right; a phrase like
+                        // '0 من 3' keeps the Arabic order
+                        textDirection: value.contains(' من ')
+                            ? TextDirection.rtl
+                            : TextDirection.ltr,
                         child: Align(
                           alignment: AlignmentDirectional.centerStart,
                           child: Text(
                             value,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
+                              color: value.trimLeft().startsWith('-')
+                                  ? C.danger
+                                  : null,
                             ),
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -134,6 +147,47 @@ class DashboardScreen extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if ((d['backupError'] as String).isNotEmpty) ...[
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: C.danger.withValues(alpha: .1),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'فشل النسخ الاحتياطي التلقائي: ${d['backupError']}',
+                    style: const TextStyle(color: C.danger),
+                  ),
+                ),
+                gap(),
+              ],
+              if ((d['adrift'] as String).isNotEmpty) ...[
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: C.danger.withValues(alpha: .1),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'رصيد المواد التالية لا يطابق مبيعاتها بالسالب: ${d['adrift']}. افتح الإعدادات ← سلامة النظام وراجعها قبل الاعتماد على تكلفتها وربحها.',
+                    style: const TextStyle(color: C.danger),
+                  ),
+                ),
+                gap(),
+              ],
+              if ((d['negCount'] as int) > 0) ...[
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: C.warning.withValues(alpha: .12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'توجد ${d['negCount']} عمليات بيع بالسالب بتكلفة مؤقتة بانتظار شراء يسوّيها (تقرير: المبيعات بالسالب غير المسوّاة).',
+                  ),
+                ),
+                gap(),
+              ],
               pageTitle('لوحة القيادة - ${today()}'),
               Row(
                 children: [
@@ -189,7 +243,7 @@ class DashboardScreen extends ConsumerWidget {
                   if (s.canSeeProfit) ...[
                     gap(),
                     _tile(
-                      'أرباح الشهر (${d['base']})',
+                      '${d['provisional'] == true ? 'أرباح الشهر (مؤقتة)' : 'أرباح الشهر'} (${d['base']})',
                       Fx.money(d['profit'] as int),
                       Icons.trending_up,
                       color: C.success,
@@ -197,6 +251,14 @@ class DashboardScreen extends ConsumerWidget {
                   ],
                 ],
               ),
+              if (s.can('reports:view')) ...[
+                gap(12),
+                MonthlyChart(
+                  months: d['months'] as List<MonthFigures>,
+                  base: d['base'] as String,
+                  showProfit: s.canSeeProfit,
+                ),
+              ],
               gap(12),
               SizedBox(
                 height: 330,
@@ -214,6 +276,7 @@ class DashboardScreen extends ConsumerWidget {
                           gap(6),
                           Expanded(
                             child: DataGrid(
+                              copyModule: 'inventory',
                               dense: true,
                               cols: const [
                                 Col('المادة', 'name', flex: 2),
@@ -241,6 +304,7 @@ class DashboardScreen extends ConsumerWidget {
                           gap(6),
                           Expanded(
                             child: DataGrid(
+                              copyModule: 'inventory',
                               dense: true,
                               empty:
                                   'لا توجد نواقص (تظهر المواد التي حُدّد لها حد أدنى)',

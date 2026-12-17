@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
 class C {
-  static const primary = Color(0xFF164E63);
-  static const secondary = Color(0xFF168397);
+  // identity: black with yellow accents. Yellow is for fills and indicators
+  // only; text on light backgrounds uses the darker [accent].
+  static const primary = Color(0xFF18181B);
+  static const secondary = Color(0xFFF2B705);
+  static const accent = Color(0xFF7A5C00);
   static const bg = Color(0xFFF1F5F9);
   static const surface = Colors.white;
   static const text = Color(0xFF1E293B);
@@ -11,6 +14,16 @@ class C {
   static const muted = Color(0xFF64748B);
   static const line = Color(0xFFE2E8F0);
   static const stripe = Color(0xFFF8FAFC);
+  static const warning = Color(0xFFD97706);
+  static const readOnly = bg;
+  static const dangerTint = Color(0xFFFDE2E2);
+}
+
+/// Shared sizes, so screens do not choose their own.
+class D {
+  static const radius = 6.0;
+  static const button = 38.0;
+  static const focus = 2.0;
 }
 
 ThemeData buildTheme() {
@@ -21,7 +34,14 @@ ThemeData buildTheme() {
     surface: C.surface,
     error: C.danger,
   );
-  const radius = BorderRadius.all(Radius.circular(6));
+  const radius = BorderRadius.all(Radius.circular(D.radius));
+  // the keyboard is the main tool here: whatever holds it is plainly marked
+  WidgetStateProperty<BorderSide?> ring(Color color, [BorderSide? rest]) =>
+      WidgetStateProperty.resolveWith(
+        (s) => s.contains(WidgetState.focused)
+            ? BorderSide(color: color, width: D.focus)
+            : rest,
+      );
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
@@ -36,20 +56,30 @@ ThemeData buildTheme() {
     inputDecorationTheme: const InputDecorationTheme(
       isDense: true,
       border: OutlineInputBorder(borderRadius: radius),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: radius,
+        borderSide: BorderSide(color: C.accent, width: D.focus),
+      ),
       contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         shape: const RoundedRectangleBorder(borderRadius: radius),
-        minimumSize: const Size(0, 38),
-      ),
+        minimumSize: const Size(0, D.button),
+      ).copyWith(side: ring(C.secondary)),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         shape: const RoundedRectangleBorder(borderRadius: radius),
-        minimumSize: const Size(0, 38),
-      ),
+        minimumSize: const Size(0, D.button),
+      ).copyWith(side: ring(C.accent, const BorderSide(color: C.muted))),
     ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        shape: const RoundedRectangleBorder(borderRadius: radius),
+      ).copyWith(side: ring(C.accent)),
+    ),
+    focusColor: C.secondary.withValues(alpha: .28),
     dialogTheme: DialogThemeData(
       backgroundColor: C.surface,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),

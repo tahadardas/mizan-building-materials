@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
+import '../../app/view_memory.dart';
 
 /// Page of tabs; honours a requested initial tab from the navigation state.
 class TabsPage extends ConsumerStatefulWidget {
@@ -19,7 +20,14 @@ class _S extends ConsumerState<TabsPage> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
-    _c = TabController(length: widget.tabs.length, vsync: this);
+    final kept = Kept(ref, 'tabs:${widget.section}');
+    final last = kept.get('tab', 0);
+    _c = TabController(
+      length: widget.tabs.length,
+      vsync: this,
+      initialIndex: last < widget.tabs.length ? last : 0,
+    );
+    _c.addListener(() => kept.set('tab', _c.index));
   }
 
   @override
@@ -33,7 +41,7 @@ class _S extends ConsumerState<TabsPage> with TickerProviderStateMixin {
     final nav = ref.watch(navProvider);
     if (nav.section == widget.section && nav.nonce != _nonce) {
       _nonce = nav.nonce;
-      if (nav.tab < widget.tabs.length) _c.index = nav.tab;
+      if (nav.tab >= 0 && nav.tab < widget.tabs.length) _c.index = nav.tab;
     }
     return Column(
       children: [
@@ -57,7 +65,12 @@ class _S extends ConsumerState<TabsPage> with TickerProviderStateMixin {
           child: TabBarView(
             controller: _c,
             physics: const NeverScrollableScrollPhysics(),
-            children: [for (final t in widget.tabs) t.$2],
+            // the view clips at its edge: the room for a filter's floating
+            // label has to be inside each page
+            children: [
+              for (final t in widget.tabs)
+                Padding(padding: const EdgeInsets.only(top: 10), child: t.$2),
+            ],
           ),
         ),
       ],

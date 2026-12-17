@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
+import '../../app/view_memory.dart';
 import '../../core/accounting/accounting_service.dart';
 import '../../core/accounting/aging.dart';
 import '../../core/fixed.dart';
@@ -8,9 +9,11 @@ import '../../core/printing/export_service.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/export_bar.dart';
 import '../../core/widgets/fields.dart';
+import '../../app/theme.dart';
 import '../../core/widgets/grid.dart';
 import '../../core/widgets/master_screen.dart';
 import '../../core/widgets/tabs_page.dart';
+import '../reports/doc_opener.dart';
 
 class AccountsScreen extends ConsumerWidget {
   const AccountsScreen({super.key});
@@ -42,13 +45,20 @@ class AccountsScreen extends ConsumerWidget {
               ? 'زبون ومورد'
               : (r['is_customer'] == 1 ? 'زبون' : 'مورد'),
         ),
+        const Col('عملة الحساب', 'currency_code'),
         const Col('العنوان', 'address', flex: 2),
       ],
       fields: const [
-        FieldSpec('code', 'الرمز', required: true),
+        FieldSpec('code', 'الرمز (تلقائي إن تُرك فارغاً)'),
         FieldSpec('name', 'الاسم', required: true),
         FieldSpec('phone', 'الهاتف'),
         FieldSpec('address', 'العنوان'),
+        FieldSpec(
+          'currency_code',
+          'عملة الحساب (تظهر بها الفواتير تلقائياً)',
+          type: FT.select,
+          optionsSql: 'SELECT code v, code l FROM currencies WHERE active=1',
+        ),
         FieldSpec('is_customer', 'زبون', type: FT.bool_, def: 1),
         FieldSpec('is_supplier', 'مورد', type: FT.bool_, def: 0),
         FieldSpec('notes', 'ملاحظات', type: FT.multiline),
@@ -187,9 +197,25 @@ class _SV extends ConsumerState<StatementView> {
   List<Opt> contacts = [];
   int? contact;
   String cur = 'USD', account = '1200';
-  final from = TextEditingController(text: '${DateTime.now().year}-01-01'),
-      to = TextEditingController(text: today());
+  late final kept = Kept(ref, 'statement');
+  late String side = kept.get('side', 'all');
+
+  /// Summary hides the material lines; the balances are the same.
+  late bool summary = kept.get('summary', false);
+  late bool showAging = kept.get('aging', false);
+
+  /// Off: a movement and its cancellation add to nothing and are left out.
+  late bool showUndone = kept.get('undone', false);
+  int _run_ = 0; // only the latest answer is shown
+
+  /// For a party with both sides: '1200', '2100' or 'net'.
+  String? role;
+  bool hasBoth = false;
+  late final from = kept.text('from', '${DateTime.now().year}-01-01'),
+      to = kept.text('to', today());
   List<DRow> rows = [];
+  // period totals, and the two sides of a party that is customer AND supplier
+  int totD = 0, totC = 0, closing = 0, owesUs = 0, weOwe = 0;
   String name = '';
   Aging? aging;
   bool loaded = false;
@@ -202,52 +228,325 @@ class _SV extends ConsumerState<StatementView> {
 
   Future<void> _init() async {
     final sv = ref.read(servicesProvider);
-    contacts = (await sv.db.q(
-      'SELECT id,name FROM contacts ORDER BY name',
-    )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
-    cur = await sv.accounting.baseCurrency();
-    contact = ref.read(statementTargetProvider);
+    contacts =
+        (await sv.db.q('SELECT id,name,code,phone FROM contacts ORDER BY name'))
+            .map(
+              (r) => Opt(
+                r['id']!,
+                '${r['name']}',
+                null,
+                '${r['code']} ${r['phone'] ?? ''}',
+              ),
+            )
+            .toList();
+    cur = kept.get('cur', await sv.accounting.baseCurrency());
+    contact =
+        ref.read(statementTargetProvider) ?? kept.get<int?>('contact', null);
     if (mounted) setState(() => loaded = true);
     if (contact != null) _run();
   }
 
+  /// Every movement of the account (documents settled in cash included), from
+  /// the account's own point of view: debit = increases what they owe us,
+  /// credit = decreases it. Balance > 0: they owe us; < 0: we owe them.
   Future<void> _run() async {
+    final mine = ++_run_;
+    kept
+      ..set('contact', contact)
+      ..set('cur', cur)
+      ..set('side', side)
+      ..set('summary', summary)
+      ..set('aging', showAging)
+      ..set('undone', showUndone);
     if (contact == null) return;
     final sv = ref.read(servicesProvider);
-    final accId = await sv.accounting.accountId(account);
-    final sign = account == '1200' ? 1 : -1;
-    final open =
-        sign *
-        await sv.db.scalarInt(
-          'SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id=? AND l.contact_id=? AND l.currency_code=? AND e.date<?',
-          [accId, contact, cur, from.text],
-        );
-    final ls = await sv.db.q(
-      "SELECT e.date,e.source_type,e.source_id,e.kind,e.description,l.debit_orig d,l.credit_orig c,"
-      "COALESCE(i.fiscal_year||'-'||i.number, v.fiscal_year||'-'||v.number, r.fiscal_year||'-'||r.number, x.fiscal_year||'-'||x.number,'') docno,"
-      "COALESCE(i.doc_type, v.voucher_type, e.source_type) dtype FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id "
-      "LEFT JOIN invoices i ON e.source_type='invoice' AND i.id=e.source_id LEFT JOIN vouchers v ON e.source_type='voucher' AND v.id=e.source_id "
-      "LEFT JOIN equipment_rentals r ON e.source_type='rental' AND r.id=e.source_id LEFT JOIN equipment_expenses x ON e.source_type='equip_exp' AND x.id=e.source_id "
-      "WHERE l.account_id=? AND l.contact_id=? AND l.currency_code=? AND e.date BETWEEN ? AND ? ORDER BY e.date,e.id,l.id",
-      [accId, contact, cur, from.text, to.text],
+    final db = sv.db;
+    final c = await db.q1('SELECT * FROM contacts WHERE id=?', [contact]);
+    final ids = {
+      '1200': await sv.accounting.accountId('1200'),
+      '2100': await sv.accounting.accountId('2100'),
+    };
+    // a party with both sides gets each statement on its own, plus the net
+    final used = {
+      for (final r in await db.q(
+        'SELECT DISTINCT account_id a FROM journal_lines WHERE contact_id=? AND account_id IN (?,?) AND currency_code=?',
+        [contact, ids['1200'], ids['2100'], cur],
+      ))
+        r['a'] as int,
+    };
+    final customer = c?['is_customer'] == 1, supplier = c?['is_supplier'] == 1;
+    final both =
+        (customer && supplier) ||
+        used.length > 1 ||
+        (customer && used.contains(ids['2100'])) ||
+        (supplier && !customer && used.contains(ids['1200']));
+    final primary = customer || !supplier ? '1200' : '2100';
+    final view = both ? (role ?? primary) : 'net';
+    account = view == 'net' ? primary : view;
+    final wanted = view == 'net' ? ids.values.toList() : [ids[view]!];
+    final marks = List.filled(wanted.length, '?').join(',');
+
+    // The journal is the source: what was posted stays where it was posted,
+    // and a later cancellation or correction appears on its own date.
+    // Documents only name the rows and supply their details.
+    final lines = await db.q(
+      'SELECT entry_id e, memo, debit_orig d, credit_orig c FROM journal_lines WHERE contact_id=? AND currency_code=? AND account_id IN ($marks) ORDER BY entry_id,id',
+      [contact, cur, ...wanted],
     );
-    var run = open;
-    final out = <DRow>[
-      {
-        'date': from.text,
-        'dtype': '',
-        'docno': '',
-        'description': 'رصيد سابق',
-        'd': 0,
-        'c': 0,
-        'run': open,
-      },
-    ];
-    for (final r in ls) {
-      run += sign * ((r['d'] as int) - (r['c'] as int));
-      out.add({...r, 'run': run});
+    final byEntry = <int, List<DRow>>{};
+    for (final l in lines) {
+      byEntry.putIfAbsent(l['e'] as int, () => []).add(l);
     }
+    final side1200 = view != '2100', side2100 = view != '1200';
+    // documents settled wholly in cash never touch the party account; they are
+    // still listed, as two amounts that cancel out
+    final entries = await db.q(
+      'SELECT e.id,e.date,e.source_type st,e.source_id sid,e.kind,e.description,'
+      'i.doc_type,i.fiscal_year iy,i.number inum,i.paid ipaid,i.remaining irem,i.contact_id icontact,i.currency_code icur,'
+      'v.voucher_type,v.fiscal_year vy,v.number vnum,v.description vdesc,'
+      'r.fiscal_year ry,r.number rnum,r.total rtotal,r.paid rpaid,r.hours,r.hour_rate,r.contact_id rcontact,r.currency_code rcur '
+      'FROM journal_entries e '
+      "LEFT JOIN invoices i ON e.source_type='invoice' AND i.id=e.source_id "
+      "LEFT JOIN vouchers v ON e.source_type='voucher' AND v.id=e.source_id "
+      "LEFT JOIN equipment_rentals r ON e.source_type='rental' AND r.id=e.source_id "
+      'WHERE e.date<=? AND (e.id IN (SELECT entry_id FROM journal_lines WHERE contact_id=? AND currency_code=? AND account_id IN ($marks)) '
+      'OR (i.contact_id=? AND i.currency_code=?) OR (r.contact_id=? AND r.currency_code=?)) '
+      'ORDER BY e.date,e.id',
+      [to.text, contact, cur, ...wanted, contact, cur, contact, cur],
+    );
+
+    final all = <DRow>[];
+    void add(
+      DRow e,
+      String kind,
+      String no,
+      String desc,
+      int d,
+      int cr,
+      String ref, [
+      List<DRow> items = const [],
+    ]) {
+      if (d == 0 && cr == 0) return;
+      all.add({
+        'items': items,
+        'date': e['date'],
+        'kind': kind,
+        'docno': no,
+        'description': desc,
+        'd': d,
+        'c': cr,
+        'ref': ref,
+      });
+    }
+
+    // documents whose cancellation also falls in the period: the pair adds to
+    // nothing, so neither line is worth reading
+    final undone = {
+      for (final e in entries)
+        if (e['kind'] == 'reversal') '${e['st']}:${e['sid']}',
+    };
+    final session = sv.session!;
+    for (final e in entries) {
+      if (!showUndone && undone.contains('${e['st']}:${e['sid']}')) continue;
+      final st = e['st'] as String;
+      final ref = '$st:${e['sid']}';
+      final undo = e['kind'] == 'reversal';
+      final own = byEntry[e['id']] ?? const <DRow>[];
+      int sum(Iterable<DRow> ls, String k) =>
+          ls.fold(0, (a, l) => a + (l[k] as int));
+      // inbound transport owed to this party is its own row
+      final carriage = own.where((l) => l['memo'] == 'أجرة نقل').toList();
+      final main = own.where((l) => l['memo'] != 'أجرة نقل').toList();
+      final d = sum(main, 'd'), cr = sum(main, 'c');
+
+      // a document's two amounts: what it was worth and what was paid at once;
+      // used only when their difference is exactly what the journal says
+      bool pair(
+        String kind,
+        String no,
+        String title,
+        String cash, {
+        required int gross,
+        required int paid,
+        required bool charge,
+        required bool shown,
+        List<DRow> items = const [],
+      }) {
+        if (!shown) return false;
+        var g = (charge ? gross : 0, charge ? 0 : gross);
+        var p = (charge ? 0 : paid, charge ? paid : 0);
+        if (undo) {
+          g = (g.$2, g.$1);
+          p = (p.$2, p.$1);
+        }
+        if (g.$1 + p.$1 - g.$2 - p.$2 != d - cr) return false;
+        add(e, kind, no, title, g.$1, g.$2, ref, items);
+        add(e, kind, no, cash, p.$1, p.$2, ref);
+        return true;
+      }
+
+      if (st == 'invoice' && e['doc_type'] != null) {
+        final t = e['doc_type'] as String;
+        final no = '${e['iy']}-${e['inum']}';
+        final sales = t.startsWith('sale');
+        final title = switch (t) {
+          'sale' => 'فاتورة مبيعات',
+          'sale_return' => 'مرتجع مبيعات',
+          'purchase' => 'فاتورة مشتريات',
+          _ => 'مرتجع مشتريات',
+        };
+        // material, quantity and unit price, for whoever may see that kind of
+        // document (purchase prices are costs)
+        final show =
+            !summary &&
+            !undo &&
+            (sales
+                ? session.can('sales:view')
+                : session.can('purchases:view') && session.can('cost.view'));
+        final items = show
+            ? [
+                for (final x in await db.q(
+                  "SELECT p.name,COALESCE(NULLIF(u.symbol,''),u.name) unit,i.qty,i.unit_price,i.line_total FROM invoice_items i JOIN products p ON p.id=i.product_id JOIN units u ON u.id=i.unit_id WHERE i.invoice_id=? ORDER BY i.id",
+                  [e['sid']],
+                ))
+                  <String, Object?>{
+                    'text':
+                        '${x['name']}: ${Fx.qty(x['qty'] as int)} ${x['unit']} × ${fmtMoney(x['unit_price'] as int, cur)} = ${fmtMoney(x['line_total'] as int, cur)}',
+                  },
+              ]
+            : <DRow>[];
+        final done = pair(
+          t,
+          no,
+          undo ? '${e['description']} ($title)' : '',
+          undo
+              ? 'عكس الدفعة النقدية'
+              : (t.endsWith('return')
+                    ? 'استرداد نقدي للمرتجع'
+                    : 'سداد نقدي مع الفاتورة'),
+          gross: (e['ipaid'] as int) + (e['irem'] as int),
+          paid: e['ipaid'] as int,
+          charge: t == 'sale' || t == 'purchase_return',
+          shown:
+              e['icontact'] == contact &&
+              e['icur'] == cur &&
+              (sales ? side1200 : side2100),
+          items: items,
+        );
+        if (!done) {
+          add(e, t, no, undo ? '${e['description']} ($title)' : '', d, cr, ref);
+        }
+        add(
+          e,
+          t,
+          no,
+          undo ? 'عكس أجرة النقل' : 'أجرة نقل',
+          sum(carriage, 'd'),
+          sum(carriage, 'c'),
+          ref,
+        );
+      } else if (st == 'rental' && e['rnum'] != null) {
+        final no = '${e['ry']}-${e['rnum']}';
+        final done = pair(
+          'rental',
+          no,
+          undo ? '${e['description']} (تأجير آلية)' : '',
+          undo ? 'عكس الدفعة النقدية' : 'سداد نقدي للتأجير',
+          gross: e['rtotal'] as int,
+          paid: e['rpaid'] as int,
+          charge: true,
+          shown: e['rcontact'] == contact && e['rcur'] == cur && side1200,
+          items: undo
+              ? const []
+              : [
+                  {
+                    'text':
+                        'ساعات تأجير: ${Fx.qty(e['hours'] as int)} × ${fmtMoney(e['hour_rate'] as int, cur)} = ${fmtMoney(e['rtotal'] as int, cur)}',
+                  },
+                ],
+        );
+        if (!done) add(e, 'rental', no, '${e['description']}', d, cr, ref);
+      } else if (st == 'voucher' && e['vnum'] != null) {
+        final kind = e['voucher_type'] as String;
+        final title = kind == 'receipt'
+            ? 'سند قبض'
+            : (kind == 'payment' ? 'سند دفع' : '${e['description']}');
+        final note = '${e['vdesc'] ?? ''}';
+        add(
+          e,
+          kind,
+          '${e['vy']}-${e['vnum']}',
+          undo
+              ? '${e['description']} ($title)'
+              : (kind == 'receipt' || kind == 'payment'
+                    ? note
+                    : [title, note].where((x) => x.isNotEmpty).join(' - ')),
+          d + sum(carriage, 'd'),
+          cr + sum(carriage, 'c'),
+          ref,
+        );
+      } else {
+        add(
+          e,
+          'other',
+          '',
+          '${e['description'] ?? typeLabel(st)}',
+          d + sum(carriage, 'd'),
+          cr + sum(carriage, 'c'),
+          ref,
+        );
+      }
+    }
+    var run = 0;
+    var open = 0;
+    var sumD = 0, sumC = 0;
+    final out = <DRow>[];
+    for (final r in all) {
+      run += (r['d'] as int) - (r['c'] as int);
+      if ((r['date'] as String).compareTo(from.text) < 0) {
+        open = run;
+        continue;
+      }
+      sumD += r['d'] as int;
+      sumC += r['c'] as int;
+      if (side == 'd' && (r['d'] as int) == 0) continue;
+      if (side == 'c' && (r['c'] as int) == 0) continue;
+      final items = summary ? const <DRow>[] : r['items'] as List<DRow>;
+      final doc = '${_kinds['${r['kind']}'] ?? ''} ${r['docno']}'.trim();
+      final money = {'run': run.abs(), 'side': _sideOf(run)};
+      final one = items.length == 1 && '${r['description']}'.isEmpty;
+      out.add({
+        ...r,
+        ...money,
+        'doc': doc,
+        if (one) 'description': items.first['text'],
+        if (r['d'] == 0) 'd': null,
+        if (r['c'] == 0) 'c': null,
+      });
+      // detail lines: no money of their own, the same document behind them
+      if (!one) {
+        for (final it in items) {
+          out.add({
+            'date': '',
+            'kind': r['kind'],
+            'doc': '',
+            'description': '– ${it['text']}',
+            'ref': r['ref'],
+          });
+        }
+      }
+    }
+    out.insert(0, {
+      'date': from.text,
+      'kind': '',
+      'doc': '',
+      'description': 'رصيد سابق',
+      'run': open.abs(),
+      'side': _sideOf(open),
+      'ref': '',
+    });
     name = contacts.where((o) => o.id == contact).firstOrNull?.label ?? '';
+    final accId = await sv.accounting.accountId(account);
     final ag = await agingFor(
       sv.db,
       accId,
@@ -256,51 +555,198 @@ class _SV extends ConsumerState<StatementView> {
       to.text,
       receivable: account == '1200',
     );
-    if (mounted) {
+    Future<int> side_(String code) async => await sv.db.scalarInt(
+      'SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id=? AND l.contact_id=? AND l.currency_code=? AND e.date<=?',
+      [await sv.accounting.accountId(code), contact, cur, to.text],
+    );
+    final receivable = await side_('1200'), payable = -await side_('2100');
+    if (mounted && mine == _run_) {
       setState(() {
+        totD = sumD;
+        totC = sumC;
+        closing = run;
+        owesUs = receivable;
+        weOwe = payable;
+        hasBoth = both;
+        role = both ? view : null;
         rows = out;
         aging = ag;
       });
     }
   }
 
+  static const _kinds = {
+    'sale': 'فاتورة مبيعات',
+    'sale_return': 'مرتجع مبيعات',
+    'purchase': 'فاتورة مشتريات',
+    'purchase_return': 'مرتجع مشتريات',
+    'receipt': 'سند قبض',
+    'payment': 'سند دفع',
+    'rental': 'تأجير آلية',
+    'other': 'حركة أخرى',
+  };
+
+  static String _sideOf(int v) => v == 0 ? '' : (v > 0 ? 'عليه' : 'له');
+
+  static const _heads = [
+    'التاريخ',
+    'المستند',
+    'البيان',
+    'مدين',
+    'دائن',
+    'الرصيد',
+    'له/عليه',
+  ];
+
+  List<String> _cells(DRow r) {
+    String m(Object? v) => v == null ? '' : fmtMoney(v as int, cur);
+    return [
+      '${r['date']}',
+      '${r['doc']}',
+      '${r['description'] ?? ''}',
+      m(r['d']),
+      m(r['c']),
+      m(r['run']),
+      '${r['side'] ?? ''}',
+    ];
+  }
+
+  DRow get _sum => {
+    'date': '',
+    'doc': '',
+    'description': 'المجموع',
+    'd': totD,
+    'c': totC,
+    'run': closing.abs(),
+    'side': _sideOf(closing),
+  };
+
   TableDoc? _doc() {
     if (rows.isEmpty) return null;
     String m(int v) => fmtMoney(v, cur);
     return TableDoc(
+      needs: const {'contacts:view'},
       title: 'كشف حساب: $name',
-      subtitle:
-          '${account == '1200' ? 'ذمم مدينة' : 'ذمم دائنة'} - العملة $cur - من ${from.text} إلى ${to.text}',
-      headers: const [
-        'التاريخ',
-        'نوع المستند',
-        'الرقم',
-        'البيان',
-        'مدين',
-        'دائن',
-        'الرصيد',
-      ],
-      numeric: const {4, 5, 6},
+      subtitle: [
+        ref.read(centerNameProvider) ?? '',
+        '${account == '1200' ? 'زبون' : 'مورد'} - العملة $cur - من ${from.text} إلى ${to.text}',
+      ].where((x) => x.isNotEmpty).join(' • '),
+      headers: _heads,
+      numeric: const {3, 4, 5},
+      totals: _cells(_sum),
       footer: [
-        if (aging != null)
+        'الرصيد النهائي: ${_balanceText(closing)}',
+        if (owesUs != 0 && weOwe != 0)
+          'منه: ذمته كزبون ${m(owesUs)} — ذمتنا له كمورد ${m(weOwe)}',
+        if (showAging && aging != null)
           'أعمار الدين حتى ${to.text}: ${[for (var i = 0; i < 5; i++) '${Aging.labels[i]}: ${m(aging!.values[i])}'].join(' | ')} | الإجمالي المستحق: ${m(aging!.total)}',
       ],
-      rows: [
-        for (final r in rows)
-          [
-            '${r['date']}',
-            _t(r),
-            '${r['docno']}',
-            '${r['description'] ?? ''}',
-            m(r['d'] as int),
-            m(r['c'] as int),
-            m(r['run'] as int),
-          ],
-      ],
+      rows: [for (final r in rows) _cells(r)],
     );
   }
 
-  String _t(DRow r) => r['dtype'] == '' ? '' : typeLabel('${r['dtype']}');
+  String _balanceText(int v) =>
+      '${fmtMoney(v.abs(), cur)} $cur${v == 0
+          ? ''
+          : v > 0
+          ? ' (عليه لنا)'
+          : ' (له علينا)'}';
+
+  /// The last line of the statement: who owes whom, in words.
+  Widget _totals() => Card(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Wrap(
+        spacing: 28,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text.rich(
+            TextSpan(
+              text: 'الرصيد النهائي: ',
+              children: [
+                TextSpan(
+                  text: _balanceText(closing),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: closing < 0 ? C.danger : C.success,
+                  ),
+                ),
+              ],
+            ),
+            style: const TextStyle(fontSize: 16),
+          ),
+          // both sides, so the voucher's "due" figure can be found here
+          if (owesUs != 0 && weOwe != 0)
+            Text(
+              'منه: ذمته كزبون ${fmtMoney(owesUs, cur)} — ذمتنا له كمورد ${fmtMoney(weOwe, cur)}',
+              style: const TextStyle(color: C.muted),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  /// Choices used now and then, kept off the screen until asked for.
+  Future<void> _options() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dc) => StatefulBuilder(
+        builder: (dc, set) => AlertDialog(
+          title: const Text('خيارات الكشف'),
+          content: SizedBox(
+            width: 320,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DD(
+                  label: 'العرض',
+                  options: const [
+                    Opt('full', 'تفصيلي (مع المواد)'),
+                    Opt('short', 'إجمالي (بدون المواد)'),
+                  ],
+                  value: summary ? 'short' : 'full',
+                  onChanged: (v) => set(() => summary = v == 'short'),
+                ),
+                gap(),
+                DD(
+                  label: 'الحركات',
+                  options: const [
+                    Opt('all', 'كل الحركات'),
+                    Opt('d', 'المدينة فقط'),
+                    Opt('c', 'الدائنة فقط'),
+                  ],
+                  value: side,
+                  onChanged: (v) => set(() => side = v as String),
+                ),
+                gap(),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('إظهار الحركات الملغاة'),
+                  subtitle: const Text('القيد الملغى وقيد عكسه'),
+                  value: showUndone,
+                  onChanged: (v) => set(() => showUndone = v == true),
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('إظهار أعمار الدين'),
+                  value: showAging,
+                  onChanged: (v) => set(() => showAging = v == true),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(dc),
+              child: const Text('تم'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mounted) _run();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -308,6 +754,7 @@ class _SV extends ConsumerState<StatementView> {
     final target = ref.watch(statementTargetProvider);
     if (target != null && target != contact) {
       contact = target;
+      role = null;
       WidgetsBinding.instance.addPostFrameCallback((_) => _run());
     }
     return Column(
@@ -323,27 +770,38 @@ class _SV extends ConsumerState<StatementView> {
                 label: 'الحساب',
                 options: contacts,
                 value: contact,
-                onChanged: (o) {
+                onChanged: (o) async {
                   contact = o?.id as int?;
+                  role = null;
+                  if (contact != null) {
+                    final cc = await ref.read(servicesProvider).db.q1(
+                      'SELECT currency_code FROM contacts WHERE id=?',
+                      [contact],
+                    );
+                    final code = cc?['currency_code'] as String?;
+                    if (code != null && code.isNotEmpty) cur = code;
+                  }
                   _run();
                 },
               ),
             ),
-            SizedBox(
-              width: 160,
-              child: DD(
-                label: 'نوع الذمة',
-                options: const [
-                  Opt('1200', 'ذمم مدينة (زبون)'),
-                  Opt('2100', 'ذمم دائنة (مورد)'),
-                ],
-                value: account,
-                onChanged: (v) {
-                  account = v as String;
-                  _run();
-                },
+            if (hasBoth)
+              SizedBox(
+                width: 190,
+                child: DD(
+                  label: 'نوع الكشف',
+                  options: const [
+                    Opt('1200', 'كشف كزبون'),
+                    Opt('2100', 'كشف كمورد'),
+                    Opt('net', 'مجمّع (صافٍ)'),
+                  ],
+                  value: role,
+                  onChanged: (v) {
+                    role = v as String;
+                    _run();
+                  },
+                ),
               ),
-            ),
             SizedBox(
               width: 90,
               child: DD(
@@ -358,10 +816,32 @@ class _SV extends ConsumerState<StatementView> {
             ),
             SizedBox(width: 180, child: DateF(from, 'من', onChanged: _run)),
             SizedBox(width: 180, child: DateF(to, 'إلى', onChanged: _run)),
+            OutlinedButton.icon(
+              onPressed: _options,
+              icon: const Icon(Icons.tune, size: 18),
+              label: const Text('خيارات الكشف'),
+            ),
+            // a choice that hides movements is never invisible
+            if (summary)
+              InputChip(
+                label: const Text('إجمالي'),
+                onDeleted: () {
+                  summary = false;
+                  _run();
+                },
+              ),
+            if (side != 'all')
+              InputChip(
+                label: Text(side == 'd' ? 'المدينة فقط' : 'الدائنة فقط'),
+                onDeleted: () {
+                  side = 'all';
+                  _run();
+                },
+              ),
             ExportBar(doc: _doc),
           ],
         ),
-        if (aging != null && contact != null) ...[
+        if (showAging && aging != null && contact != null) ...[
           gap(6),
           Wrap(
             spacing: 8,
@@ -378,7 +858,7 @@ class _SV extends ConsumerState<StatementView> {
                     '${Aging.labels[i]}: ${fmtMoney(aging!.values[i], cur)}',
                   ),
                   backgroundColor: i >= 2 && aging!.values[i] > 0
-                      ? const Color(0xFFFDE2E2)
+                      ? C.dangerTint
                       : null,
                 ),
               Text(
@@ -391,34 +871,40 @@ class _SV extends ConsumerState<StatementView> {
         gap(),
         Expanded(
           child: DataGrid(
+            ruled: true,
+            copyModule: 'contacts',
+            rowColor: (r) => r['ref'] == '' ? C.stripe : null,
+            onOpen: (r) async {
+              final rf = '${r['ref'] ?? ''}';
+              if (rf.isEmpty || rf.endsWith(':0')) return;
+              if (await openDocument(context, ref, rf, edit: true)) _run();
+            },
+            // the ledger order: what happened, then its effect and the balance
             cols: [
-              const Col('التاريخ', 'date'),
-              Col('نوع المستند', 'dtype', flex: 2, fmt: _t),
-              const Col('الرقم', 'docno'),
+              const Col('التاريخ', 'date', width: 96),
+              const Col('المستند', 'doc', width: 160),
               const Col('البيان', 'description', flex: 3),
-              Col(
-                'مدين',
-                'd',
-                type: CT.money,
-                fmt: (r) => fmtMoney(r['d'] as int, cur),
-              ),
-              Col(
-                'دائن',
-                'c',
-                type: CT.money,
-                fmt: (r) => fmtMoney(r['c'] as int, cur),
-              ),
-              Col(
-                'الرصيد',
-                'run',
-                type: CT.money,
-                fmt: (r) => fmtMoney(r['run'] as int, cur),
-              ),
+              for (final (title, key) in const [
+                ('مدين', 'd'),
+                ('دائن', 'c'),
+                ('الرصيد', 'run'),
+              ])
+                Col(
+                  title,
+                  key,
+                  type: CT.money,
+                  width: 120,
+                  fmt: (r) =>
+                      r[key] == null ? '' : fmtMoney(r[key] as int, cur),
+                ),
+              const Col('له/عليه', 'side', width: 70),
             ],
+            footer: rows.isEmpty ? null : _sum,
             rows: rows,
             empty: 'اختر حساباً لعرض الكشف',
           ),
         ),
+        if (contact != null && rows.isNotEmpty) _totals(),
       ],
     );
   }
@@ -435,6 +921,7 @@ class _Receivables extends ConsumerWidget {
           "SELECT c.id,c.name,l.currency_code cur,COALESCE(SUM(CASE WHEN a.code='1200' THEN l.debit_orig-l.credit_orig END),0) recv,COALESCE(SUM(CASE WHEN a.code='2100' THEN l.credit_orig-l.debit_orig END),0) pay FROM journal_lines l JOIN accounts a ON a.id=l.account_id JOIN contacts c ON c.id=l.contact_id WHERE a.code IN ('1200','2100') GROUP BY c.id,l.currency_code HAVING recv<>0 OR pay<>0 ORDER BY c.name",
         ),
     builder: (_, rows) => DataGrid(
+      copyModule: 'contacts',
       cols: const [
         Col('الحساب', 'name', flex: 3),
         Col('العملة', 'cur'),

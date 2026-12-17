@@ -28,6 +28,17 @@ class CurrencyService {
     return r?['rate_to_base'] as int?;
   }
 
+  /// Rate in force on [date] (latest entry dated on or before it).
+  /// Null when no rate was recorded yet for that date.
+  Future<int?> rateOn(String cur, String date) async {
+    if (cur == await acc.baseCurrency()) return Fx.rScale;
+    final r = await db.q1(
+      'SELECT rate_to_base FROM exchange_rates WHERE currency_code=? AND date<=? ORDER BY date DESC, id DESC LIMIT 1',
+      [cur, date],
+    );
+    return r?['rate_to_base'] as int?;
+  }
+
   Future<void> setRate(String cur, int rate, String date) async {
     if (rate <= 0) throw AppException('سعر الصرف يجب أن يكون موجباً');
     if (cur == await acc.baseCurrency())

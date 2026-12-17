@@ -1,3 +1,5 @@
+import '../core/widgets/commands.dart';
+import '../core/widgets/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,7 +17,17 @@ import '../features/sales/invoice_dialog.dart';
 import '../features/employees/attendance_dialogs.dart';
 import '../features/equipment/equipment_dialogs.dart';
 import 'providers.dart';
+import 'secondary_window.dart';
 import 'theme.dart';
+
+/// Whether the side menu is folded to icons.
+class Sidebar extends Notifier<bool> {
+  @override
+  bool build() => false;
+  void toggle() => state = !state;
+}
+
+final sidebarProvider = NotifierProvider<Sidebar, bool>(Sidebar.new);
 
 class Shell extends ConsumerWidget {
   const Shell({super.key});
@@ -37,12 +49,33 @@ class Shell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(sessionProvider)!;
     final nav = ref.watch(navProvider);
-    void go(int sec, [int tab = 0]) =>
+    final folded = ref.watch(sidebarProvider);
+    final sectionKeys = <int, Cmd>{
+      Sec.sales: Cmd.sales,
+      Sec.purchases: Cmd.purchases,
+      Sec.products: Cmd.products,
+      Sec.accounts: Cmd.accounts,
+      Sec.workers: Cmd.workers,
+      Sec.equipment: Cmd.equipment,
+      Sec.treasury: Cmd.treasury,
+    };
+    // a shortcut reaches no further than the sidebar does
+    void go(int sec, [int tab = -1]) {
+      final need = items[sec].$3;
+      if (need == null || s.can(need)) {
         ref.read(navProvider.notifier).go(sec, tab);
+      }
+    }
+
     void sale() => showInvoiceDialog(context, 'sale');
     void purchase() => showInvoiceDialog(context, 'purchase');
-    void receipt() => showVoucherDialog(context, 'receipt');
-    void payment() => showVoucherDialog(context, 'payment');
+    void receipt() {
+      if (s.can('treasury.receipt')) showVoucherDialog(context, 'receipt');
+    }
+
+    void payment() {
+      if (s.can('treasury.payment')) showVoucherDialog(context, 'payment');
+    }
 
     final screens = <Widget>[
       const DashboardScreen(),
@@ -58,27 +91,36 @@ class Shell extends ConsumerWidget {
     ];
 
     final quick = <(String, IconData, VoidCallback)>[
-      ('بيع', Icons.point_of_sale, sale),
-      ('شراء', Icons.shopping_cart_checkout, purchase),
-      ('قبض', Icons.south_west, receipt),
-      ('صرف', Icons.north_east, payment),
-      ('دوام', Icons.fact_check_outlined, () => showAttendanceDialog(context)),
-      ('نقلة', Icons.local_shipping, () => showTripDialog(context)),
-      ('تأجير تركس', Icons.construction, () => showRentalDialog(context)),
+      if (s.can('sales:add')) ('بيع جديد', Icons.point_of_sale, sale),
+      if (s.can('purchases:add'))
+        ('شراء جديد', Icons.shopping_cart_checkout, purchase),
+      if (s.can('treasury.receipt'))
+        ('${Cmd.receipt.hint}', Icons.south_west, receipt),
+      if (s.can('treasury.payment'))
+        ('${Cmd.payment.hint}', Icons.north_east, payment),
+      if (s.can('attendance.manage'))
+        (
+          'دوام',
+          Icons.fact_check_outlined,
+          () => showAttendanceDialog(context),
+        ),
+      if (s.can('equipment.trips'))
+        ('نقلة', Icons.local_shipping, () => showTripDialog(context)),
+      if (s.can('equipment.rentals'))
+        ('تأجير تركس', Icons.construction, () => showRentalDialog(context)),
     ];
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.f1): () => go(Sec.sales),
-        const SingleActivator(LogicalKeyboardKey.f2): () => go(Sec.purchases),
-        const SingleActivator(LogicalKeyboardKey.f3): receipt,
-        const SingleActivator(LogicalKeyboardKey.f4): payment,
-        const SingleActivator(LogicalKeyboardKey.f5): () => go(Sec.products, 3),
-        const SingleActivator(LogicalKeyboardKey.f6): () => go(Sec.accounts, 1),
-        const SingleActivator(LogicalKeyboardKey.f7): () => go(Sec.workers, 1),
-        const SingleActivator(LogicalKeyboardKey.f8): () =>
-            go(Sec.equipment, 1),
-        const SingleActivator(LogicalKeyboardKey.f9): () => go(Sec.treasury),
+        once(LogicalKeyboardKey.f1): () => go(Sec.sales),
+        once(LogicalKeyboardKey.f2): () => go(Sec.purchases),
+        once(LogicalKeyboardKey.f3): receipt,
+        once(LogicalKeyboardKey.f4): payment,
+        once(LogicalKeyboardKey.f5): () => go(Sec.products, 3),
+        once(LogicalKeyboardKey.f6): () => go(Sec.accounts, 1),
+        once(LogicalKeyboardKey.f7): () => go(Sec.workers, 1),
+        once(LogicalKeyboardKey.f8): () => go(Sec.equipment, 1),
+        once(LogicalKeyboardKey.f9): () => go(Sec.treasury),
       },
       child: Focus(
         autofocus: true,
@@ -101,33 +143,76 @@ class Shell extends ConsumerWidget {
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                    const SizedBox(width: 24),
-                    for (final q in quick)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 3),
-                        child: TextButton.icon(
-                          onPressed: q.$3,
-                          icon: Icon(q.$2, size: 18, color: Colors.white),
-                          label: Text(
-                            q.$1,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13,
-                            ),
-                          ),
-                          style: TextButton.styleFrom(
-                            backgroundColor: Colors.white12,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                          ),
+                    const SizedBox(width: 16),
+                    IconButton(
+                      tooltip: folded ? 'إظهار القائمة' : 'طي القائمة',
+                      onPressed: () =>
+                          ref.read(sidebarProvider.notifier).toggle(),
+                      icon: const Icon(Icons.menu, color: Colors.white),
+                    ),
+                    Text(
+                      items[nav.section].$1,
+                      style: const TextStyle(
+                        color: C.secondary,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    // narrow screens (Windows scaling 125/150%): scroll
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final q in quick)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 3,
+                                ),
+                                child: TextButton.icon(
+                                  onPressed: q.$3,
+                                  icon: Icon(
+                                    q.$2,
+                                    size: 18,
+                                    color: Colors.white,
+                                  ),
+                                  label: Text(
+                                    q.$1,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  style: TextButton.styleFrom(
+                                    backgroundColor: Colors.white12,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
-                    const Spacer(),
+                    ),
+                    const SizedBox(width: 12),
                     Text(
                       s.fullName,
                       style: const TextStyle(color: Colors.white70),
                     ),
+                    if (s.can('reports:view') || s.can('contacts:view'))
+                      IconButton(
+                        tooltip:
+                            'نافذة إضافية لكشف الحساب والتقارير (للشاشة الثانية)',
+                        onPressed: () => guard(
+                          context,
+                          () => openExtraWindow(s.userId),
+                        ),
+                        icon: const Icon(
+                          Icons.open_in_new,
+                          color: Colors.white,
+                        ),
+                      ),
                     IconButton(
                       tooltip: 'تسجيل الخروج',
                       onPressed: () =>
@@ -139,9 +224,11 @@ class Shell extends ConsumerWidget {
               ),
               Expanded(
                 child: Row(
+                  // a short screen starts at the top, never floats centred
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     SizedBox(
-                      width: 168,
+                      width: folded ? 56 : 180,
                       child: Material(
                         color: C.surface,
                         child: ListView(
@@ -156,15 +243,31 @@ class Shell extends ConsumerWidget {
                                     alpha: .12,
                                   ),
                                   selectedColor: C.primary,
-                                  leading: Icon(items[i].$2, size: 20),
-                                  title: Text(
-                                    items[i].$1,
-                                    style: TextStyle(
-                                      fontWeight: nav.section == i
-                                          ? FontWeight.w800
-                                          : FontWeight.w500,
-                                    ),
-                                  ),
+                                  leading: folded
+                                      ? null
+                                      : Icon(items[i].$2, size: 20),
+                                  trailing: folded || sectionKeys[i] == null
+                                      ? null
+                                      : Text(
+                                          sectionKeys[i]!.keys,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: C.muted,
+                                          ),
+                                        ),
+                                  title: folded
+                                      ? Tooltip(
+                                          message: items[i].$1,
+                                          child: Icon(items[i].$2, size: 20),
+                                        )
+                                      : Text(
+                                          items[i].$1,
+                                          style: TextStyle(
+                                            fontWeight: nav.section == i
+                                                ? FontWeight.w800
+                                                : FontWeight.w500,
+                                          ),
+                                        ),
                                   onTap: () => go(i),
                                 ),
                           ],

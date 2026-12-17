@@ -1,4 +1,8 @@
+import '../../core/widgets/commands.dart';
+import '../../core/widgets/unsaved.dart';
 import 'package:flutter/material.dart';
+import '../../core/permissions/permissions.dart';
+import '../../core/permissions/document_access.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
@@ -7,19 +11,43 @@ import '../../core/accounting/accounting_service.dart';
 import '../../core/accounting/treasury_service.dart';
 import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/busy.dart';
 import '../../core/widgets/fields.dart';
+import '../reports/doc_opener.dart';
 
 Future<bool?> showVoucherDialog(
   BuildContext c,
   String type, {
   int? contactId,
   int? employeeId,
-}) => showDialog<bool>(
-  context: c,
-  barrierDismissible: false,
-  builder: (_) =>
-      VoucherDialog(type, contactId: contactId, employeeId: employeeId),
-);
+  int? editId,
+}) async {
+  if (editId != null) {
+    final sv = ProviderScope.containerOf(c).read(servicesProvider);
+    try {
+      await DocumentAccessPolicy.ensureView(
+        sv.db,
+        sv.session,
+        'voucher',
+        editId,
+      );
+    } on PermissionDenied {
+      if (c.mounted) toast(c, 'ليست لديك صلاحية عرض هذا المستند', error: true);
+      return null;
+    }
+  }
+  if (!c.mounted) return null;
+  return showDialog<bool>(
+    context: c,
+    barrierDismissible: false,
+    builder: (_) => VoucherDialog(
+      type,
+      contactId: contactId,
+      employeeId: employeeId,
+      editId: editId,
+    ),
+  );
+}
 
 const voucherTypes = {
   'receipt': 'سند قبض (من زبون)',
@@ -35,14 +63,20 @@ const voucherTypes = {
 };
 
 class VoucherDialog extends ConsumerStatefulWidget {
-  const VoucherDialog(this.type, {super.key, this.contactId, this.employeeId});
+  const VoucherDialog(
+    this.type, {
+    super.key,
+    this.contactId,
+    this.employeeId,
+    this.editId,
+  });
   final String type;
-  final int? contactId, employeeId;
+  final int? contactId, employeeId, editId;
   @override
   ConsumerState<VoucherDialog> createState() => _S();
 }
 
-class _S extends ConsumerState<VoucherDialog> {
+class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
   late String type;
   final date = TextEditingController(text: today()),
       amount = TextEditingController(),
@@ -59,6 +93,48 @@ class _S extends ConsumerState<VoucherDialog> {
   int? boxId, toBoxId, contactId, employeeId, expType, equipId;
   int direction = 1;
   String hint = '';
+  bool prepay = false;
+  String docLabel = '';
+
+  Future<void> _openId(int? n) async {
+    if (n == null) {
+      toast(context, 'لا يوجد مستند', error: true);
+      return;
+    }
+    if (!await mayLeave() || !mounted) return;
+    final nav = Navigator.of(context, rootNavigator: true);
+    final ctx = nav.context;
+    final w = ref;
+    final row = await ref.read(servicesProvider).db.q1(
+      'SELECT voucher_type,status FROM vouchers WHERE id=?',
+      [n],
+    );
+    if (!mounted || row == null) return;
+    nav.pop(true);
+    if (row['status'] == 'cancelled') {
+      await openDocument(ctx, w, 'voucher:$n');
+    } else {
+      await showVoucherDialog(ctx, row['voucher_type'] as String, editId: n);
+    }
+  }
+
+  Future<void> _goNeighbor(int dir) async {
+    if (widget.editId == null) {
+      if (dir > 0) {
+        toast(context, 'هذا سند جديد لم يُحفظ بعد', error: true);
+        return;
+      }
+      return _openId(await docLast(ref, 'voucher'));
+    }
+    return _openId(await docNeighbor(ref, 'voucher', widget.editId!, dir));
+  }
+
+  Future<void> _goNumber(String t) async {
+    final id = widget.editId ?? await docLast(ref, 'voucher');
+    if (id == null) return;
+    return _openId(await docByNumber(ref, 'voucher', id, t));
+  }
+
   bool loading = true, busy = false;
 
   @override
@@ -78,9 +154,19 @@ class _S extends ConsumerState<VoucherDialog> {
     curs = (await db.q(
       'SELECT code FROM currencies WHERE active=1 ORDER BY is_base DESC',
     )).map((r) => r['code'] as String).toList();
-    contacts = (await db.q(
-      'SELECT id,name FROM contacts WHERE active=1 ORDER BY name',
-    )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
+    contacts =
+        (await db.q(
+              'SELECT id,name,code,phone FROM contacts WHERE active=1 ORDER BY name',
+            ))
+            .map(
+              (r) => Opt(
+                r['id']!,
+                '${r['name']}',
+                null,
+                '${r['code']} ${r['phone'] ?? ''}',
+              ),
+            )
+            .toList();
     employees = (await db.q(
       'SELECT id,name FROM employees WHERE active=1 ORDER BY name',
     )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
@@ -92,7 +178,62 @@ class _S extends ConsumerState<VoucherDialog> {
     )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
     if (boxes.isNotEmpty) boxId = boxes.first['id'] as int;
     await _boxChanged();
-    if (mounted) setState(() => loading = false);
+    if (widget.editId != null) {
+      final o = (await db.q1('SELECT * FROM vouchers WHERE id=?', [
+        widget.editId,
+      ]))!;
+      docLabel = '${o['fiscal_year']}-${o['number']}';
+      type = o['voucher_type'] as String;
+      date.text = o['date'] as String;
+      boxId = o['cashbox_id'] as int?;
+      amount.text = Fx.fmt(
+        o['amount'] as int,
+        Fx.mScale,
+        trim: true,
+      ).replaceAll(',', '');
+      rate.text = Fx.fmt(
+        o['rate'] as int,
+        Fx.rScale,
+        trim: true,
+      ).replaceAll(',', '');
+      contactId = o['contact_id'] as int?;
+      employeeId = o['employee_id'] as int?;
+      expType = o['expense_type_id'] as int?;
+      equipId = o['equipment_id'] as int?;
+      toBoxId = o['to_cashbox_id'] as int?;
+      toAmount.text = Fx.fmt(
+        o['to_amount'] as int,
+        Fx.mScale,
+        trim: true,
+      ).replaceAll(',', '');
+      toRate.text = Fx.fmt(
+        o['to_rate'] as int,
+        Fx.rScale,
+        trim: true,
+      ).replaceAll(',', '');
+      debtCur = (o['debt_currency'] as String?) ?? debtCur;
+      debtAmt.text = Fx.fmt(
+        o['debt_amount'] as int,
+        Fx.mScale,
+        trim: true,
+      ).replaceAll(',', '');
+      direction = (o['direction'] as int?) ?? 1;
+      desc.text = (o['description'] as String?) ?? '';
+      // a prepayment leaves the party in credit: keep the switch on, otherwise
+      // saving the edit would demand an existing debt
+      if (isDebt && contactId != null) {
+        final b = await sv.accounting.partyBalance(
+          type == 'receipt' ? '1200' : '2100',
+          contactId!,
+          debtCur,
+        );
+        prepay = type == 'receipt' ? b < 0 : b > 0;
+      }
+      await _hint();
+    }
+    if (!mounted) return;
+    setState(() => loading = false);
+    markClean();
   }
 
   String get boxCur =>
@@ -106,7 +247,10 @@ class _S extends ConsumerState<VoucherDialog> {
   bool get isDebt => type == 'receipt' || type == 'payment';
 
   Future<void> _setRate(TextEditingController c, String cur) async {
-    final r = await ref.read(servicesProvider).currency.latestRate(cur);
+    final r = await ref
+        .read(servicesProvider)
+        .currency
+        .rateOn(cur, date.text.length == 10 ? date.text : today());
     c.text = r == null
         ? ''
         : Fx.fmt(r, Fx.rScale, trim: true).replaceAll(',', '');
@@ -132,6 +276,17 @@ class _S extends ConsumerState<VoucherDialog> {
         debtCur,
       );
       hint = 'الرصيد المستحق ($debtCur): ${fmtMoney(b.abs(), debtCur)}';
+      // a party may be customer and supplier: show how this meets the statement
+      final other = await sv.accounting.partyBalance(
+        type == 'receipt' ? '2100' : '1200',
+        contactId!,
+        debtCur,
+      );
+      if (other != 0) {
+        final net = b + other;
+        hint =
+            '$hint\nوله حساب ${type == 'receipt' ? 'كمورد' : 'كزبون'} ${fmtMoney(other.abs(), debtCur)} — صافي الكشف ${fmtMoney(net.abs(), debtCur)} ${net >= 0 ? '(عليه لنا)' : '(له علينا)'}';
+      }
     }
     if ((type == 'wage' || type == 'advance') && employeeId != null) {
       final bs = await sv.payroll.balances(employeeId!);
@@ -145,6 +300,30 @@ class _S extends ConsumerState<VoucherDialog> {
     if (mounted) setState(() {});
   }
 
+  @override
+  bool get saving => busy;
+
+  @override
+  String snapshot() => [
+    type,
+    date.text,
+    amount.text,
+    rate.text,
+    debtAmt.text,
+    toAmount.text,
+    toRate.text,
+    desc.text,
+    boxId,
+    toBoxId,
+    contactId,
+    employeeId,
+    expType,
+    equipId,
+    direction,
+    debtCur,
+    prepay,
+  ].join('|');
+
   Future<void> _save() async {
     if (busy) return;
     setState(() => busy = true);
@@ -153,28 +332,32 @@ class _S extends ConsumerState<VoucherDialog> {
       if (boxId == null) throw AppException('حدد الصندوق');
       final r = boxCur == base ? Fx.rScale : rateOf(rate);
       if (r <= 0) throw AppException('أدخل سعر الصرف');
-      await sv.treasury.create(
-        VoucherInput(
-          type: type,
-          date: date.text.trim(),
-          cashboxId: boxId!,
-          amount: moneyOf(amount),
-          rate: r,
-          contactId: contactId,
-          employeeId: employeeId,
-          expenseTypeId: expType,
-          equipmentId: equipId,
-          toCashboxId: toBoxId,
-          toAmount: moneyOf(toAmount),
-          toRate: toCur == base ? Fx.rScale : rateOf(toRate),
-          debtCurrency: isDebt ? debtCur : null,
-          debtAmount: moneyOf(debtAmt),
-          direction: direction,
-          description: desc.text.trim().isEmpty ? null : desc.text.trim(),
-          requestKey: key,
-        ),
+      final input = VoucherInput(
+        type: type,
+        date: date.text.trim(),
+        cashboxId: boxId!,
+        amount: moneyOf(amount),
+        rate: r,
+        contactId: contactId,
+        employeeId: employeeId,
+        expenseTypeId: expType,
+        equipmentId: equipId,
+        toCashboxId: toBoxId,
+        toAmount: moneyOf(toAmount),
+        toRate: toCur == base ? Fx.rScale : rateOf(toRate),
+        debtCurrency: isDebt ? debtCur : null,
+        debtAmount: moneyOf(debtAmt),
+        direction: direction,
+        description: desc.text.trim().isEmpty ? null : desc.text.trim(),
+        requestKey: key,
+        prepayment: isDebt && prepay,
       );
-    }, ok: 'تم تسجيل السند');
+      if (widget.editId != null) {
+        await sv.treasury.replace(widget.editId!, input);
+      } else {
+        await sv.treasury.create(input);
+      }
+    }, ok: widget.editId != null ? 'تم تعديل السند' : 'تم تسجيل السند');
     if (!mounted) return;
     setState(() => busy = false);
     if (ok) {
@@ -197,292 +380,335 @@ class _S extends ConsumerState<VoucherDialog> {
               : true,
         )
         .toList();
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            Navigator.pop(context),
-      },
-      child: Dialog(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640, maxHeight: 680),
-          child: loading
-              ? const SizedBox(
-                  height: 200,
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              : Padding(
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        voucherTypes[type]!,
-                        style: const TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800,
-                          color: C.primary,
+    return guarded(
+      KeyScope(
+        bindings: {
+          once(LogicalKeyboardKey.keyS, control: true): _save,
+          once(LogicalKeyboardKey.escape): closeWindow,
+          once(LogicalKeyboardKey.home, control: true): () async {
+            if (!typingNow()) _openId(await docFirst(ref, 'voucher'));
+          },
+          once(LogicalKeyboardKey.end, control: true): () async {
+            if (!typingNow()) _openId(await docLast(ref, 'voucher'));
+          },
+        },
+        child: Dialog(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640, maxHeight: 680),
+            child: loading
+                ? const SizedBox(
+                    height: 200,
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                : Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        DocNavBar(
+                          label: widget.editId == null ? 'جديد' : docLabel,
+                          onPrev: () => _goNeighbor(-1),
+                          onNext: () => _goNeighbor(1),
+                          onJump: _goNumber,
                         ),
-                      ),
-                      gap(12),
-                      Flexible(
-                        child: SingleChildScrollView(
-                          child: Column(
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: DD(
-                                      label: 'نوع السند',
-                                      options: [
-                                        for (final t in types)
-                                          Opt(t, voucherTypes[t]!),
-                                      ],
-                                      value: type,
-                                      onChanged: (v) {
-                                        type = v as String;
-                                        _hint();
-                                        setState(() {});
-                                      },
-                                    ),
-                                  ),
-                                  gap(),
-                                  Expanded(child: DateF(date, 'التاريخ')),
-                                ],
-                              ),
-                              gap(),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: DD(
-                                      label:
-                                          type == 'transfer' ||
-                                              type == 'exchange'
-                                          ? 'من صندوق'
-                                          : 'الصندوق',
-                                      options: boxOpts,
-                                      value: boxId,
-                                      onChanged: (v) {
-                                        boxId = v as int?;
-                                        _boxChanged();
-                                      },
-                                    ),
-                                  ),
-                                  gap(),
-                                  Expanded(
-                                    child: TF(
-                                      amount,
-                                      'المبلغ ($boxCur)',
-                                      num: true,
-                                      autofocus: true,
-                                      onChanged: (_) {
-                                        if (isDebt && debtCur == boxCur)
-                                          debtAmt.text = amount.text;
-                                      },
-                                    ),
-                                  ),
-                                  if (boxCur != base) ...[
-                                    gap(),
-                                    Expanded(
-                                      child: TF(
-                                        rate,
-                                        'سعر الصرف ($base/$boxCur)',
-                                        num: true,
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                              gap(),
-                              if (type == 'receipt' || type == 'payment') ...[
-                                Picker(
-                                  label: type == 'receipt'
-                                      ? 'الزبون'
-                                      : 'المورد',
-                                  options: contacts,
-                                  value: contactId,
-                                  onChanged: (o) {
-                                    contactId = o?.id as int?;
-                                    _hint();
-                                  },
-                                ),
-                                gap(),
+                        gap(6),
+                        Text(
+                          '${widget.editId != null ? 'تعديل: ' : ''}${voucherTypes[type]!}',
+                          style: const TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            color: C.primary,
+                          ),
+                        ),
+                        gap(12),
+                        Flexible(
+                          child: SingleChildScrollView(
+                            child: Column(
+                              children: [
                                 Row(
                                   children: [
                                     Expanded(
                                       child: DD(
-                                        label: 'عملة الدين المسدّد',
+                                        label: 'نوع السند',
                                         options: [
-                                          for (final c in curs) Opt(c, c),
+                                          for (final t in types)
+                                            Opt(t, voucherTypes[t]!),
                                         ],
-                                        value: debtCur,
+                                        value: type,
                                         onChanged: (v) {
-                                          debtCur = v as String;
-                                          if (debtCur == boxCur)
-                                            debtAmt.text = amount.text;
+                                          type = v as String;
                                           _hint();
-                                        },
-                                      ),
-                                    ),
-                                    gap(),
-                                    Expanded(
-                                      child: TF(
-                                        debtAmt,
-                                        'مبلغ الدين المسدّد ($debtCur)',
-                                        num: true,
-                                        readOnly: debtCur == boxCur,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                if (debtCur != boxCur)
-                                  const Padding(
-                                    padding: EdgeInsets.only(top: 4),
-                                    child: Align(
-                                      alignment:
-                                          AlignmentDirectional.centerStart,
-                                      child: Text(
-                                        'الدفع بعملة مختلفة: أدخل المبلغ المقبوض وسعر صرفه والمبلغ الذي يُسدَّد به من الدين؛ يُسجَّل فرق الصرف تلقائياً.',
-                                        style: TextStyle(
-                                          color: C.muted,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                gap(),
-                              ],
-                              if (type == 'expense') ...[
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: DD(
-                                        label: 'نوع المصروف',
-                                        options: expTypes,
-                                        value: expType,
-                                        onChanged: (v) =>
-                                            setState(() => expType = v as int?),
-                                      ),
-                                    ),
-                                    gap(),
-                                    Expanded(
-                                      child: DD(
-                                        label: 'الآلية (اختياري)',
-                                        options: equips,
-                                        value: equipId,
-                                        allowNone: true,
-                                        onChanged: (v) =>
-                                            setState(() => equipId = v as int?),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                gap(),
-                              ],
-                              if (type == 'advance' || type == 'wage') ...[
-                                Picker(
-                                  label: 'العامل',
-                                  options: employees,
-                                  value: employeeId,
-                                  onChanged: (o) {
-                                    employeeId = o?.id as int?;
-                                    _hint();
-                                  },
-                                ),
-                                gap(),
-                              ],
-                              if (type == 'transfer' || type == 'exchange') ...[
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: DD(
-                                        label: 'إلى صندوق',
-                                        options: boxOpts,
-                                        value: toBoxId,
-                                        onChanged: (v) async {
-                                          toBoxId = v as int?;
-                                          if (type == 'transfer')
-                                            toAmount.text = amount.text;
-                                          await _setRate(toRate, toCur);
                                           setState(() {});
                                         },
                                       ),
                                     ),
-                                    if (type == 'exchange') ...[
+                                    gap(),
+                                    Expanded(
+                                      child: DateF(
+                                        date,
+                                        'التاريخ',
+                                        onChanged: _boxChanged,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                gap(),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: DD(
+                                        label:
+                                            type == 'transfer' ||
+                                                type == 'exchange'
+                                            ? 'من صندوق'
+                                            : 'الصندوق',
+                                        options: boxOpts,
+                                        value: boxId,
+                                        onChanged: (v) {
+                                          boxId = v as int?;
+                                          _boxChanged();
+                                        },
+                                      ),
+                                    ),
+                                    gap(),
+                                    Expanded(
+                                      child: TF(
+                                        amount,
+                                        'المبلغ ($boxCur)',
+                                        num: true,
+                                        autofocus: true,
+                                        onChanged: (_) {
+                                          if (isDebt && debtCur == boxCur)
+                                            debtAmt.text = amount.text;
+                                        },
+                                      ),
+                                    ),
+                                    if (boxCur != base) ...[
                                       gap(),
                                       Expanded(
                                         child: TF(
-                                          toAmount,
-                                          'المبلغ المستلم ($toCur)',
+                                          rate,
+                                          'سعر الصرف ($base/$boxCur)',
                                           num: true,
                                         ),
                                       ),
-                                      if (toCur != base) ...[
-                                        gap(),
-                                        Expanded(
-                                          child: TF(
-                                            toRate,
-                                            'سعر ($base/$toCur)',
-                                            num: true,
-                                          ),
-                                        ),
-                                      ],
                                     ],
                                   ],
                                 ),
                                 gap(),
-                              ],
-                              if (type == 'adjustment') ...[
-                                DD(
-                                  label: 'نوع التسوية',
-                                  options: const [
-                                    Opt(1, 'زيادة في الصندوق'),
-                                    Opt(-1, 'نقص في الصندوق'),
-                                  ],
-                                  value: direction,
-                                  onChanged: (v) =>
-                                      setState(() => direction = v as int),
-                                ),
-                                gap(),
-                              ],
-                              TF(desc, 'البيان', lines: 2),
-                              if (hint.isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 8),
-                                  child: Align(
-                                    alignment: AlignmentDirectional.centerStart,
-                                    child: Text(
-                                      hint,
-                                      style: const TextStyle(
-                                        color: C.secondary,
-                                        fontWeight: FontWeight.w700,
+                                if (type == 'receipt' || type == 'payment') ...[
+                                  Picker(
+                                    label: type == 'receipt'
+                                        ? 'الزبون'
+                                        : 'المورد',
+                                    options: contacts,
+                                    value: contactId,
+                                    onChanged: (o) {
+                                      contactId = o?.id as int?;
+                                      _hint();
+                                    },
+                                  ),
+                                  gap(),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: DD(
+                                          label: 'عملة الدين المسدّد',
+                                          options: [
+                                            for (final c in curs) Opt(c, c),
+                                          ],
+                                          value: debtCur,
+                                          onChanged: (v) {
+                                            debtCur = v as String;
+                                            if (debtCur == boxCur)
+                                              debtAmt.text = amount.text;
+                                            _hint();
+                                          },
+                                        ),
+                                      ),
+                                      gap(),
+                                      Expanded(
+                                        child: TF(
+                                          debtAmt,
+                                          'مبلغ الدين المسدّد ($debtCur)',
+                                          num: true,
+                                          readOnly: debtCur == boxCur,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (debtCur != boxCur)
+                                    const Padding(
+                                      padding: EdgeInsets.only(top: 4),
+                                      child: Align(
+                                        alignment:
+                                            AlignmentDirectional.centerStart,
+                                        child: Text(
+                                          'الدفع بعملة مختلفة: أدخل المبلغ المقبوض وسعر صرفه والمبلغ الذي يُسدَّد به من الدين؛ يُسجَّل فرق الصرف تلقائياً.',
+                                          style: TextStyle(
+                                            color: C.muted,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  SwitchListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text(
+                                      type == 'receipt'
+                                          ? 'دفعة مقدمة على حساب الزبون (بدون دين قائم)'
+                                          : 'دفعة مقدمة على حساب المورد (بدون دين قائم)',
+                                    ),
+                                    subtitle: const Text(
+                                      'تُوثَّق الدفعة في حسابه كرصيد دائن يظهر في كشف الحساب ويُخصم من فواتيره اللاحقة دون أي قيود.',
+                                      style: TextStyle(
+                                        color: C.muted,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                    value: prepay,
+                                    onChanged: (v) =>
+                                        setState(() => prepay = v),
+                                  ),
+                                  gap(),
+                                ],
+                                if (type == 'expense') ...[
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: DD(
+                                          label: 'نوع المصروف',
+                                          options: expTypes,
+                                          value: expType,
+                                          onChanged: (v) => setState(
+                                            () => expType = v as int?,
+                                          ),
+                                        ),
+                                      ),
+                                      gap(),
+                                      Expanded(
+                                        child: DD(
+                                          label: 'الآلية (اختياري)',
+                                          options: equips,
+                                          value: equipId,
+                                          allowNone: true,
+                                          onChanged: (v) => setState(
+                                            () => equipId = v as int?,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  gap(),
+                                ],
+                                if (type == 'advance' || type == 'wage') ...[
+                                  Picker(
+                                    label: 'العامل',
+                                    options: employees,
+                                    value: employeeId,
+                                    onChanged: (o) {
+                                      employeeId = o?.id as int?;
+                                      _hint();
+                                    },
+                                  ),
+                                  gap(),
+                                ],
+                                if (type == 'transfer' ||
+                                    type == 'exchange') ...[
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: DD(
+                                          label: 'إلى صندوق',
+                                          options: boxOpts,
+                                          value: toBoxId,
+                                          onChanged: (v) async {
+                                            toBoxId = v as int?;
+                                            if (type == 'transfer')
+                                              toAmount.text = amount.text;
+                                            await _setRate(toRate, toCur);
+                                            setState(() {});
+                                          },
+                                        ),
+                                      ),
+                                      if (type == 'exchange') ...[
+                                        gap(),
+                                        Expanded(
+                                          child: TF(
+                                            toAmount,
+                                            'المبلغ المستلم ($toCur)',
+                                            num: true,
+                                          ),
+                                        ),
+                                        if (toCur != base) ...[
+                                          gap(),
+                                          Expanded(
+                                            child: TF(
+                                              toRate,
+                                              'سعر ($base/$toCur)',
+                                              num: true,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ],
+                                  ),
+                                  gap(),
+                                ],
+                                if (type == 'adjustment') ...[
+                                  DD(
+                                    label: 'نوع التسوية',
+                                    options: const [
+                                      Opt(1, 'زيادة في الصندوق'),
+                                      Opt(-1, 'نقص في الصندوق'),
+                                    ],
+                                    value: direction,
+                                    onChanged: (v) =>
+                                        setState(() => direction = v as int),
+                                  ),
+                                  gap(),
+                                ],
+                                TF(desc, 'البيان', lines: 2),
+                                if (hint.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: Align(
+                                      alignment:
+                                          AlignmentDirectional.centerStart,
+                                      child: Text(
+                                        hint,
+                                        style: const TextStyle(
+                                          color: C.accent,
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                      gap(12),
-                      Row(
-                        children: [
-                          FilledButton.icon(
-                            onPressed: busy ? null : _save,
-                            icon: const Icon(Icons.check),
-                            label: const Text('حفظ (Ctrl+S)'),
-                          ),
-                          gap(),
-                          OutlinedButton(
-                            onPressed: () => Navigator.pop(context),
-                            child: const Text('إغلاق (Esc)'),
-                          ),
-                        ],
-                      ),
-                    ],
+                        gap(12),
+                        Row(
+                          children: [
+                            BusyButton(
+                              busy: busy,
+                              onPressed: busy ? null : _save,
+                              icon: Icons.check,
+                              label: 'حفظ (Ctrl+S)',
+                            ),
+                            gap(),
+                            OutlinedButton(
+                              onPressed: closeWindow,
+                              child: const Text('إغلاق (Esc)'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+          ),
         ),
       ),
     );
