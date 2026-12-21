@@ -1,4 +1,5 @@
 import '../../core/accounting/aging.dart';
+import '../../core/excavation.dart';
 import '../../core/fixed.dart';
 import '../../core/services.dart';
 import '../../core/widgets/common.dart';
@@ -84,6 +85,10 @@ class RDef {
 
 String _m(Object? v, [Object? cur]) =>
     fmtMoney((v as int?) ?? 0, cur as String?);
+/// A rental priced by the cubic metre (digging pits), not by the hour.
+bool _isDig(Map<String, Object?> r) =>
+    parseExcavationNote(r['notes'] as String?) != null;
+
 String _q(Object? v) => Fx.qty((v as int?) ?? 0);
 String _like(RParams p) => '%${p.q.trim()}%';
 String _cur(RParams p, String col) =>
@@ -1320,7 +1325,7 @@ final reportDefs2 = <RDef>[
     'تشغيلية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT r.id,r.date,e.name en,COALESCE(c.name,'نقدي') party,r.site,sgn.sg*r.hours hours,r.hour_rate,r.currency_code cur,sgn.sg*r.total total,sgn.sg*r.paid paid FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id ${_signed('r', 'rental', 'date')} WHERE COALESCE(c.name,'نقدي') LIKE ?${_cur(p, 'r.currency_code')} ORDER BY r.date DESC",
+        "SELECT r.id,r.date,e.name en,COALESCE(c.name,'نقدي') party,r.site,sgn.sg*r.hours hours,r.notes,r.hour_rate,r.currency_code cur,sgn.sg*r.total total,sgn.sg*r.paid paid FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id ${_signed('r', 'rental', 'date')} WHERE COALESCE(c.name,'نقدي') LIKE ?${_cur(p, 'r.currency_code')} ORDER BY r.date DESC",
         [..._signedArgs(p), _like(p)],
       );
       return RData(
@@ -1330,6 +1335,7 @@ final reportDefs2 = <RDef>[
           'الزبون',
           'الموقع',
           'الساعات',
+          'الحجم م³',
           'السعر',
           'العملة',
           'الإجمالي',
@@ -1342,21 +1348,22 @@ final reportDefs2 = <RDef>[
               '${r['en']}',
               '${r['party']}',
               '${r['site'] ?? ''}',
-              _q(r['hours']),
+              _isDig(r) ? '' : _q(r['hours']),
+              _isDig(r) ? _q(r['hours']) : '',
               _m(r['hour_rate'], r['cur']),
               '${r['cur']}',
               _m(r['total'], r['cur']),
               _m(r['paid'], r['cur']),
             ],
         ],
-        numeric: {4, 5, 7, 8},
+        numeric: {4, 5, 6, 8, 9},
         refs: [for (final r in rows) 'rental:${r['id']}'],
         subtotals: [
           for (final cur in {for (final r in rows) '${r['cur']}'})
-            _line(9, {
+            _line(10, {
               0: 'المجموع',
-              6: cur,
-              for (final (at, key) in [(7, 'total'), (8, 'paid')])
+              7: cur,
+              for (final (at, key) in [(8, 'total'), (9, 'paid')])
                 at: _m(
                   rows
                       .where((r) => r['cur'] == cur)
@@ -1370,7 +1377,16 @@ final reportDefs2 = <RDef>[
           '',
           '',
           '',
-          _q(rows.fold<int>(0, (a, r) => a + (r['hours'] as int))),
+          _q(
+            rows
+                .where((r) => !_isDig(r))
+                .fold<int>(0, (a, r) => a + (r['hours'] as int)),
+          ),
+          _q(
+            rows
+                .where(_isDig)
+                .fold<int>(0, (a, r) => a + (r['hours'] as int)),
+          ),
           '',
           '',
           '',

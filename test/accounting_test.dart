@@ -520,7 +520,7 @@ void main() {
     );
     expect(feb.rows.length, 1);
     final rev = await def.build(sv, RParams(from: today, to: today));
-    expect(rev.rows.single[7], fmtMoney(-d('40'), 'USD'));
+    expect(rev.rows.single[8], fmtMoney(-d('40'), 'USD'));
     final all = await def.build(sv, RParams(from: '2026-02-01', to: today));
     expect(all.rows, isEmpty);
   });

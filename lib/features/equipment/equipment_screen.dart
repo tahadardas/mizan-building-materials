@@ -1,3 +1,5 @@
+import '../../core/excavation.dart';
+import '../../core/fixed.dart';
 import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -130,7 +132,20 @@ class EquipmentScreen extends ConsumerWidget {
               fmt: (r) => '${r['party'] ?? 'نقدي'}',
             ),
             const Col('الموقع', 'site'),
-            const Col('الساعات', 'hours', type: CT.qty),
+            Col(
+              'الساعات',
+              'hours',
+              fmt: (r) => parseExcavationNote(r['notes'] as String?) != null
+                  ? ''
+                  : Fx.qty(r['hours'] as int),
+            ),
+            Col(
+              'الحجم م³',
+              'hours',
+              fmt: (r) => parseExcavationNote(r['notes'] as String?) != null
+                  ? Fx.qty(r['hours'] as int)
+                  : '',
+            ),
             const Col(
               'السعر',
               'hour_rate',

@@ -1,6 +1,7 @@
 // Digging priced by the cubic metre: length x width x height x number of pits.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/core/excavation.dart';
+import 'package:mizan/features/reports/report_defs.dart';
 import 'core_test.dart' hide main;
 
 void main() {
@@ -46,6 +47,45 @@ void main() {
       rid,
     ]))!;
     expect(row['total'], d('108'));
+    await db.close();
+  });
+
+  test('the rental report shows digging in its own volume column', () async {
+    await setup();
+    final eq = await id("SELECT MIN(id) FROM equipment");
+    await sv.equipment.addRental(
+      equipmentId: eq,
+      date: '2026-03-01',
+      contactId: cust,
+      hours: d('5'),
+      hourRate: d('10'),
+      currency: 'USD',
+      rate: r1,
+    );
+    await sv.equipment.addRental(
+      equipmentId: eq,
+      date: '2026-03-02',
+      contactId: cust,
+      hours: excavationVolume(d('2'), d('1.5'), d('3'), d('4')),
+      hourRate: d('3'),
+      currency: 'USD',
+      rate: r1,
+      notes: excavationNote(d('2'), d('1.5'), d('3'), d('4'), ''),
+    );
+    final def = reportDefs2.firstWhere((x) => x.id == 'rental_hours');
+    final data = await def.build(
+      sv,
+      RParams(from: '2026-01-01', to: '2026-12-31'),
+    );
+    expect(data.headers[4], 'الساعات');
+    expect(data.headers[5], 'الحجم م³');
+    final hourly = data.rows.firstWhere((r) => r[0] == '2026-03-01');
+    final dig = data.rows.firstWhere((r) => r[0] == '2026-03-02');
+    expect(hourly[4], isNot(''));
+    expect(hourly[5], '');
+    expect(dig[4], '');
+    expect(dig[5], isNot(''));
+    expect(data.totals![4], isNot(data.totals![5]));
     await db.close();
   });
 }

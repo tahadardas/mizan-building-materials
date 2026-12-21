@@ -87,7 +87,7 @@ Future<List<String>> problems() async {
 /// sheet and the dashboard chart show the same profit.
 Future<void> checkReports() async {
   RParams year() => RParams(from: '2026-01-01', to: '2026-12-31');
-  for (final def in reportDefs) {
+  for (final def in [...reportDefs, ...reportDefs2]) {
     try {
       await def.build(sv, year());
     } catch (e, st) {

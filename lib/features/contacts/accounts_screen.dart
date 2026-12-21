@@ -4,6 +4,7 @@ import '../../app/providers.dart';
 import '../../app/view_memory.dart';
 import '../../core/accounting/accounting_service.dart';
 import '../../core/accounting/aging.dart';
+import '../../core/excavation.dart';
 import '../../core/fixed.dart';
 import '../../core/printing/export_service.dart';
 import '../../core/widgets/common.dart';
@@ -304,7 +305,7 @@ class _SV extends ConsumerState<StatementView> {
       'SELECT e.id,e.date,e.source_type st,e.source_id sid,e.kind,e.description,'
       'i.doc_type,i.fiscal_year iy,i.number inum,i.paid ipaid,i.remaining irem,i.contact_id icontact,i.currency_code icur,'
       'v.voucher_type,v.fiscal_year vy,v.number vnum,v.description vdesc,'
-      'r.fiscal_year ry,r.number rnum,r.total rtotal,r.paid rpaid,r.hours,r.hour_rate,r.contact_id rcontact,r.currency_code rcur '
+      'r.fiscal_year ry,r.number rnum,r.total rtotal,r.paid rpaid,r.hours,r.notes rnotes,r.hour_rate,r.contact_id rcontact,r.currency_code rcur '
       'FROM journal_entries e '
       "LEFT JOIN invoices i ON e.source_type='invoice' AND i.id=e.source_id "
       "LEFT JOIN vouchers v ON e.source_type='voucher' AND v.id=e.source_id "
@@ -461,7 +462,7 @@ class _SV extends ConsumerState<StatementView> {
               : [
                   {
                     'text':
-                        'ساعات تأجير: ${Fx.qty(e['hours'] as int)} × ${fmtMoney(e['hour_rate'] as int, cur)} = ${fmtMoney(e['rtotal'] as int, cur)}',
+                        '${parseExcavationNote(e['rnotes'] as String?) != null ? 'حفر م³' : 'ساعات تأجير'}: ${Fx.qty(e['hours'] as int)} × ${fmtMoney(e['hour_rate'] as int, cur)} = ${fmtMoney(e['rtotal'] as int, cur)}',
                   },
                 ],
         );
