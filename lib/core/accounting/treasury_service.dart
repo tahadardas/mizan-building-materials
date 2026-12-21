@@ -23,8 +23,13 @@ class VoucherInput {
     this.description,
     this.requestKey,
     this.prepayment = false,
+    this.partnerCode,
   });
   final bool prepayment;
+
+  /// Current account of the partner who adds capital or draws; null for the
+  /// shared capital and drawings accounts.
+  final String? partnerCode;
   final String type, date;
   final int cashboxId, amount, rate;
   final int? contactId, employeeId, expenseTypeId, equipmentId, toCashboxId;
@@ -50,6 +55,7 @@ class VoucherInput {
     direction,
     (description ?? '').trim(),
     prepayment,
+    ?partnerCode,
   ].join('|');
 }
 
@@ -114,6 +120,14 @@ class TreasuryService {
         }
       }
       await acc.checkPeriodOpen(v.date);
+      if (v.partnerCode != null &&
+          await db.q1(
+                "SELECT 1 FROM accounts WHERE code=? AND type='equity' AND code LIKE '33__'",
+                [v.partnerCode],
+              ) ==
+              null) {
+        throw AppException('حساب الشريك غير موجود');
+      }
       final box = await _box(v.cashboxId);
       final cur = box['currency_code'] as String;
       final base = await acc.baseCurrency();
@@ -234,8 +248,10 @@ class TreasuryService {
             'SELECT category FROM expense_types WHERE id=?',
             [v.expenseTypeId],
           );
-          final code =
-              {'labor': '5200', 'equipment': '5300'}[et!['category']] ?? '5400';
+          final code = await acc.expenseAccount(
+            v.expenseTypeId!,
+            et!['category'] as String,
+          );
           lines.addAll([
             JLine.dr(
               code,
@@ -284,11 +300,21 @@ class TreasuryService {
         case 'capital':
           lines.addAll([
             cashDr(),
-            JLine.cr('3100', v.amount, currency: cur, rate: v.rate),
+            JLine.cr(
+              v.partnerCode ?? '3100',
+              v.amount,
+              currency: cur,
+              rate: v.rate,
+            ),
           ]);
         case 'drawing':
           lines.addAll([
-            JLine.dr('3200', v.amount, currency: cur, rate: v.rate),
+            JLine.dr(
+              v.partnerCode ?? '3200',
+              v.amount,
+              currency: cur,
+              rate: v.rate,
+            ),
             cashCr(),
           ]);
         case 'adjustment':

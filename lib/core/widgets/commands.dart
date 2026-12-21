@@ -20,7 +20,7 @@ enum Cmd {
   receipt('قبض', 'F3'),
   payment('صرف', 'F4'),
   products('المواد', 'F5'),
-  accounts('الحسابات', 'F6'),
+  accounts('الزبائن والموردون', 'F6'),
   workers('العمال', 'F7'),
   equipment('الآليات', 'F8'),
   treasury('الصندوق', 'F9');

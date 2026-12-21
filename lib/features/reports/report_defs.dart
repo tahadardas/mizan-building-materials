@@ -956,6 +956,14 @@ Future<RData> _ledger(
 }
 
 final reportDefs2 = <RDef>[
+  RDef(
+    'partners',
+    'تقرير الشركاء الشامل',
+    'مالية',
+    partnersReport,
+    needs: 'reports.financial',
+    filters: {'range', 'q'},
+  ),
   RDef('cash_moves', 'دفتر الصندوق', 'مالية', (sv, p) async {
     final rows = await sv.db.q(
       "SELECT e.date,c.id boxid,c.name box,e.source_type st,e.source_id sid,e.description,l.currency_code cur,l.debit_orig d,l.credit_orig cr FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
@@ -1138,7 +1146,7 @@ final reportDefs2 = <RDef>[
     'expenses',
     'دفتر أستاذ المصاريف',
     'مالية',
-    (sv, p) => _ledger(sv, p, "a.code IN ('5200','5300','5400','5700')", []),
+    (sv, p) => _ledger(sv, p, "a.code IN ('5200','5300','5400','5700','5800','5810')", []),
     needs: 'reports.financial',
   ),
   RDef(

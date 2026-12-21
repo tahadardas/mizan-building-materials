@@ -88,6 +88,77 @@ class Balances {
   int get totalClaims => total(liabilities) + total(equity);
 }
 
+/// Sales, purchases, expenses, levies, the net profit and what falls to each
+/// partner. [RParams.q] narrows the partner blocks to matching names.
+Future<RData> partnersReport(Services sv, RParams p) async {
+  final base = await sv.accounting.baseCurrency();
+  final s = await sv.partners.statement(p.from, p.to);
+  var bought = 0;
+  for (final r in await sv.db.q(
+    "SELECT doc_type,total,rate FROM invoices WHERE doc_type IN ('purchase','purchase_return') AND status='posted' AND date BETWEEN ? AND ?",
+    [p.from, p.to],
+  )) {
+    final v = Fx.toBase(r['total'] as int, r['rate'] as int);
+    bought += r['doc_type'] == 'purchase' ? v : -v;
+  }
+  String percent(int v) => '${Fx.qty(v)}%';
+  final sheet = _Sheet((v) => fmtMoney(v, base));
+  sheet.title('المبيعات والإيرادات');
+  for (final (name, v) in s.revenue) {
+    sheet.part(name, v);
+  }
+  sheet.total('مجموع الإيرادات', s.totalRevenue);
+  sheet.title('المشتريات');
+  sheet.part('صافي فواتير المشتريات في الفترة (للعلم)', bought);
+  sheet.title('التكاليف والمصاريف');
+  for (final (name, v) in s.expenses) {
+    sheet.part(name, v);
+  }
+  sheet.total('مجموع التكاليف والمصاريف', s.totalExpenses);
+  sheet.total('مجمل الربح (المبيعات - تكلفتها)', s.grossProfit);
+  sheet.total('الربح قبل الضرائب والمخالفات', s.beforeLevies);
+  sheet.part('يُطرح: الضرائب والرسوم', s.taxes);
+  sheet.part('يُطرح: المخالفات والغرامات', s.fines);
+  sheet.total('صافي الربح (الخسارة)', s.netProfit);
+  final margin = s.netMargin;
+  sheet._put([
+    'نسبة صافي الربح من الإيرادات',
+    '',
+    margin == null ? '—' : percent(margin),
+  ], true);
+  final only = p.q.trim();
+  for (final d in s.partners) {
+    if (only.isNotEmpty && !d.partner.name.contains(only)) continue;
+    sheet.title(
+      'الشريك ${d.partner.name} - نسبته ${percent(d.partner.share)}',
+    );
+    sheet.part('حصته من الربح قبل الضرائب والمخالفات', d.profit);
+    sheet.part(
+      s.equalLevies
+          ? 'يُطرح: حصته من الضرائب والمخالفات (بالتساوي)'
+          : 'يُطرح: حصته من الضرائب والمخالفات (حسب النسبة)',
+      d.levy,
+    );
+    sheet.total('ربح الشريك ${d.partner.name}', d.net);
+    sheet.part('مسحوباته في الفترة', d.drawn);
+    sheet.part('ما أضافه في الفترة', d.added);
+    sheet.total('الباقي له من ربح الفترة بعد المسحوبات', d.net - d.drawn);
+    sheet.part('رصيد حسابه الجاري (إضافات - مسحوبات)', d.balance);
+  }
+  if (s.partners.isNotEmpty && s.unallocated != 0) {
+    sheet.total('ربح غير موزع (النسب أقل من 100%)', s.unallocated);
+  }
+  return RData(
+    ['البيان', 'جزئي ($base)', 'كلي ($base)'],
+    sheet.rows,
+    numeric: {1, 2},
+    strong: sheet.strong,
+    note: s.partners.isEmpty
+        ? 'لا يوجد شركاء بعد؛ أضفهم من «المحاسبة ← الشركاء».'
+        : 'بالعملة المحاسبية $base • النسب هي الحالية في بطاقات الشركاء',
+  );
+}
+
 Future<Balances> balancesAt(Services sv, String asOf) async {
   final out = Balances();
   void add(Map<String, int> to, String name, int v) {

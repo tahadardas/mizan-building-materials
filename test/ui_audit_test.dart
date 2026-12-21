@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/app/providers.dart';
 import 'package:mizan/app/shell.dart';
 import 'package:mizan/app/theme.dart';
+import 'package:mizan/core/accounting/partner_service.dart';
 import 'package:mizan/core/widgets/common.dart';
 import 'package:mizan/core/widgets/grid.dart';
 import 'package:mizan/features/settings/audit_view.dart';
@@ -138,6 +139,37 @@ void main() {
     );
     final p = t.renderObject<RenderParagraph>(find.text('12,500,000.00'));
     expect(p.didExceedMaxLines, isFalse);
+  });
+
+  testWidgets('accounting: chart, ledger, partners and report fit 1366x768', (
+    t,
+  ) async {
+    final c = await pumpShell(t);
+    await t.runAsync(
+      () => sv.partners.save(
+        const Partner(code: '', name: 'أحمد', share: 500000),
+      ),
+    );
+    c.read(navProvider.notifier).go(Sec.accounting, 0);
+    await settle(t);
+    await t.tap(find.text('الموجودات'));
+    await settle(t);
+    expect(find.textContaining('رصيد سابق'), findsOneWidget);
+    c.read(navProvider.notifier).go(Sec.accounting, 1);
+    await settle(t);
+    expect(find.text('أحمد'), findsOneWidget);
+    await t.tap(find.text('شريك جديد'));
+    await settle(t);
+    expect(find.text('نسبته من الأرباح %'), findsOneWidget);
+    await t.tap(find.text('إلغاء'));
+    await settle(t);
+    c.read(navProvider.notifier).go(Sec.accounting, 2);
+    await settle(t);
+    expect(find.textContaining('صافي الربح'), findsWidgets);
+    c.read(navProvider.notifier).go(Sec.accounting, 3);
+    await settle(t);
+    expect(t.takeException(), isNull);
+    await close(t);
   });
 
   testWidgets('an empty list says why and what to do next', (t) async {

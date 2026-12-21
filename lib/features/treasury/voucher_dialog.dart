@@ -87,7 +87,8 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
       desc = TextEditingController();
   final key = 'v-${DateTime.now().microsecondsSinceEpoch}';
   List<DRow> boxes = [];
-  List<Opt> contacts = [], employees = [], expTypes = [], equips = [];
+  List<Opt> contacts = [], employees = [], expTypes = [], equips = [], partners = [];
+  String? partner;
   List<String> curs = [];
   String base = 'USD', debtCur = 'USD';
   int? boxId, toBoxId, contactId, employeeId, expType, equipId;
@@ -176,6 +177,10 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
     equips = (await db.q(
       'SELECT id,name FROM equipment WHERE active=1 ORDER BY id',
     )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
+    partners = [
+      for (final p in await sv.partners.list())
+        if (p.active) Opt(p.code, p.name),
+    ];
     if (boxes.isNotEmpty) boxId = boxes.first['id'] as int;
     await _boxChanged();
     if (widget.editId != null) {
@@ -199,6 +204,11 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
       contactId = o['contact_id'] as int?;
       employeeId = o['employee_id'] as int?;
       expType = o['expense_type_id'] as int?;
+      final mine = await sv.db.q1(
+        "SELECT a.code FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE e.source_type='voucher' AND e.source_id=? AND a.code LIKE '33__'",
+        [widget.editId],
+      );
+      partner = mine?['code'] as String?;
       equipId = o['equipment_id'] as int?;
       toBoxId = o['to_cashbox_id'] as int?;
       toAmount.text = Fx.fmt(
@@ -318,6 +328,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
     contactId,
     employeeId,
     expType,
+    partner,
     equipId,
     direction,
     debtCur,
@@ -341,6 +352,9 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
         contactId: contactId,
         employeeId: employeeId,
         expenseTypeId: expType,
+        partnerCode: type == 'capital' || type == 'drawing'
+            ? partner
+            : null,
         equipmentId: equipId,
         toCashboxId: toBoxId,
         toAmount: moneyOf(toAmount),
@@ -570,6 +584,19 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                                     value: prepay,
                                     onChanged: (v) =>
                                         setState(() => prepay = v),
+                                  ),
+                                  gap(),
+                                ],
+                                if ((type == 'capital' || type == 'drawing') &&
+                                    partners.isNotEmpty) ...[
+                                  DD(
+                                    label: 'الشريك',
+                                    options: partners,
+                                    value: partner,
+                                    allowNone: true,
+                                    onChanged: (v) => setState(
+                                      () => partner = v as String?,
+                                    ),
                                   ),
                                   gap(),
                                 ],

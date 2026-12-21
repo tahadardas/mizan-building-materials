@@ -327,8 +327,10 @@ class CustodyService {
       [e.expenseTypeId],
     );
     if (et == null) throw AppException('نوع المصروف غير صحيح');
-    final code =
-        {'labor': '5200', 'equipment': '5300'}[et['category']] ?? '5400';
+    final code = await acc.expenseAccount(
+      e.expenseTypeId!,
+      et['category'] as String,
+    );
     final id = await _insert(
       'expense',
       date,

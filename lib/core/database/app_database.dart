@@ -185,9 +185,43 @@ class AppDatabase extends _$AppDatabase {
     },
     beforeOpen: (d) async {
       await _ensureColumns();
+      await _ensureLevies();
       await customStatement('PRAGMA foreign_keys = ON');
     },
   );
+
+  /// Accounts and expense types for taxes and municipal fines. The types are
+  /// created once: renaming or stopping them later is the user's choice.
+  Future<void> _ensureLevies() async {
+    for (final e in const [
+      ('5800', 'الضرائب والرسوم'),
+      ('5810', 'المخالفات والغرامات'),
+    ]) {
+      await customStatement(
+        "INSERT OR IGNORE INTO accounts(code,name,type,is_system) VALUES('${e.$1}','${e.$2}','expense',1)",
+      );
+    }
+    final done = await customSelect(
+      "SELECT 1 FROM app_settings WHERE skey='levy_types'",
+    ).get();
+    if (done.isNotEmpty) return;
+    final map = <String>[];
+    for (final e in const [
+      ('ضريبة أو رسم', '5800'),
+      ('مخالفة بلدية أو غرامة', '5810'),
+    ]) {
+      await customStatement(
+        "INSERT OR IGNORE INTO expense_types(name,category) VALUES('${e.$1}','general')",
+      );
+      final r = await customSelect(
+        "SELECT id FROM expense_types WHERE name='${e.$1}'",
+      ).getSingle();
+      map.add('"${r.data['id']}":"${e.$2}"');
+    }
+    await customStatement(
+      "INSERT INTO app_settings(skey,svalue) VALUES('levy_types','{${map.join(',')}}')",
+    );
+  }
 
   /// Self-healing for columns added after a user's database was created
   /// (idempotent; runs on every open, never touches data).

@@ -18,6 +18,7 @@ import '../features/employees/attendance_dialogs.dart';
 import '../features/equipment/equipment_dialogs.dart';
 import 'providers.dart';
 import 'secondary_window.dart';
+import '../features/accounting/accounting_screen.dart';
 import 'theme.dart';
 
 /// Whether the side menu is folded to icons.
@@ -37,8 +38,9 @@ class Shell extends ConsumerWidget {
     ('المواد', Icons.inventory_2_outlined, 'products:view'),
     ('المبيعات', Icons.point_of_sale, 'sales:view'),
     ('المشتريات', Icons.shopping_cart_outlined, 'purchases:view'),
-    ('الحسابات', Icons.groups_outlined, 'contacts:view'),
+    ('الزبائن والموردون', Icons.groups_outlined, 'contacts:view'),
     ('الصندوق', Icons.account_balance_wallet_outlined, 'treasury:view'),
+    ('الحسابات', Icons.account_tree_outlined, 'reports.financial'),
     ('العمال', Icons.engineering_outlined, 'employees:view'),
     ('الآليات', Icons.local_shipping_outlined, 'equipment:view'),
     ('التقارير', Icons.assessment_outlined, 'reports:view'),
@@ -84,6 +86,7 @@ class Shell extends ConsumerWidget {
       const InvoicesScreen(docType: 'purchase'),
       const AccountsScreen(),
       const TreasuryScreen(),
+      const AccountingScreen(),
       const WorkersScreen(),
       const EquipmentScreen(),
       const ReportsScreen(),

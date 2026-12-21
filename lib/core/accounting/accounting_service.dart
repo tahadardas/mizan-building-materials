@@ -98,6 +98,16 @@ class AccountingService {
 
   Future<String> baseCurrency() async => setting('base_currency', 'USD');
 
+  /// Where an expense of this type is posted: the types for taxes and fines
+  /// have their own accounts, the rest follow their category.
+  Future<String> expenseAccount(int typeId, String category) async {
+    final levies = await setting('levy_types');
+    final own = levies.isEmpty
+        ? null
+        : (jsonDecode(levies) as Map)['$typeId'] as String?;
+    return own ?? {'labor': '5200', 'equipment': '5300'}[category] ?? '5400';
+  }
+
   Future<int> accountId(String code) async {
     final c = _acc[code];
     if (c != null) return c;

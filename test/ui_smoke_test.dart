@@ -81,7 +81,7 @@ void main() {
 
       await settle();
       expect(tester.takeException(), isNull);
-      for (var sec = 0; sec < 10; sec++) {
+      for (var sec = 0; sec < 11; sec++) {
         container.read(navProvider.notifier).go(sec);
         await settle();
         final ex = tester.takeException();

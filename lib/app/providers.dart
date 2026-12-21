@@ -71,8 +71,9 @@ class Sec {
       purchases = 3,
       accounts = 4,
       treasury = 5,
-      workers = 6,
-      equipment = 7,
-      reports = 8,
-      settings = 9;
+      accounting = 6,
+      workers = 7,
+      equipment = 8,
+      reports = 9,
+      settings = 10;
 }
