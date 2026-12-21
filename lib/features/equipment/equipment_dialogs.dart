@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/accounting/accounting_service.dart';
+import '../../core/excavation.dart';
 import '../../core/fixed.dart';
 import '../../core/services.dart';
 import '../../core/widgets/common.dart';
@@ -302,7 +303,13 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
       rate = TextEditingController(),
       fx = TextEditingController(text: '1'),
       paid = TextEditingController(),
-      notes = TextEditingController();
+      notes = TextEditingController(),
+      len = TextEditingController(),
+      wid = TextEditingController(),
+      hei = TextEditingController(),
+      cnt = TextEditingController(text: '1');
+  // pricing by the hour, or by the cubic metre for digging pits
+  var byVolume = false;
   final key = 'r-${DateTime.now().microsecondsSinceEpoch}';
   int? e =
           eq.where((o) => o.label.contains('التركس')).firstOrNull?.id as int? ??
@@ -367,13 +374,26 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
     ).replaceAll(',', '');
     box = o['cashbox_id'] as int?;
     notes.text = (o['notes'] as String?) ?? '';
+    final dig = parseExcavationNote(notes.text);
+    if (dig != null) {
+      byVolume = true;
+      String t(int v) => Fx.fmt(v, Fx.qScale, trim: true).replaceAll(',', '');
+      len.text = t(dig.length);
+      wid.text = t(dig.width);
+      hei.text = t(dig.height);
+      cnt.text = t(dig.count);
+      notes.text = dig.rest;
+    }
   }
   if (!context.mounted) return false;
+  int volume() =>
+      excavationVolume(qtyOf(len), qtyOf(wid), qtyOf(hei), qtyOf(cnt));
   return formDialog(
     context,
     editId == null ? 'فاتورة تأجير آلية' : 'تعديل فاتورة تأجير',
     (set) {
-      final total = Fx.lineTotal(qtyOf(hours), moneyOf(rate));
+      final qty = byVolume ? volume() : qtyOf(hours);
+      final total = Fx.lineTotal(qty, moneyOf(rate));
       return [
         Row(
           children: [
@@ -396,21 +416,80 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
           onChanged: (o) => c = o?.id as int?,
         ),
         TF(site, 'موقع العمل'),
+        DD(
+          label: 'طريقة الحساب',
+          options: const [
+            Opt(false, 'بالساعة'),
+            Opt(true, 'بالمتر المكعب (حفر جور)'),
+          ],
+          value: byVolume,
+          onChanged: (v) => set(() => byVolume = v as bool),
+        ),
+        if (byVolume) ...[
+          Row(
+            children: [
+              Expanded(
+                child: TF(
+                  len,
+                  'الطول (م)',
+                  num: true,
+                  onChanged: (_) => set(() {}),
+                ),
+              ),
+              gap(),
+              Expanded(
+                child: TF(
+                  wid,
+                  'العرض (م)',
+                  num: true,
+                  onChanged: (_) => set(() {}),
+                ),
+              ),
+              gap(),
+              Expanded(
+                child: TF(
+                  hei,
+                  'الارتفاع (م)',
+                  num: true,
+                  onChanged: (_) => set(() {}),
+                ),
+              ),
+              gap(),
+              Expanded(
+                child: TF(
+                  cnt,
+                  'عدد الجور',
+                  num: true,
+                  onChanged: (_) => set(() {}),
+                ),
+              ),
+            ],
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
+              'الحجم: ${Fx.qty(volume())} م³',
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
         Row(
           children: [
-            Expanded(
-              child: TF(
-                hours,
-                'عدد الساعات',
-                num: true,
-                onChanged: (_) => set(() {}),
+            if (!byVolume) ...[
+              Expanded(
+                child: TF(
+                  hours,
+                  'عدد الساعات',
+                  num: true,
+                  onChanged: (_) => set(() {}),
+                ),
               ),
-            ),
-            gap(),
+              gap(),
+            ],
             Expanded(
               child: TF(
                 rate,
-                'سعر الساعة',
+                byVolume ? 'سعر المتر المكعب' : 'سعر الساعة',
                 num: true,
                 onChanged: (_) => set(() {}),
               ),
@@ -464,6 +543,9 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
     },
     () async {
       if (e == null) throw AppException('حدد الآلية');
+      if (byVolume && volume() <= 0) {
+        throw AppException('أدخل الطول والعرض والارتفاع وعدد الجور');
+      }
       await sv.equipment.replaceDoc(
         'rental',
         editId,
@@ -472,13 +554,21 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
           date: date.text,
           contactId: c,
           site: site.text.trim(),
-          hours: qtyOf(hours),
+          hours: byVolume ? volume() : qtyOf(hours),
           hourRate: moneyOf(rate),
           currency: cur,
           rate: cur == base ? Fx.rScale : rateOf(fx),
           paid: moneyOf(paid),
           cashboxId: box,
-          notes: notes.text.trim(),
+          notes: byVolume
+              ? excavationNote(
+                  qtyOf(len),
+                  qtyOf(wid),
+                  qtyOf(hei),
+                  qtyOf(cnt),
+                  notes.text,
+                )
+              : notes.text.trim(),
           requestKey: key,
         ),
       );
