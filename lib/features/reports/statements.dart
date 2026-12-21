@@ -129,9 +129,7 @@ Future<RData> partnersReport(Services sv, RParams p) async {
   final only = p.q.trim();
   for (final d in s.partners) {
     if (only.isNotEmpty && !d.partner.name.contains(only)) continue;
-    sheet.title(
-      'الشريك ${d.partner.name} - نسبته ${percent(d.partner.share)}',
-    );
+    sheet.title('الشريك ${d.partner.name} - نسبته ${percent(d.partner.share)}');
     sheet.part('حصته من الربح قبل الضرائب والمخالفات', d.profit);
     sheet.part(
       s.equalLevies

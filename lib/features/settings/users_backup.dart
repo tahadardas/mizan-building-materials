@@ -421,16 +421,12 @@ class _BS extends ConsumerState<BackupTab> {
     if (!ok || !mounted) return;
     final dbFile = sv.db.file!;
     try {
-      await blocking(
-        context,
-        wait,
-        () async {
-          // an extra window holds the database open, and Windows cannot
-          // replace a file in use
-          await closeExtraWindows();
-          await BackupService.restoreFile(dbFile, path, sv.db.close);
-        },
-      );
+      await blocking(context, wait, () async {
+        // an extra window holds the database open, and Windows cannot
+        // replace a file in use
+        await closeExtraWindows();
+        await BackupService.restoreFile(dbFile, path, sv.db.close);
+      });
     } catch (e) {
       if (mounted)
         toast(context, e is AppException ? e.message : '$e', error: true);

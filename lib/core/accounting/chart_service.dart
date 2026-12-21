@@ -1,5 +1,7 @@
 // The chart of accounts as a tree with balances, and the ledger of any node.
 // Read only: everything comes from the journal, in the base currency.
+import 'dart:convert';
+
 import '../database/app_database.dart';
 
 /// Lines a node stands for: a WHERE fragment over journal_lines l / accounts a.
@@ -11,6 +13,9 @@ class ChartNode {
   final Lines lines;
   final children = <ChartNode>[];
   int debit = 0, credit = 0;
+
+  /// Kept by the program; accounts added by hand may be renamed or removed.
+  bool system = true, expenseType = false, stopped = false;
 
   /// Positive: debit balance.
   int get balance => debit - credit;
@@ -40,18 +45,40 @@ const _details = {
 Future<List<ChartNode>> chartOfAccounts(AppDatabase db, String asOf) async {
   final roots = {
     for (final e in _classes.entries)
-      e.key: ChartNode(e.key, e.value, (
-        'substr(a.code,1,1)=?',
-        [e.key],
-      )),
+      e.key: ChartNode(e.key, e.value, ('substr(a.code,1,1)=?', [e.key])),
   };
   ChartNode? partners;
-  final accounts = await db.q('SELECT code,name FROM accounts ORDER BY code');
+  final types = await db.q(
+    "SELECT svalue FROM app_settings WHERE skey='levy_types'",
+  );
+  final map = types.isEmpty
+      ? const {}
+      : jsonDecode(types.first['svalue'] as String) as Map;
+  final stopped = {
+    for (final r in await db.q('SELECT id FROM expense_types WHERE active=0'))
+      '${r['id']}',
+  };
+  final byCode = <String, ChartNode>{};
+  final accounts = await db.q(
+    'SELECT code,name,is_system FROM accounts ORDER BY code',
+  );
   for (final a in accounts) {
     final code = '${a['code']}';
     final root = roots[code.substring(0, 1)];
     if (root == null) continue;
-    final node = ChartNode(code, '${a['name']}', ('a.code=?', [code]));
+    // an account of four digits stands for itself and its sub-accounts
+    final Lines lines = code.length == 4
+        ? ('substr(a.code,1,4)=?', [code])
+        : ('a.code=?', [code]);
+    final ids = [
+      for (final e in map.entries)
+        if (e.value == code) '${e.key}',
+    ];
+    final node = ChartNode(code, '${a['name']}', lines)
+      ..system = a['is_system'] == 1
+      ..expenseType = ids.isNotEmpty
+      ..stopped = ids.isNotEmpty && ids.every(stopped.contains);
+    byCode[code] = node;
     final sums = await db.q1(
       'SELECT COALESCE(SUM(l.debit_base),0) d,COALESCE(SUM(l.credit_base),0) c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE a.code=? AND e.date<=?',
       [code, asOf],
@@ -76,7 +103,10 @@ Future<List<ChartNode>> chartOfAccounts(AppDatabase db, String asOf) async {
         );
       }
     }
-    if (code.startsWith('33')) {
+    final above = code.length > 4 ? byCode[code.substring(0, 4)] : null;
+    if (above != null) {
+      above.children.add(node);
+    } else if (code.startsWith('33')) {
       partners ??= ChartNode('33', 'حسابات الشركاء', (
         'substr(a.code,1,2)=?',
         ['33'],
@@ -95,6 +125,16 @@ Future<List<ChartNode>> chartOfAccounts(AppDatabase db, String asOf) async {
     final equity = roots['3']!.children;
     final at = equity.indexWhere((n) => n.code.compareTo('33') > 0);
     equity.insert(at < 0 ? equity.length : at, partners);
+  }
+  // sub-accounts add up into their account
+  for (final n in byCode.values) {
+    for (final c in n.children) {
+      if (c.code.length > 4 && !c.code.contains('-')) {
+        n
+          ..debit += c.debit
+          ..credit += c.credit;
+      }
+    }
   }
   for (final root in roots.values) {
     for (final n in root.children) {

@@ -24,12 +24,17 @@ class VoucherInput {
     this.requestKey,
     this.prepayment = false,
     this.partnerCode,
+    this.accountCode,
   });
   final bool prepayment;
 
   /// Current account of the partner who adds capital or draws; null for the
   /// shared capital and drawings accounts.
   final String? partnerCode;
+
+  /// For «سند على حساب»: the account of the chart the cash is received from
+  /// or paid to; null is the cashbox differences account.
+  final String? accountCode;
   final String type, date;
   final int cashboxId, amount, rate;
   final int? contactId, employeeId, expenseTypeId, equipmentId, toCashboxId;
@@ -56,6 +61,7 @@ class VoucherInput {
     (description ?? '').trim(),
     prepayment,
     ?partnerCode,
+    ?accountCode,
   ].join('|');
 }
 
@@ -127,6 +133,17 @@ class TreasuryService {
               ) ==
               null) {
         throw AppException('حساب الشريك غير موجود');
+      }
+      // only accounts added to the chart by hand: the others carry parties,
+      // stock or wages that a bare voucher would leave out of step
+      if (v.accountCode != null &&
+          (v.type != 'adjustment' ||
+              await db.q1(
+                    "SELECT 1 FROM accounts WHERE code=? AND is_system=0 AND type<>'expense' AND code NOT LIKE '33%'",
+                    [v.accountCode],
+                  ) ==
+                  null)) {
+        throw AppException('هذا الحساب لا يقبل سنداً مباشراً');
       }
       final box = await _box(v.cashboxId);
       final cur = box['currency_code'] as String;
@@ -321,11 +338,21 @@ class TreasuryService {
           if (v.direction >= 0) {
             lines.addAll([
               cashDr(),
-              JLine.cr('5700', v.amount, currency: cur, rate: v.rate),
+              JLine.cr(
+                v.accountCode ?? '5700',
+                v.amount,
+                currency: cur,
+                rate: v.rate,
+              ),
             ]);
           } else {
             lines.addAll([
-              JLine.dr('5700', v.amount, currency: cur, rate: v.rate),
+              JLine.dr(
+                v.accountCode ?? '5700',
+                v.amount,
+                currency: cur,
+                rate: v.rate,
+              ),
               cashCr(),
             ]);
           }
@@ -451,7 +478,7 @@ class TreasuryService {
         'exchange': 'صرافة',
         'capital': 'إضافة رأس مال',
         'drawing': 'مسحوبات',
-        'adjustment': 'تسوية صندوق',
+        'adjustment': 'سند على حساب',
       }[t] ??
       t;
 

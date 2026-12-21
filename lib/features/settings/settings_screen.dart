@@ -27,7 +27,6 @@ class SettingsScreen extends ConsumerWidget {
       tabs: [
         ('بيانات المركز', const _Center()),
         ('العملات وأسعار الصرف', const _Currencies()),
-        ('أنواع المصاريف', MasterScreen(_exp)),
         ('الخدمات', MasterScreen(_svc)),
         if (s.can('users:view')) ('المستخدمون والصلاحيات', const UsersTab()),
         if (s.can('backup:view')) ('النسخ الاحتياطي', const BackupTab()),
@@ -38,31 +37,6 @@ class SettingsScreen extends ConsumerWidget {
   }
 }
 
-const _exp = MasterConfig(
-  title: 'نوع مصروف',
-  table: 'expense_types',
-  module: 'settings',
-  cols: [
-    Col('النوع', 'name', flex: 3),
-    Col('التصنيف', 'category', fmt: _cat),
-    Col('فعال', 'active', type: CT.bool_),
-  ],
-  fields: [
-    FieldSpec('name', 'اسم النوع', required: true),
-    FieldSpec(
-      'category',
-      'التصنيف المحاسبي',
-      type: FT.select,
-      options: [
-        Opt('general', 'مصاريف عامة'),
-        Opt('labor', 'مصاريف عمال'),
-        Opt('equipment', 'مصاريف آليات'),
-      ],
-      required: true,
-      def: 'general',
-    ),
-  ],
-);
 const _svc = MasterConfig(
   title: 'خدمة',
   table: 'service_items',
@@ -89,13 +63,6 @@ const _svc = MasterConfig(
     ),
   ],
 );
-String _cat(DRow r) =>
-    const {
-      'general': 'عامة',
-      'labor': 'عمال',
-      'equipment': 'آليات',
-    }['${r['category']}'] ??
-    '';
 
 class _Center extends ConsumerStatefulWidget {
   const _Center();

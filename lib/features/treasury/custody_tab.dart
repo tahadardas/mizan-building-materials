@@ -312,7 +312,7 @@ class _CT extends ConsumerState<CustodyTab> {
                     Expanded(
                       flex: 2,
                       child: DD(
-                        label: 'نوع المصروف',
+                        label: 'حساب المصروف',
                         options: types,
                         value: lines[i].type,
                         onChanged: (v) => set(() => lines[i].type = v as int),

@@ -85,6 +85,7 @@ class RDef {
 
 String _m(Object? v, [Object? cur]) =>
     fmtMoney((v as int?) ?? 0, cur as String?);
+
 /// A rental priced by the cubic metre (digging pits), not by the hour.
 bool _isDig(Map<String, Object?> r) =>
     parseExcavationNote(r['notes'] as String?) != null;
@@ -1146,7 +1147,12 @@ final reportDefs2 = <RDef>[
     'expenses',
     'دفتر أستاذ المصاريف',
     'مالية',
-    (sv, p) => _ledger(sv, p, "a.code IN ('5200','5300','5400','5700','5800','5810')", []),
+    (sv, p) => _ledger(
+      sv,
+      p,
+      "substr(a.code,1,4) IN ('5200','5300','5400','5700','5800','5810')",
+      [],
+    ),
     needs: 'reports.financial',
   ),
   RDef(
@@ -1391,9 +1397,7 @@ final reportDefs2 = <RDef>[
                 .fold<int>(0, (a, r) => a + (r['hours'] as int)),
           ),
           _q(
-            rows
-                .where(_isDig)
-                .fold<int>(0, (a, r) => a + (r['hours'] as int)),
+            rows.where(_isDig).fold<int>(0, (a, r) => a + (r['hours'] as int)),
           ),
           '',
           '',
@@ -1458,7 +1462,7 @@ final reportDefs2 = <RDef>[
     'تشغيلية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT e.name,COALESCE(SUM(CASE WHEN a.code='4300' THEN l.credit_base-l.debit_base END),0) rev,COALESCE(SUM(CASE WHEN a.code='5300' THEN l.debit_base-l.credit_base END),0) exp FROM equipment e JOIN journal_lines l ON l.equipment_id=e.id JOIN accounts a ON a.id=l.account_id JOIN journal_entries j ON j.id=l.entry_id WHERE a.code IN ('4300','5300') AND j.date BETWEEN ? AND ? AND e.name LIKE ? GROUP BY e.id ORDER BY e.name",
+        "SELECT e.name,COALESCE(SUM(CASE WHEN a.code='4300' THEN l.credit_base-l.debit_base END),0) rev,COALESCE(SUM(CASE WHEN substr(a.code,1,4)='5300' THEN l.debit_base-l.credit_base END),0) exp FROM equipment e JOIN journal_lines l ON l.equipment_id=e.id JOIN accounts a ON a.id=l.account_id JOIN journal_entries j ON j.id=l.entry_id WHERE substr(a.code,1,4) IN ('4300','5300') AND j.date BETWEEN ? AND ? AND e.name LIKE ? GROUP BY e.id ORDER BY e.name",
         [p.from, p.to, _like(p)],
       );
       return RData(

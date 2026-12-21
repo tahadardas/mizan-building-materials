@@ -7,9 +7,10 @@ import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/features/reports/report_defs.dart';
 import 'core_test.dart' hide main;
 
+// an account with its sub-accounts of the chart
 Future<int> bal(String code) async =>
     (await db.q1(
-          'SELECT COALESCE(SUM(l.debit_base-l.credit_base),0) b FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.code=?',
+          'SELECT COALESCE(SUM(l.debit_base-l.credit_base),0) b FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE substr(a.code,1,4)=?',
           [code],
         ))!['b']
         as int;

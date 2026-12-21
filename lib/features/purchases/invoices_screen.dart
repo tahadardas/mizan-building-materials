@@ -11,6 +11,7 @@ import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
 import '../reports/doc_opener.dart';
 import '../sales/invoice_dialog.dart';
+import '../accounting/entry_dialog.dart';
 
 /// Invoice list for one type (sale or purchase) incl. its returns.
 class InvoicesScreen extends ConsumerStatefulWidget {
@@ -338,6 +339,12 @@ class _S extends ConsumerState<InvoicesScreen> {
                 onOpen: _view,
                 menu: [
                   MenuAct('عرض / طباعة', _view, icon: Icons.visibility),
+                  if (s.can('reports.financial'))
+                    MenuAct(
+                      'القيد المحاسبي',
+                      (r) => showEntries(context, ref, 'invoice:${r['id']}'),
+                      icon: Icons.account_tree_outlined,
+                    ),
                   if (s.can('$module:edit'))
                     MenuAct(
                       'تعديل',

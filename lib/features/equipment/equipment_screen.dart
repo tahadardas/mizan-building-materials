@@ -11,6 +11,7 @@ import '../../core/widgets/master_screen.dart';
 import '../../core/widgets/tabs_page.dart';
 import '../reports/doc_opener.dart';
 import 'equipment_dialogs.dart';
+import '../accounting/entry_dialog.dart';
 
 class EquipmentScreen extends ConsumerWidget {
   const EquipmentScreen({super.key});
@@ -278,6 +279,16 @@ class _LS extends ConsumerState<_List> {
               cols: widget.cols,
               rows: rows,
               menu: [
+                if (widget.cancelType != null && s.can('reports.financial'))
+                  MenuAct(
+                    'القيد المحاسبي',
+                    (r) => showEntries(
+                      context,
+                      ref,
+                      '${widget.cancelType == 'rental' ? 'rental' : 'equip_exp'}:${r['id']}',
+                    ),
+                    icon: Icons.account_tree_outlined,
+                  ),
                 if (widget.cancelType != null && s.can('equipment:cancel'))
                   MenuAct(
                     'إلغاء المستند',

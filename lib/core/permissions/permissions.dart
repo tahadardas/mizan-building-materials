@@ -175,8 +175,7 @@ class Session {
   final Set<String> _perms;
 
   Set<String> get permissions => _perms;
-  bool can(String perm) =>
-      _perms.contains(perm) && (!readOnly || _looks(perm));
+  bool can(String perm) => _perms.contains(perm) && (!readOnly || _looks(perm));
   void require(String perm) {
     if (!can(perm)) throw PermissionDenied(perm);
   }

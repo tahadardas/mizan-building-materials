@@ -16,6 +16,7 @@ import 'custody_tab.dart';
 import '../reports/doc_opener.dart';
 import 'batch_voucher_dialog.dart';
 import 'voucher_dialog.dart';
+import '../accounting/entry_dialog.dart';
 
 class TreasuryScreen extends ConsumerWidget {
   const TreasuryScreen({super.key});
@@ -449,6 +450,12 @@ class _VS extends ConsumerState<_Vouchers> {
                   }
                 },
                 menu: [
+                  if (s.can('reports.financial'))
+                    MenuAct(
+                      'القيد المحاسبي',
+                      (r) => showEntries(context, ref, 'voucher:${r['id']}'),
+                      icon: Icons.account_tree_outlined,
+                    ),
                   if (s.can('treasury:edit'))
                     MenuAct(
                       'تعديل السند',

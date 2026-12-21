@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
+import '../../core/accounting/account_service.dart';
 import '../../core/accounting/chart_service.dart';
 import '../../core/accounting/partner_service.dart';
 import '../../core/fixed.dart';
@@ -15,6 +16,7 @@ import '../../core/widgets/grid.dart';
 import '../../core/widgets/tabs_page.dart';
 import '../reports/doc_opener.dart';
 import '../reports/report_defs.dart';
+import 'entry_dialog.dart';
 
 class AccountingScreen extends StatelessWidget {
   const AccountingScreen({super.key});
@@ -166,6 +168,115 @@ class _Chart extends ConsumerState<ChartTab> {
     ),
   );
 
+  Future<void> _change(Future<void> Function() run, String done) async {
+    if (!await guard(context, run, ok: done)) return;
+    ref.read(tickProvider.notifier).bump();
+    await _load();
+  }
+
+  Future<String?> _ask1(String title, [String text = '']) {
+    final name = TextEditingController(text: text);
+    return showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(title),
+        content: SizedBox(
+          width: 360,
+          child: TF(name, 'اسم الحساب', autofocus: true),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, name.text),
+            child: const Text('حفظ'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The card of the picked account: where it closes and what may be done.
+  Widget _card(ChartNode node) {
+    final sv = ref.read(servicesProvider);
+    final code = node.code;
+    final may = ref.read(sessionProvider)?.can('settings:edit') ?? false;
+    final own =
+        !code.contains('-') && !code.startsWith('33') && node.system == false;
+    final note = switch (code.split('-').first) {
+      '1010' => 'الصناديق تضاف من إعداداتها في قسم الصندوق',
+      '1200' || '2100' => 'الحسابات الفرعية تضاف من «الزبائن والموردون»',
+      '33' => 'حسابات الشركاء تضاف من تبويب «الشركاء»',
+      _ => '',
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            bidi(
+              '${code.contains('-') ? '' : '$code • '}الحساب الختامي: ${closingAccount(code)}',
+            ),
+            style: const TextStyle(color: C.muted, fontSize: 12),
+          ),
+          if (may && parentFor(code) != null)
+            OutlinedButton.icon(
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('إضافة حساب فرعي'),
+              onPressed: () async {
+                final name = await _ask1('حساب فرعي تحت «${node.name}»');
+                if (name == null) return;
+                open.add(code);
+                await _change(() => sv.accounts.add(code, name), 'أضيف الحساب');
+              },
+            ),
+          if (may && own) ...[
+            OutlinedButton.icon(
+              icon: const Icon(Icons.edit, size: 18),
+              label: const Text('تعديل الاسم'),
+              onPressed: () async {
+                final name = await _ask1('بطاقة الحساب $code', node.name);
+                if (name == null) return;
+                await _change(
+                  () => sv.accounts.rename(code, name),
+                  'عُدّل الحساب',
+                );
+              },
+            ),
+            if (node.expenseType)
+              OutlinedButton(
+                onPressed: () => _change(
+                  () => sv.accounts.setActive(code, node.stopped),
+                  node.stopped ? 'أعيد تفعيله' : 'أوقف',
+                ),
+                child: Text(node.stopped ? 'إعادة تفعيل' : 'إيقاف'),
+              ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.delete_outline, size: 18),
+              label: const Text('حذف'),
+              onPressed: () async {
+                if (!await confirm(context, 'حذف الحساب «${node.name}»؟')) {
+                  return;
+                }
+                await _change(() async {
+                  await sv.accounts.remove(code);
+                  picked = null;
+                }, 'حذف الحساب');
+              },
+            ),
+          ],
+          if (note.isNotEmpty)
+            Text(note, style: const TextStyle(color: C.muted, fontSize: 12)),
+        ],
+      ),
+    );
+  }
+
   TableDoc? _doc() {
     final node = picked;
     final rows = node == null
@@ -234,6 +345,7 @@ class _Chart extends ConsumerState<ChartTab> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   pageTitle(node == null ? 'اختر حساباً من الدليل' : node.name),
+                  if (node != null) _card(node),
                   Wrap(
                     spacing: 10,
                     runSpacing: 8,
@@ -276,6 +388,14 @@ class _Chart extends ConsumerState<ChartTab> {
                                 _load();
                               }
                             },
+                            menu: [
+                              MenuAct(
+                                'القيد المحاسبي',
+                                (r) =>
+                                    showEntries(context, ref, '${r['_ref']}'),
+                                icon: Icons.account_tree_outlined,
+                              ),
+                            ],
                             cols: [
                               const Col('التاريخ', 'date', flex: 2),
                               const Col('المستند', 'doc', flex: 2),

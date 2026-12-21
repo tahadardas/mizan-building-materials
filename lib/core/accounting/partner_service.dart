@@ -207,10 +207,10 @@ class PartnerService {
       if (r['type'] == 'revenue') {
         out.revenue.add(('${r['name']}', v));
         if (code == '4100') out.sales = v;
-      } else if (code == '5800') {
-        out.taxes = -v;
-      } else if (code == '5810') {
-        out.fines = -v;
+      } else if (code.startsWith('5800')) {
+        out.taxes -= v;
+      } else if (code.startsWith('5810')) {
+        out.fines -= v;
       } else {
         out.expenses.add(('${r['name']}', -v));
         if (code == '5100') out.cogs = -v;

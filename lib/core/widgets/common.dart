@@ -164,7 +164,7 @@ String typeLabel(String t) =>
       'exchange': 'صرافة',
       'capital': 'رأس مال',
       'drawing': 'مسحوبات',
-      'adjustment': 'تسوية صندوق',
+      'adjustment': 'سند على حساب',
       'payroll': 'كشف أجور',
       'rental': 'تأجير آلية',
       'equip_exp': 'مصروف آلية',

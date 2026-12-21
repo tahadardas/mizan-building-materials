@@ -98,8 +98,8 @@ class AccountingService {
 
   Future<String> baseCurrency() async => setting('base_currency', 'USD');
 
-  /// Where an expense of this type is posted: the types for taxes and fines
-  /// have their own accounts, the rest follow their category.
+  /// Where an expense of this type is posted: the account of the chart the type
+  /// stands for, or its category's account if it has none.
   Future<String> expenseAccount(int typeId, String category) async {
     final levies = await setting('levy_types');
     final own = levies.isEmpty
@@ -107,6 +107,9 @@ class AccountingService {
         : (jsonDecode(levies) as Map)['$typeId'] as String?;
     return own ?? {'labor': '5200', 'equipment': '5300'}[category] ?? '5400';
   }
+
+  /// A removed account's id must not be remembered.
+  void forgetAccount(String code) => _acc.remove(code);
 
   Future<int> accountId(String code) async {
     final c = _acc[code];

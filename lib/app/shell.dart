@@ -207,10 +207,8 @@ class Shell extends ConsumerWidget {
                       IconButton(
                         tooltip:
                             'نافذة إضافية لكشف الحساب والتقارير (للشاشة الثانية)',
-                        onPressed: () => guard(
-                          context,
-                          () => openExtraWindow(s.userId),
-                        ),
+                        onPressed: () =>
+                            guard(context, () => openExtraWindow(s.userId)),
                         icon: const Icon(
                           Icons.open_in_new,
                           color: Colors.white,

@@ -62,10 +62,7 @@ Future<Services> openExtraWindowServices(Directory dir, int userId) async {
 /// The entry point of a second window's engine.
 Future<void> runExtraWindow(Directory dir, String arguments) async {
   try {
-    final sv = await openExtraWindowServices(
-      dir,
-      extraWindowUser(arguments)!,
-    );
+    final sv = await openExtraWindowServices(dir, extraWindowUser(arguments)!);
     final center = await sv.accounting.setting('center_name', '');
     setWindowTitle('${appTitle(center)} (نافذة إضافية للقراءة)');
     runApp(

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
@@ -193,6 +194,50 @@ class AppDatabase extends _$AppDatabase {
   /// Accounts and expense types for taxes and municipal fines. The types are
   /// created once: renaming or stopping them later is the user's choice.
   Future<void> _ensureLevies() async {
+    await _ensureLevyTypes();
+    await _linkExpenseTypes();
+  }
+
+  /// Every expense type is an account of the chart: a sub-account of its
+  /// category's account. What was posted before stays where it is.
+  Future<void> _linkExpenseTypes() async {
+    final row = await customSelect(
+      "SELECT svalue FROM app_settings WHERE skey='levy_types'",
+    ).getSingleOrNull();
+    final map = <String, Object?>{
+      if (row != null) ...jsonDecode(row.data['svalue'] as String) as Map,
+    };
+    final types = await customSelect(
+      'SELECT id,name,category FROM expense_types ORDER BY id',
+    ).get();
+    var added = false;
+    for (final t in types) {
+      final id = '${t.data['id']}';
+      if (map.containsKey(id)) continue;
+      final parent =
+          const {'labor': '5200', 'equipment': '5300'}[t.data['category']] ??
+          '5400';
+      final last = await customSelect(
+        "SELECT MAX(CAST(code AS INTEGER)) m FROM accounts WHERE code LIKE '$parent%' AND length(code)=6",
+      ).getSingle();
+      final code =
+          '${(last.data['m'] as int? ?? int.parse('${parent}00')) + 1}';
+      await customStatement(
+        "INSERT INTO accounts(code,name,type,is_system) VALUES(?,?,'expense',0)",
+        [code, t.data['name']],
+      );
+      map[id] = code;
+      added = true;
+    }
+    if (added) {
+      await customStatement(
+        "INSERT OR REPLACE INTO app_settings(skey,svalue) VALUES('levy_types',?)",
+        [jsonEncode(map)],
+      );
+    }
+  }
+
+  Future<void> _ensureLevyTypes() async {
     for (final e in const [
       ('5800', 'الضرائب والرسوم'),
       ('5810', 'المخالفات والغرامات'),

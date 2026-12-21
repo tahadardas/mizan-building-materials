@@ -135,7 +135,8 @@ Future<_Year> _read(Services sv, int year, int Function(int) conv) async {
     "SELECT a.code,a.type,SUM(CASE WHEN a.type='revenue' THEN l.credit_base-l.debit_base ELSE l.debit_base-l.credit_base END) v $join WHERE a.type IN ('revenue','expense') AND e.date BETWEEN ? AND ? GROUP BY a.id HAVING v<>0",
     [from, to],
   )) {
-    final code = '${r['code']}';
+    // a sub-account of the chart counts on the line of its account
+    final code = '${r['code']}'.substring(0, 4);
     // an account the form has no line for still has to be counted
     const known = [
       '4100', '4200', '4300', '4900', '5100', '5200', '5300', '5400', //

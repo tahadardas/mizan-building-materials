@@ -59,7 +59,7 @@ const voucherTypes = {
   'exchange': 'صرافة بين العملات',
   'capital': 'إضافة رأس مال',
   'drawing': 'مسحوبات',
-  'adjustment': 'تسوية صندوق',
+  'adjustment': 'سند على حساب / تسوية',
 };
 
 class VoucherDialog extends ConsumerStatefulWidget {
@@ -87,8 +87,13 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
       desc = TextEditingController();
   final key = 'v-${DateTime.now().microsecondsSinceEpoch}';
   List<DRow> boxes = [];
-  List<Opt> contacts = [], employees = [], expTypes = [], equips = [], partners = [];
-  String? partner;
+  List<Opt> contacts = [],
+      employees = [],
+      expTypes = [],
+      equips = [],
+      partners = [],
+      others = [];
+  String? partner, account;
   List<String> curs = [];
   String base = 'USD', debtCur = 'USD';
   int? boxId, toBoxId, contactId, employeeId, expType, equipId;
@@ -181,6 +186,13 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
       for (final p in await sv.partners.list())
         if (p.active) Opt(p.code, p.name),
     ];
+    others = [
+      const Opt('', 'فروقات الصندوق (تسوية)'),
+      for (final a in await db.q(
+        "SELECT code,name FROM accounts WHERE is_system=0 AND type<>'expense' AND code NOT LIKE '33%' ORDER BY code",
+      ))
+        Opt('${a['code']}', '${a['code']}  ${a['name']}'),
+    ];
     if (boxes.isNotEmpty) boxId = boxes.first['id'] as int;
     await _boxChanged();
     if (widget.editId != null) {
@@ -209,6 +221,11 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
         [widget.editId],
       );
       partner = mine?['code'] as String?;
+      final other = await sv.db.q1(
+        "SELECT a.code FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE e.source_type='voucher' AND e.source_id=? AND a.is_system=0",
+        [widget.editId],
+      );
+      account = type == 'adjustment' ? (other?['code'] as String?) : null;
       equipId = o['equipment_id'] as int?;
       toBoxId = o['to_cashbox_id'] as int?;
       toAmount.text = Fx.fmt(
@@ -329,6 +346,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
     employeeId,
     expType,
     partner,
+    account,
     equipId,
     direction,
     debtCur,
@@ -352,8 +370,9 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
         contactId: contactId,
         employeeId: employeeId,
         expenseTypeId: expType,
-        partnerCode: type == 'capital' || type == 'drawing'
-            ? partner
+        partnerCode: type == 'capital' || type == 'drawing' ? partner : null,
+        accountCode: type == 'adjustment' && (account ?? '').isNotEmpty
+            ? account
             : null,
         equipmentId: equipId,
         toCashboxId: toBoxId,
@@ -594,9 +613,8 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                                     options: partners,
                                     value: partner,
                                     allowNone: true,
-                                    onChanged: (v) => setState(
-                                      () => partner = v as String?,
-                                    ),
+                                    onChanged: (v) =>
+                                        setState(() => partner = v as String?),
                                   ),
                                   gap(),
                                 ],
@@ -605,7 +623,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                                     children: [
                                       Expanded(
                                         child: DD(
-                                          label: 'نوع المصروف',
+                                          label: 'حساب المصروف',
                                           options: expTypes,
                                           value: expType,
                                           onChanged: (v) => setState(
@@ -685,10 +703,18 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                                 ],
                                 if (type == 'adjustment') ...[
                                   DD(
-                                    label: 'نوع التسوية',
+                                    label: 'الحساب المقابل',
+                                    options: others,
+                                    value: account ?? '',
+                                    onChanged: (v) =>
+                                        setState(() => account = v as String?),
+                                  ),
+                                  gap(),
+                                  DD(
+                                    label: 'اتجاه المبلغ',
                                     options: const [
-                                      Opt(1, 'زيادة في الصندوق'),
-                                      Opt(-1, 'نقص في الصندوق'),
+                                      Opt(1, 'قبض إلى الصندوق'),
+                                      Opt(-1, 'دفع من الصندوق'),
                                     ],
                                     value: direction,
                                     onChanged: (v) =>

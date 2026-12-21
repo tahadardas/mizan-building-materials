@@ -253,7 +253,7 @@ class _BS extends ConsumerState<BatchVoucherDialog>
                             Expanded(
                               flex: 3,
                               child: Text(
-                                type == 'expense' ? 'نوع المصروف' : 'الحساب',
+                                type == 'expense' ? 'حساب المصروف' : 'الحساب',
                                 style: const TextStyle(color: Colors.white),
                               ),
                             ),
