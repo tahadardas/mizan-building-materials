@@ -21,6 +21,7 @@ Future<bool?> showVoucherDialog(
   int? contactId,
   int? employeeId,
   int? editId,
+  String? date,
 }) async {
   if (editId != null) {
     final sv = ProviderScope.containerOf(c).read(servicesProvider);
@@ -45,6 +46,7 @@ Future<bool?> showVoucherDialog(
       contactId: contactId,
       employeeId: employeeId,
       editId: editId,
+      date: date,
     ),
   );
 }
@@ -69,9 +71,13 @@ class VoucherDialog extends ConsumerStatefulWidget {
     this.contactId,
     this.employeeId,
     this.editId,
+    this.date,
   });
   final String type;
   final int? contactId, employeeId, editId;
+
+  /// Carried over by "save and new".
+  final String? date;
   @override
   ConsumerState<VoucherDialog> createState() => _S();
 }
@@ -149,6 +155,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
     type = widget.type;
     contactId = widget.contactId;
     employeeId = widget.employeeId;
+    if (widget.date != null) date.text = widget.date!;
     _init();
   }
 
@@ -353,7 +360,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
     prepay,
   ].join('|');
 
-  Future<void> _save() async {
+  Future<void> _save({bool again = false}) async {
     if (busy) return;
     setState(() => busy = true);
     final sv = ref.read(servicesProvider);
@@ -395,7 +402,13 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
     setState(() => busy = false);
     if (ok) {
       ref.read(tickProvider.notifier).bump();
-      Navigator.pop(context, true);
+      final nav = Navigator.of(context, rootNavigator: true);
+      final ctx = nav.context;
+      final day = date.text.trim();
+      nav.pop(true);
+      if (again && ctx.mounted) {
+        await showVoucherDialog(ctx, type, date: day);
+      }
     }
   }
 
@@ -417,6 +430,9 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
       KeyScope(
         bindings: {
           once(LogicalKeyboardKey.keyS, control: true): _save,
+          if (widget.editId == null)
+            once(LogicalKeyboardKey.keyS, control: true, shift: true): () =>
+                _save(again: true),
           once(LogicalKeyboardKey.escape): closeWindow,
           once(LogicalKeyboardKey.home, control: true): () async {
             if (!typingNow()) _openId(await docFirst(ref, 'voucher'));
@@ -743,7 +759,9 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                           ),
                         ),
                         gap(12),
-                        Row(
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
                           children: [
                             BusyButton(
                               busy: busy,
@@ -751,7 +769,14 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                               icon: Icons.check,
                               label: 'حفظ (Ctrl+S)',
                             ),
-                            gap(),
+                            if (widget.editId == null) ...[
+                              OutlinedButton(
+                                onPressed: busy
+                                    ? null
+                                    : () => _save(again: true),
+                                child: const Text('حفظ وجديد (Ctrl+Shift+S)'),
+                              ),
+                            ],
                             OutlinedButton(
                               onPressed: closeWindow,
                               child: const Text('إغلاق (Esc)'),

@@ -29,6 +29,7 @@ Future<bool?> showInvoiceDialog(
   int? editId,
   bool correct = false,
   int? copyId,
+  String? date,
 }) async {
   // an existing document is authorised before any of its data is loaded
   for (final existing in [viewId, editId, copyId, originalInvoiceId]) {
@@ -57,6 +58,7 @@ Future<bool?> showInvoiceDialog(
       editId: editId,
       correct: correct,
       copyId: copyId,
+      date: date,
     ),
   );
 }
@@ -130,8 +132,12 @@ class InvoiceDialog extends ConsumerStatefulWidget {
     this.editId,
     this.correct = false,
     this.copyId,
+    this.date,
   });
   final String docType;
+
+  /// Carried over by "save and new".
+  final String? date;
   final int? originalInvoiceId, viewId, editId, copyId;
 
   /// true: editing a POSTED document (cancel + re-post through correctPosted).
@@ -184,6 +190,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
   @override
   void initState() {
     super.initState();
+    if (widget.date != null) date.text = widget.date!;
     _init().catchError((Object e) {
       if (!mounted) return;
       toast(context, 'تعذّر فتح النافذة: $e', error: true);
@@ -801,21 +808,28 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
   }
 
   int get transportV => moneyOf(transport);
-  InvoiceTotals get totals => InvoiceTotals.of(
+  InvoiceTotals get totals => _totals(paidV);
+  InvoiceTotals _totals(int paidAmount) => InvoiceTotals.of(
     docType: widget.docType,
     lineTotals: [subtotal],
     discount: discountV,
     transportMode: transportMode,
     transport: transportV,
-    paid: moneyOf(paid),
+    paid: paidAmount,
     freightMode: freightMode,
     freight: freightMode == 'none' ? 0 : transportV,
     freightPaid: moneyOf(freightPaid),
   );
-  int get total => totals.total;
+  int get total => _totals(0).total; // never depends on what was paid
   int get remaining => totals.remaining;
 
-  InvoiceInput _input() {
+  /// A sale with no customer can only be cash: nothing typed means all of it.
+  /// A purchase is left alone, so a forgotten supplier never empties the box.
+  bool get _cashSale => isSale && !isReturn && contactId == null;
+  int get paidV =>
+      _cashSale && paid.text.trim().isEmpty ? total : moneyOf(paid);
+
+  InvoiceInput _input({bool post = true}) {
     // a mistyped value stops the save; it never silently drops a line
     for (final (n, l) in lines.indexed) {
       if (isReturn && l.qty.text.trim().isEmpty) continue;
@@ -868,7 +882,8 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
       discount: discountV,
       transportMode: widget.docType == 'sale' ? transportMode : 'none',
       transportAmount: widget.docType == 'sale' ? transportV : 0,
-      paid: moneyOf(paid),
+      // a draft keeps what was typed: its customer may still be chosen
+      paid: post ? paidV : moneyOf(paid),
       cashboxId: boxId,
       notes: notes.text.trim().isEmpty ? null : notes.text.trim(),
       freightMode: widget.docType == 'purchase' ? freightMode : 'none',
@@ -956,18 +971,22 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     await showInvoiceDialog(ctx, widget.docType);
   }
 
-  Future<void> _save({bool post = true, bool print = false}) async {
+  Future<void> _save({
+    bool post = true,
+    bool print = false,
+    bool again = false,
+  }) async {
     if (busy) return;
     setState(() {
       busy = true;
-      _how = print ? 'print' : (post ? 'post' : 'draft');
+      _how = again ? 'again' : (print ? 'print' : (post ? 'post' : 'draft'));
     });
     final sv = ref.read(servicesProvider);
     int? id;
     final ok = await guard(
       context,
       () => _withEstimate(() async {
-        final inp = _input();
+        final inp = _input(post: post);
         if (widget.editId != null && widget.correct) {
           final why = await _askReason();
           if (why == null) throw AppException('لم يتم التصحيح');
@@ -1000,6 +1019,16 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     }
     ref.read(tickProvider.notifier).bump();
     markClean();
+    if (again) {
+      final nav = Navigator.of(context, rootNavigator: true);
+      final ctx = nav.context;
+      final day = date.text.trim();
+      nav.pop(true);
+      if (ctx.mounted) {
+        await showInvoiceDialog(ctx, widget.docType, date: day);
+      }
+      return;
+    }
     if (!print || id == null) {
       Navigator.pop(context, true);
       return;
@@ -1218,7 +1247,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                 big: true,
                 color: C.primary,
               ),
-              item('المدفوع', fmtMoney(moneyOf(paid), cur)),
+              item('المدفوع', fmtMoney(paidV, cur)),
               item(
                 'المتبقي',
                 fmtMoney(remaining, cur),
@@ -1602,6 +1631,9 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
           once(LogicalKeyboardKey.keyS, control: true): () => _save(),
           once(LogicalKeyboardKey.keyP, control: true): () =>
               _save(print: true),
+          if (widget.editId == null && !isReturn)
+            once(LogicalKeyboardKey.keyS, control: true, shift: true): () =>
+                _save(again: true),
           once(LogicalKeyboardKey.escape): closeWindow,
           if (!isReturn) ...{
             once(LogicalKeyboardKey.keyN, control: true): _new,
@@ -1721,8 +1753,8 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                                           ? 'الزبون (اتركه فارغاً: نقدي)'
                                           : 'المورد',
                                       noResults: isSale
-                                          ? 'لا يوجد زبون بهذا الاسم: امسحه للبيع النقدي، أو أضفه من «الحسابات»'
-                                          : 'لا يوجد مورد بهذا الاسم: أضفه من «الحسابات»',
+                                          ? 'لا يوجد زبون بهذا الاسم: امسحه للبيع النقدي، أو أضفه من «الزبائن والموردون»'
+                                          : 'لا يوجد مورد بهذا الاسم: أضفه من «الزبائن والموردون»',
                                       options: contacts,
                                       value: contactId,
                                       onChanged: (o) {
@@ -1970,6 +2002,15 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                               icon: Icons.print,
                               label: 'حفظ وطباعة (Ctrl+P)',
                             ),
+                            if (widget.editId == null && !isReturn)
+                              BusyButton(
+                                kind: BusyKind.outlined,
+                                busy: busy && _how == 'again',
+                                onPressed: busy
+                                    ? null
+                                    : () => _save(again: true),
+                                label: 'حفظ وجديد (Ctrl+Shift+S)',
+                              ),
                             // a posted document cannot go back to a draft
                             if (!widget.correct)
                               BusyButton(
