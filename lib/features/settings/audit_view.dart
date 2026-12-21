@@ -30,7 +30,10 @@ const _entities = {
   'partner': 'شريك',
   'employees': 'العمال',
   'equipment_trip': 'نقلة',
+  'equipment_rental': 'تأجير آلية',
   'equipment_rentals': 'تأجير آلية',
+  'account': 'حساب',
+  'cash_closing': 'إغلاق يومي',
   'equipment_expenses': 'مصروف آلية',
   'custody': 'عهدة',
   'exchange_rates': 'أسعار الصرف',
@@ -138,6 +141,8 @@ List<DRow> auditRows(List<DRow> rows) => [
       'ts_h': '${r['ts']}'.replaceFirst('T', '  ').split('.').first,
       'act_h': _acts['${r['act']}'] ?? '${r['act']}',
       'ent_h': _entities['${r['entity']}'] ?? '${r['entity']}',
+      // a setting is filed under its internal key, which says nothing here
+      if (r['entity'] == 'settings') 'entity_id': '',
       'new_h': humanize(r['new_data'] as String?),
       'old_h': humanize(r['old_data'] as String?),
     },
@@ -146,7 +151,9 @@ List<DRow> auditRows(List<DRow> rows) => [
 void showAuditDetail(BuildContext context, DRow r) => showDialog(
   context: context,
   builder: (dc) => AlertDialog(
-    title: Text('${r['act_h']} — ${r['ent_h']} (${r['entity_id'] ?? ''})'),
+    title: Text(
+      '${r['act_h']} — ${r['ent_h']} ${'${r['entity_id'] ?? ''}'.isEmpty ? '' : ' (${r['entity_id']})'}',
+    ),
     content: SizedBox(
       width: 520,
       child: SingleChildScrollView(

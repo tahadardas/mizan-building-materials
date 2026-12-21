@@ -129,7 +129,10 @@ class _PS extends ConsumerState<_Payroll> {
   }
 
   Future<void> _calc() async {
-    if (emp == null) return;
+    if (emp == null) {
+      toast(context, 'اختر العامل أولاً', error: true);
+      return;
+    }
     final sv = ref.read(servicesProvider);
     await guard(context, () async {
       e = await sv.db.q1('SELECT * FROM employees WHERE id=?', [emp]);

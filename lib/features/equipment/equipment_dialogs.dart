@@ -583,20 +583,31 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
   );
 }
 
-Future<bool> showHoursDialog(BuildContext context) async {
+/// [row]: a logged line being corrected.
+Future<bool> showHoursDialog(BuildContext context, {DRow? row}) async {
   final sv = _sv(context);
   final eq = await _opts(
     sv,
     'SELECT id v, name l FROM equipment WHERE active=1 ORDER BY id',
   );
-  final date = TextEditingController(text: today()),
-      hours = TextEditingController(),
-      notes = TextEditingController();
-  int? e = eq.firstOrNull?.id as int?;
+  final date = TextEditingController(
+        text: row == null ? today() : '${row['date']}',
+      ),
+      hours = TextEditingController(
+        text: row == null
+            ? ''
+            : Fx.fmt(
+                row['hours'] as int,
+                Fx.qScale,
+                trim: true,
+              ).replaceAll(',', ''),
+      ),
+      notes = TextEditingController(text: '${row?['notes'] ?? ''}');
+  int? e = row?['equipment_id'] as int? ?? eq.firstOrNull?.id as int?;
   if (!context.mounted) return false;
   return formDialog(
     context,
-    'تسجيل ساعات تشغيل',
+    row == null ? 'تسجيل ساعات تشغيل' : 'تعديل ساعات تشغيل',
     (set) => [
       DD(
         label: 'الآلية',
@@ -610,12 +621,22 @@ Future<bool> showHoursDialog(BuildContext context) async {
     ],
     () async {
       if (e == null) throw AppException('حدد الآلية');
-      await sv.equipment.logHours(
-        e!,
-        date.text,
-        qtyOf(hours),
-        notes: notes.text.trim(),
-      );
+      if (row == null) {
+        await sv.equipment.logHours(
+          e!,
+          date.text,
+          qtyOf(hours),
+          notes: notes.text.trim(),
+        );
+      } else {
+        await sv.equipment.updateHours(
+          row['id'] as int,
+          e!,
+          date.text,
+          qtyOf(hours),
+          notes: notes.text.trim(),
+        );
+      }
     },
   );
 }

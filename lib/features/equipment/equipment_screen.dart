@@ -273,12 +273,74 @@ class _LS extends ConsumerState<_List> {
                   'rent' => 'rental',
                   _ => null,
                 };
+                if ((widget.key as ValueKey?)?.value == 'hours') {
+                  if (s.can('equipment.hours') &&
+                      await showHoursDialog(context, row: r)) {
+                    reload();
+                  }
+                  return;
+                }
                 if (k == null) return;
                 if (await openDocument(context, ref, '$k:${r['id']}')) reload();
               },
               cols: widget.cols,
               rows: rows,
               menu: [
+                if ((widget.key as ValueKey?)?.value == 'hours' &&
+                    s.can('equipment.hours')) ...[
+                  MenuAct('تعديل', (r) async {
+                    if (await showHoursDialog(context, row: r)) reload();
+                  }, icon: Icons.edit_outlined),
+                  MenuAct('حذف', (r) async {
+                    if (!await confirm(
+                      context,
+                      'حذف ساعات ${r['ename']} بتاريخ ${r['date']}؟',
+                    )) {
+                      return;
+                    }
+                    if (!context.mounted) return;
+                    final ok = await guard(
+                      context,
+                      () => ref
+                          .read(servicesProvider)
+                          .equipment
+                          .deleteHours(r['id'] as int),
+                      ok: 'تم الحذف',
+                    );
+                    if (ok) {
+                      ref.read(tickProvider.notifier).bump();
+                      reload();
+                    }
+                  }, icon: Icons.delete_outline),
+                ],
+                if ((widget.key as ValueKey?)?.value == 'trips' &&
+                    s.can('equipment.trips'))
+                  MenuAct(
+                    'إلغاء النقلة',
+                    (r) async {
+                      if (!await confirm(
+                        context,
+                        'إلغاء نقلة ${r['ename']} بتاريخ ${r['date']}؟',
+                      )) {
+                        return;
+                      }
+                      if (!context.mounted) return;
+                      final ok = await guard(
+                        context,
+                        () => ref
+                            .read(servicesProvider)
+                            .equipment
+                            .cancelTrip(r['id'] as int, 'إلغاء يدوي'),
+                        ok: 'تم الإلغاء',
+                      );
+                      if (ok) {
+                        ref.read(tickProvider.notifier).bump();
+                        reload();
+                      }
+                    },
+                    icon: Icons.block,
+                    when: (r) => r['stock_state'] != 'cancelled',
+                  ),
                 if (widget.cancelType != null && s.can('reports.financial'))
                   MenuAct(
                     'القيد المحاسبي',

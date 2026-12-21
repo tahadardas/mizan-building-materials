@@ -30,6 +30,51 @@ class EquipmentService {
     return id;
   }
 
+  /// Hours post nothing to the books, so a wrong line is corrected or removed
+  /// in place; the log keeps what it was.
+  Future<void> updateHours(
+    int id,
+    int equipmentId,
+    String date,
+    int hours, {
+    String? notes,
+  }) async {
+    session().need('equipment.hours');
+    if (hours <= 0) throw AppException('عدد الساعات يجب أن يكون موجباً');
+    await db.transaction(() async {
+      final old = await _hoursRow(id);
+      await db.upd(
+        'UPDATE equipment_hours SET equipment_id=?,date=?,hours=?,notes=? WHERE id=?',
+        [equipmentId, date, hours, notes, id],
+      );
+      await acc.audit(
+        'update',
+        'equipment_hours',
+        id,
+        oldData: {'date': old['date'], 'hours': old['hours']},
+        newData: {'date': date, 'hours': hours},
+      );
+    });
+  }
+
+  Future<void> deleteHours(int id) async {
+    session().need('equipment.hours');
+    await db.transaction(() async {
+      final old = await _hoursRow(id);
+      await db.upd('DELETE FROM equipment_hours WHERE id=?', [id]);
+      await acc.audit(
+        'delete',
+        'equipment_hours',
+        id,
+        oldData: {'date': old['date'], 'hours': old['hours']},
+      );
+    });
+  }
+
+  Future<DRow> _hoursRow(int id) async =>
+      await db.q1('SELECT * FROM equipment_hours WHERE id=?', [id]) ??
+      (throw AppException('السجل غير موجود'));
+
   /// An inbound trip with a product and quantity that is NOT linked to a
   /// purchase invoice receives the quantity into stock immediately at a
   /// provisional cost against GRNI (account 2150). When a purchase invoice later takes the trip, the invoice

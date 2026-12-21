@@ -152,7 +152,7 @@ Future<RData> partnersReport(Services sv, RParams p) async {
     numeric: {1, 2},
     strong: sheet.strong,
     note: s.partners.isEmpty
-        ? 'لا يوجد شركاء بعد؛ أضفهم من «المحاسبة ← الشركاء».'
+        ? 'لا يوجد شركاء بعد؛ أضفهم من «الحسابات ← الشركاء».'
         : 'بالعملة المحاسبية $base • النسب هي الحالية في بطاقات الشركاء',
   );
 }
