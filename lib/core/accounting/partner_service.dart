@@ -82,6 +82,34 @@ class PartnerStatement {
       totalRevenue <= 0 ? null : (netProfit * fullShare) ~/ totalRevenue;
 }
 
+/// The account the approved monthly profit is taken from (equity).
+const distributionAccount = '3400';
+
+/// One month's settlement with the partners, in the base currency.
+class PartnerMonth {
+  PartnerMonth(this.statement);
+  final PartnerStatement statement;
+
+  /// Partner account -> what the month's approval entry credited to it.
+  final approved = <String, int>{};
+
+  /// Partner account -> its balance today: positive is still owed to them.
+  final owed = <String, int>{};
+
+  /// Drawing vouchers of partners dated from the month's start:
+  /// (voucher id, number, date, partner account, base value).
+  final payments = <(int, String, String, String, int)>[];
+
+  /// Money in the boxes today, what customers owe and what suppliers are owed.
+  final boxes = <(String, String, int)>[];
+  int cashBase = 0, receivable = 0, payable = 0;
+
+  /// The books of the month moved after it was approved.
+  bool get changed =>
+      approved.isNotEmpty &&
+      statement.partners.any((d) => (approved[d.partner.code] ?? 0) != d.net);
+}
+
 /// Splits [total] by [weights] in steps of [step], nothing lost or invented:
 /// what rounding leaves goes one step at a time to the largest remainders.
 List<int> allocate(int total, List<int> weights, int step) {
@@ -196,6 +224,120 @@ class PartnerService {
     await acc.setSetting('partner_levy_split', equal ? 'equal' : 'share');
   }
 
+  static (String, String, int) _monthRange(String month) {
+    final y = int.parse(month.substring(0, 4));
+    final m = int.parse(month.substring(5, 7));
+    final last = DateTime.utc(y, m + 1, 0).day;
+    return ('$month-01', '$month-$last', y * 100 + m);
+  }
+
+  Future<PartnerMonth> month(String month) async {
+    final (from, to, key) = _monthRange(month);
+    final out = PartnerMonth(await statement(from, to));
+    for (final r in await db.q(
+      "SELECT a.code,SUM(l.credit_base-l.debit_base) v FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE e.source_type='profit_share' AND e.source_id=? AND a.code<>? GROUP BY a.code",
+      [key, distributionAccount],
+    )) {
+      out.approved['${r['code']}'] = r['v'] as int;
+    }
+    final partners = {for (final d in out.statement.partners) d.partner.code};
+    for (final code in partners) {
+      out.owed[code] = await db.scalarInt(
+        'SELECT COALESCE(SUM(l.credit_base-l.debit_base),0) FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.code=?',
+        [code],
+      );
+    }
+    for (final r in await db.q(
+      "SELECT v.id,v.fiscal_year,v.number,v.date,a.code,l.debit_base b FROM vouchers v JOIN journal_entries e ON e.source_type='voucher' AND e.source_id=v.id AND e.kind='orig' JOIN journal_lines l ON l.entry_id=e.id JOIN accounts a ON a.id=l.account_id WHERE v.voucher_type='drawing' AND v.status='posted' AND v.number>0 AND l.debit_base>0 AND v.date>=? ORDER BY v.date,v.id",
+      [from],
+    )) {
+      if (!partners.contains(r['code'])) continue;
+      out.payments.add((
+        r['id'] as int,
+        '${r['fiscal_year']}-${r['number']}',
+        '${r['date']}',
+        '${r['code']}',
+        r['b'] as int,
+      ));
+    }
+    for (final r in await db.q(
+      "SELECT c.name,c.currency_code cur,COALESCE(SUM(l.debit_orig-l.credit_orig),0) o,COALESCE(SUM(l.debit_base-l.credit_base),0) b FROM cashboxes c LEFT JOIN journal_lines l ON l.cashbox_id=c.id GROUP BY c.id ORDER BY c.id",
+    )) {
+      out.boxes.add(('${r['name']}', '${r['cur']}', r['o'] as int));
+      out.cashBase += r['b'] as int;
+    }
+    Future<int> total(String code) => db.scalarInt(
+      'SELECT COALESCE(SUM(l.debit_base-l.credit_base),0) FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.code=?',
+      [code],
+    );
+    out.receivable = await total('1200');
+    out.payable = -await total('2100');
+    return out;
+  }
+
+  /// Credits each partner's current account with their net share of the month,
+  /// by one entry dated at its end. Approving again replaces that entry.
+  Future<void> distribute(String month) async {
+    session().need('treasury.capital');
+    final (from, to, key) = _monthRange(month);
+    await db.transaction(() async {
+      final s = await statement(from, to);
+      if (s.partners.isEmpty) throw AppException('أضف الشركاء أولاً');
+      final old = await db.q(
+        "SELECT e.date,a.code,l.debit_base d,l.credit_base c FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id JOIN accounts a ON a.id=l.account_id WHERE e.source_type='profit_share' AND e.source_id=?",
+        [key],
+      );
+      if (old.isNotEmpty) {
+        await acc.checkPeriodOpen('${old.first['date']}');
+        await db.upd(
+          "DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type='profit_share' AND source_id=?)",
+          [key],
+        );
+        await db.upd(
+          "DELETE FROM journal_entries WHERE source_type='profit_share' AND source_id=?",
+          [key],
+        );
+      }
+      final total = s.partners.fold<int>(0, (a, d) => a + d.net);
+      if (s.partners.every((d) => d.net == 0)) {
+        if (old.isEmpty) throw AppException('لا ربح ولا خسارة في هذا الشهر');
+        return;
+      }
+      if (await db.q1('SELECT 1 FROM accounts WHERE code=?', [
+            distributionAccount,
+          ]) ==
+          null) {
+        await db.ins(
+          "INSERT INTO accounts(code,name,type,is_system) VALUES(?,'توزيع أرباح الشركاء','equity',1)",
+          [distributionAccount],
+        );
+      }
+      final base = await acc.baseCurrency();
+      JLine side(String code, int debit) => debit > 0
+          ? JLine.dr(code, debit, currency: base)
+          : JLine.cr(code, -debit, currency: base);
+      final today = DateTime.now().toIso8601String().substring(0, 10);
+      await acc.post(
+        date: to.compareTo(today) > 0 ? today : to,
+        sourceType: 'profit_share',
+        sourceId: key,
+        description: 'توزيع أرباح شهر $month على الشركاء',
+        lines: [
+          if (total != 0) side(distributionAccount, total),
+          for (final d in s.partners)
+            if (d.net != 0) side(d.partner.code, -d.net),
+        ],
+      );
+      await acc.audit(
+        old.isEmpty ? 'add' : 'update',
+        'profit_share',
+        key,
+        oldData: old.isEmpty ? null : old,
+        newData: {for (final d in s.partners) d.partner.code: d.net},
+      );
+    });
+  }
+
   Future<PartnerStatement> statement(String from, String to) async {
     final out = PartnerStatement()..equalLevies = await equalLevies();
     final rows = await db.q(
@@ -239,7 +381,7 @@ class PartnerService {
         ..profit = profit[i]
         ..levy = levy[i];
       final m = await db.q1(
-        'SELECT COALESCE(SUM(CASE WHEN e.date>=? THEN l.debit_base ELSE 0 END),0) d,COALESCE(SUM(CASE WHEN e.date>=? THEN l.credit_base ELSE 0 END),0) c,COALESCE(SUM(l.credit_base-l.debit_base),0) b FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE a.code=? AND e.date<=?',
+        'SELECT COALESCE(SUM(CASE WHEN e.date>=? AND e.source_type<>\'profit_share\' THEN l.debit_base ELSE 0 END),0) d,COALESCE(SUM(CASE WHEN e.date>=? AND e.source_type<>\'profit_share\' THEN l.credit_base ELSE 0 END),0) c,COALESCE(SUM(l.credit_base-l.debit_base),0) b FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE a.code=? AND e.date<=?',
         [from, from, active[i].code, to],
       );
       // a cancelled drawing comes back on the credit side: net the two

@@ -98,7 +98,7 @@ void main() {
   });
 
   testWidgets('the partner report names the section as it is now', (t) async {
-    await goTo(t, 6, 2);
+    await goTo(t, 6, 3);
     expect(find.textContaining('«الحسابات ← الشركاء»'), findsOneWidget);
     await close(t);
   });

@@ -161,6 +161,43 @@ class AccountingService {
     }
   });
 
+  /// Deletes a document into the recycle bin: [cancelOld] undoes it (with all
+  /// its guards), its entries are removed and the row is left under a negative
+  /// number, which every list skips. What it was stays in the audit log.
+  Future<void> discard({
+    required String table,
+    required String source,
+    required int id,
+    required Future<void> Function() cancelOld,
+    Map<String, Object?> extra = const {},
+  }) => db.transaction(() async {
+    final old = await db.q1('SELECT * FROM $table WHERE id=?', [id]);
+    if (old == null || (old['number'] as int) < 0) {
+      throw AppException('المستند غير موجود أو محذوف');
+    }
+    if (old['status'] != 'cancelled') await cancelOld();
+    // removing an entry rewrites its day: every such day must still be open
+    for (final e in await db.q(
+      'SELECT date FROM journal_entries WHERE source_type=? AND source_id=?',
+      [source, id],
+    )) {
+      await checkPeriodOpen(e['date'] as String);
+    }
+    await db.upd(
+      'DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type=? AND source_id=?)',
+      [source, id],
+    );
+    await db.upd(
+      'DELETE FROM journal_entries WHERE source_type=? AND source_id=?',
+      [source, id],
+    );
+    await db.upd("UPDATE $table SET number=?,status='cancelled' WHERE id=?", [
+      -id,
+      id,
+    ]);
+    await audit('delete', source, id, oldData: {...old, ...extra});
+  });
+
   /// Next number for a document type in a fiscal year (call inside a transaction).
   Future<int> nextNumber(String docType, int year) async {
     final kept = _keep.remove((docType, year));

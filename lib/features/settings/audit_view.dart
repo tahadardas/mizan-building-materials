@@ -30,6 +30,7 @@ const _entities = {
   'partner': 'شريك',
   'employees': 'العمال',
   'equipment_trip': 'نقلة',
+  'profit_share': 'توزيع أرباح',
   'equipment_rental': 'تأجير آلية',
   'equipment_rentals': 'تأجير آلية',
   'account': 'حساب',

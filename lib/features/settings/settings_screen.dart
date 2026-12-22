@@ -1,3 +1,4 @@
+import 'recycle_bin.dart';
 import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -32,6 +33,7 @@ class SettingsScreen extends ConsumerWidget {
         if (s.can('backup:view')) ('النسخ الاحتياطي', const BackupTab()),
         ('الفترات وسلامة النظام', const _System()),
         if (s.can('settings:view')) ('سجل التدقيق', const _Audit()),
+        if (s.can('settings:view')) ('سلة المحذوفات', const RecycleBin()),
       ],
     );
   }

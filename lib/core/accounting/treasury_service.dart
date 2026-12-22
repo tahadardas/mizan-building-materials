@@ -118,6 +118,24 @@ class TreasuryService {
     return id;
   });
 
+  /// Removes a voucher as if it was never recorded; it goes to the bin.
+  Future<void> delete(int id) => db.transaction(() async {
+    final v = await db.q1('SELECT * FROM vouchers WHERE id=?', [id]);
+    if (v == null) throw AppException('السند غير موجود');
+    session().need('treasury:cancel');
+    await acc.discard(
+      table: 'vouchers',
+      source: 'voucher',
+      id: id,
+      cancelOld: () =>
+          cancel(id, 'حذف', reverseDate: v['date'] as String, checkCash: false),
+    );
+    await acc.assertCash([
+      ?(v['cashbox_id'] as int?),
+      ?(v['to_cashbox_id'] as int?),
+    ]);
+  });
+
   Future<int> create(VoucherInput v) async {
     session().need('treasury.${v.type}');
     if (v.amount <= 0) throw AppException('المبلغ يجب أن يكون أكبر من صفر');

@@ -1,3 +1,4 @@
+import '../reports/delete_doc.dart';
 import '../../app/theme.dart';
 import '../../core/widgets/commands.dart';
 import 'package:flutter/material.dart';
@@ -365,6 +366,18 @@ class _S extends ConsumerState<InvoicesScreen> {
                       icon: Icons.block,
                       when: (r) => r['status'] != 'cancelled',
                     ),
+                  if (s.can('$module:cancel'))
+                    MenuAct('حذف', (r) async {
+                      if (await deleteDocument(
+                        context,
+                        ref,
+                        'invoice',
+                        r['id'] as int,
+                        docNo(r),
+                      )) {
+                        reload();
+                      }
+                    }, icon: Icons.delete_outline),
                 ],
               ),
             ),

@@ -1,3 +1,4 @@
+import '../reports/delete_doc.dart';
 import '../../core/widgets/commands.dart';
 import 'package:flutter/material.dart';
 import '../../core/widgets/screen_keys.dart';
@@ -475,6 +476,18 @@ class _VS extends ConsumerState<_Vouchers> {
                       icon: Icons.block,
                       when: (r) => r['status'] == 'posted',
                     ),
+                  if (s.can('treasury:cancel'))
+                    MenuAct('حذف', (r) async {
+                      if (await deleteDocument(
+                        context,
+                        ref,
+                        'voucher',
+                        r['id'] as int,
+                        docNo(r),
+                      )) {
+                        reload();
+                      }
+                    }, icon: Icons.delete_outline),
                 ],
               ),
             ),

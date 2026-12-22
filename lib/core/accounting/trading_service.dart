@@ -257,7 +257,7 @@ class TradingService {
       }
       inv.backdating = sale;
       var nid = id;
-      Future<void> replace() async {
+      await _onOldDate(id, sale, () async {
         nid = await acc.editInPlace(
           table: 'invoices',
           source: 'invoice',
@@ -290,38 +290,8 @@ class TradingService {
             return nid;
           },
         );
-      }
-
-      final sound = await neg.consistentProducts(id);
-      final oddBefore = await db.scalarInt(
-        'SELECT COUNT(*) FROM stock_balances WHERE (qty>0 AND value_base<0) OR (qty=0 AND value_base<>0)',
-      );
-      try {
-        sale ? await neg.unsettledWhile(id, replace) : await replace();
-      } finally {
-        inv.backdating = false;
-      }
-      final odd = await db.scalarInt(
-        'SELECT COUNT(*) FROM stock_balances WHERE (qty>0 AND value_base<0) OR (qty=0 AND value_base<>0)',
-      );
-      if (odd > oddBefore) {
-        throw AppException(
-          'لا يمكن تعديل المستند: يترك المادة بقيمة مخزنية لا توافق كميتها. سجّل الفرق بفاتورة جديدة.',
-        );
-      }
-      // an edit on an old date must not leave a sale below zero standing
-      // beside stock that should have covered it
-      final now = {
-        ...await neg.consistentProducts(id),
-        ...await neg.consistentProducts(nid),
-      };
-      for (final p in sound.entries) {
-        if (!now.containsKey(p.key)) {
-          throw AppException(
-            'لا يمكن تعديل المستند: المادة ${p.value} بيع منها بالسالب بعده، وتعديله يربك ترتيب تغطية السالب. سجّل الفرق بفاتورة جديدة.',
-          );
-        }
-      }
+        return nid;
+      });
       // money already spent from a box must still be covered at the end
       await acc.assertCash([?(h['cashbox_id'] as int?), ?i.cashboxId]);
       return nid;
@@ -333,6 +303,117 @@ class TradingService {
     if (r == null) throw AppException('الفاتورة غير موجودة');
     _req('${_mod(r['doc_type'] as String)}:add');
     await db.transaction(() => _post(id));
+  }
+
+  /// Runs [act], which undoes or replaces document [id] on its own date. For
+  /// a sale the later movements stay put and settlements are redone; the
+  /// stock must come out as sound as it went in. [act] returns the document
+  /// that now stands.
+  Future<void> _onOldDate(int id, bool sale, Future<int> Function() act) async {
+    var nid = id;
+    final sound = await neg.consistentProducts(id);
+    final oddBefore = await db.scalarInt(
+      'SELECT COUNT(*) FROM stock_balances WHERE (qty>0 AND value_base<0) OR (qty=0 AND value_base<>0)',
+    );
+    try {
+      sale
+          ? await neg.unsettledWhile(id, () async => nid = await act())
+          : nid = await act();
+    } finally {
+      inv.backdating = false;
+    }
+    final odd = await db.scalarInt(
+      'SELECT COUNT(*) FROM stock_balances WHERE (qty>0 AND value_base<0) OR (qty=0 AND value_base<>0)',
+    );
+    if (odd > oddBefore) {
+      throw AppException(
+        'لا يمكن تعديل المستند: يترك المادة بقيمة مخزنية لا توافق كميتها. سجّل الفرق بفاتورة جديدة.',
+      );
+    }
+    // an edit on an old date must not leave a sale below zero standing
+    // beside stock that should have covered it
+    final now = {
+      ...await neg.consistentProducts(id),
+      ...await neg.consistentProducts(nid),
+    };
+    for (final p in sound.entries) {
+      if (!now.containsKey(p.key)) {
+        throw AppException(
+          'لا يمكن تعديل المستند: المادة ${p.value} بيع منها بالسالب بعده، وتعديله يربك ترتيب تغطية السالب. سجّل الفرق بفاتورة جديدة.',
+        );
+      }
+    }
+  }
+
+  /// Removes an invoice as if it was never recorded; it goes to the bin.
+  Future<void> delete(int id) async {
+    final h = await db.q1('SELECT * FROM invoices WHERE id=?', [id]);
+    if (h == null) throw AppException('الفاتورة غير موجودة');
+    _req('${_mod(h['doc_type'] as String)}:cancel');
+    final sale = h['doc_type'] == 'sale';
+    await db.transaction(() async {
+      final vch = await db.scalarInt(
+        "SELECT COUNT(*) FROM vouchers WHERE invoice_id=? AND status='posted'",
+        [id],
+      );
+      if (vch > 0) {
+        throw AppException('توجد سندات مرتبطة بهذه الفاتورة؛ احذفها أولاً');
+      }
+      final items = await db.q(
+        'SELECT * FROM invoice_items WHERE invoice_id=?',
+        [id],
+      );
+      Future<void> discard(Future<void> Function() undo) => acc.discard(
+        table: 'invoices',
+        source: 'invoice',
+        id: id,
+        cancelOld: undo,
+        extra: {'items': items},
+      );
+      if (h['doc_type'] == 'purchase' &&
+          h['status'] == 'posted' &&
+          await recost.needed(id, const {})) {
+        try {
+          // later sales are costed again without it
+          await db.transaction(
+            () => recost.around(
+              id,
+              const {},
+              () => discard(() async {
+                await db.upd(
+                  "UPDATE invoices SET status='cancelled' WHERE id=?",
+                  [id],
+                );
+              }),
+            ),
+          );
+          await acc.assertCash([?(h['cashbox_id'] as int?)]);
+          return;
+        } on AppException {
+          // the ordinary rules below say why it cannot go
+        }
+      }
+      await _onOldDate(id, sale, () async {
+        await discard(() async {
+          try {
+            await cancel(
+              id,
+              'حذف',
+              reverseDate: h['date'] as String,
+              forCorrection: true,
+            );
+          } on AppException catch (e) {
+            throw AppException(
+              e.message
+                  .replaceFirst('لا يمكن إلغاء', 'لا يمكن حذف')
+                  .replaceFirst('ألغِ', 'احذف'),
+            );
+          }
+        });
+        return id;
+      });
+      await acc.assertCash([?(h['cashbox_id'] as int?)]);
+    });
   }
 
   /// A purchase that later sales were costed on: they are costed again.

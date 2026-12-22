@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'delete_doc.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/fixed.dart';
@@ -685,6 +686,24 @@ Future<Object?> _invoice(
             },
             child: const Text('إلغاء المستند'),
           ),
+        if (s.can('$module:cancel'))
+          OutlinedButton.icon(
+            onPressed: () async {
+              if (await deleteDocument(
+                    dc,
+                    wref,
+                    'invoice',
+                    id,
+                    '${h['fiscal_year']}-${h['number']}',
+                  ) &&
+                  dc.mounted) {
+                changed = true;
+                Navigator.pop(dc, true);
+              }
+            },
+            icon: const Icon(Icons.delete_outline),
+            label: const Text('حذف'),
+          ),
       ],
     ),
   );
@@ -757,6 +776,25 @@ Future<Object?> _simple(
           onPressed: () => Navigator.pop(dc),
           child: const Text('إغلاق'),
         ),
+        if (table == 'vouchers' &&
+            (sv.session?.allows('treasury:cancel') ?? false))
+          OutlinedButton.icon(
+            onPressed: () async {
+              if (await deleteDocument(
+                    dc,
+                    wref,
+                    'voucher',
+                    id,
+                    '${r['fiscal_year']}-${r['number']}',
+                  ) &&
+                  dc.mounted) {
+                changed = true;
+                Navigator.pop(dc, true);
+              }
+            },
+            icon: const Icon(Icons.delete_outline),
+            label: const Text('حذف'),
+          ),
         if (edit != null && canCancel(r))
           FilledButton.icon(
             onPressed: () async {

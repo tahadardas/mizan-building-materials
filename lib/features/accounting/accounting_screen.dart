@@ -17,6 +17,7 @@ import '../../core/widgets/tabs_page.dart';
 import '../reports/doc_opener.dart';
 import '../reports/report_defs.dart';
 import 'entry_dialog.dart';
+import 'partner_month_tab.dart';
 
 class AccountingScreen extends StatelessWidget {
   const AccountingScreen({super.key});
@@ -27,6 +28,7 @@ class AccountingScreen extends StatelessWidget {
     tabs: [
       ('دليل الحسابات', ChartTab()),
       ('الشركاء', PartnersTab()),
+      ('محاسبة الشهر', PartnerMonthTab()),
       ('تقرير الشركاء', ReportTab('partners')),
       ('ميزان المراجعة', ReportTab('trial')),
     ],

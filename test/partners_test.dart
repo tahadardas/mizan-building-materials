@@ -103,7 +103,7 @@ void main() {
       final report = await reportDefs2
           .firstWhere((r) => r.id == 'partners')
           .build(sv, RParams(from: from, to: to));
-      expect(report.rows.any((r) => r[0].contains('أحمد')), isTrue);
+      expect(report.headers.any((h) => h.contains('أحمد')), isTrue);
       expect(
         await sv.integrity.run().then((x) => x.every((c) => c.ok)),
         isTrue,

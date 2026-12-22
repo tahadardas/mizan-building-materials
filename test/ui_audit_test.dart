@@ -163,10 +163,10 @@ void main() {
     expect(find.text('نسبته من الأرباح %'), findsOneWidget);
     await t.tap(find.text('إلغاء'));
     await settle(t);
-    c.read(navProvider.notifier).go(Sec.accounting, 2);
+    c.read(navProvider.notifier).go(Sec.accounting, 3);
     await settle(t);
     expect(find.textContaining('صافي الربح'), findsWidgets);
-    c.read(navProvider.notifier).go(Sec.accounting, 3);
+    c.read(navProvider.notifier).go(Sec.accounting, 4);
     await settle(t);
     expect(t.takeException(), isNull);
     await close(t);

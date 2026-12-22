@@ -1,5 +1,6 @@
 // Year-end statements built from the journal: income statement, balance sheet
 // and the annual tax return.
+import '../../core/accounting/partner_service.dart';
 import '../../core/fixed.dart';
 import '../../core/services.dart';
 import '../../core/widgets/common.dart';
@@ -88,11 +89,21 @@ class Balances {
   int get totalClaims => total(liabilities) + total(equity);
 }
 
-/// Sales, purchases, expenses, levies, the net profit and what falls to each
-/// partner. [RParams.q] narrows the partner blocks to matching names.
+/// How the net profit is reached and what falls to each partner: one column
+/// per partner beside the total, then the money that moved without being part
+/// of the profit. [RParams.q] narrows the partner columns to matching names.
 Future<RData> partnersReport(Services sv, RParams p) async {
   final base = await sv.accounting.baseCurrency();
   final s = await sv.partners.statement(p.from, p.to);
+  Future<int> debit(
+    String where, [
+    List<Object?> args = const [],
+  ]) => sv.db.scalarInt(
+    'SELECT COALESCE(SUM(l.debit_base-l.credit_base),0) FROM journal_lines l '
+    'JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id '
+    'WHERE $where',
+    args,
+  );
   var bought = 0;
   for (final r in await sv.db.q(
     "SELECT doc_type,total,rate FROM invoices WHERE doc_type IN ('purchase','purchase_return') AND status='posted' AND date BETWEEN ? AND ?",
@@ -101,56 +112,112 @@ Future<RData> partnersReport(Services sv, RParams p) async {
     final v = Fx.toBase(r['total'] as int, r['rate'] as int);
     bought += r['doc_type'] == 'purchase' ? v : -v;
   }
-  String percent(int v) => '${Fx.qty(v)}%';
-  final sheet = _Sheet((v) => fmtMoney(v, base));
-  sheet.title('المبيعات والإيرادات');
-  for (final (name, v) in s.revenue) {
-    sheet.part(name, v);
-  }
-  sheet.total('مجموع الإيرادات', s.totalRevenue);
-  sheet.title('المشتريات');
-  sheet.part('صافي فواتير المشتريات في الفترة (للعلم)', bought);
-  sheet.title('التكاليف والمصاريف');
-  for (final (name, v) in s.expenses) {
-    sheet.part(name, v);
-  }
-  sheet.total('مجموع التكاليف والمصاريف', s.totalExpenses);
-  sheet.total('مجمل الربح (المبيعات - تكلفتها)', s.grossProfit);
-  sheet.total('الربح قبل الضرائب والمخالفات', s.beforeLevies);
-  sheet.part('يُطرح: الضرائب والرسوم', s.taxes);
-  sheet.part('يُطرح: المخالفات والغرامات', s.fines);
-  sheet.total('صافي الربح (الخسارة)', s.netProfit);
-  final margin = s.netMargin;
-  sheet._put([
-    'نسبة صافي الربح من الإيرادات',
-    '',
-    margin == null ? '—' : percent(margin),
-  ], true);
+  final period = [p.from, p.to];
+  final stock = await debit("a.code='1100' AND e.date<=?", [p.to]);
+  final advances = await debit(
+    "a.code='1300' AND e.source_type='voucher' AND e.date BETWEEN ? AND ?",
+    period,
+  );
+  final paid = await debit(
+    "a.code='2100' AND e.source_type='voucher' AND e.date BETWEEN ? AND ?",
+    period,
+  );
+  final loose = await debit("a.code='3200' AND e.date BETWEEN ? AND ?", period);
+
   final only = p.q.trim();
-  for (final d in s.partners) {
-    if (only.isNotEmpty && !d.partner.name.contains(only)) continue;
-    sheet.title('الشريك ${d.partner.name} - نسبته ${percent(d.partner.share)}');
-    sheet.part('حصته من الربح قبل الضرائب والمخالفات', d.profit);
-    sheet.part(
+  final shown = [
+    for (final d in s.partners)
+      if (only.isEmpty || d.partner.name.contains(only)) d,
+  ];
+  String money(int v) => fmtMoney(v, base);
+  String percent(int v) => '${Fx.qty(v)}%';
+  final rows = <List<String>>[];
+  final strong = <int>{};
+  void put(String text, String total, List<String>? each, bool set) {
+    if (set) strong.add(rows.length);
+    rows.add([text, total, ...each ?? List.filled(shown.length, '')]);
+  }
+
+  void title(String text) => put(text, '', null, true);
+  void line(String text, int v, {bool set = false}) =>
+      put(text, money(v), null, set);
+  void split(
+    String text,
+    int total,
+    int Function(PartnerDue d) of, {
+    bool set = false,
+  }) => put(text, money(total), [for (final d in shown) money(of(d))], set);
+  int all(int Function(PartnerDue d) of) =>
+      s.partners.fold(0, (a, d) => a + of(d));
+
+  title('أولاً: كيف حُسب صافي الربح');
+  for (final (name, v) in s.revenue) {
+    line(name, v);
+  }
+  line('مجموع الإيرادات', s.totalRevenue, set: true);
+  for (final (name, v) in s.expenses) {
+    line('يُطرح: $name', v);
+  }
+  line('الربح قبل الضرائب والمخالفات', s.beforeLevies, set: true);
+  line('يُطرح: الضرائب والرسوم', s.taxes);
+  line('يُطرح: المخالفات والغرامات', s.fines);
+  line('صافي الربح (الخسارة)', s.netProfit, set: true);
+  final margin = s.netMargin;
+  put(
+    'نسبة صافي الربح من الإيرادات',
+    margin == null ? '—' : percent(margin),
+    null,
+    false,
+  );
+
+  if (s.partners.isNotEmpty) {
+    title('ثانياً: حصة كل شريك');
+    put('نسبته', percent(all((d) => d.partner.share)), [
+      for (final d in shown) percent(d.partner.share),
+    ], false);
+    split('حصته من الربح قبل الضرائب', s.beforeLevies, (d) => d.profit);
+    split(
       s.equalLevies
-          ? 'يُطرح: حصته من الضرائب والمخالفات (بالتساوي)'
-          : 'يُطرح: حصته من الضرائب والمخالفات (حسب النسبة)',
-      d.levy,
+          ? 'يُطرح: نصيبه من الضرائب والمخالفات (بالتساوي)'
+          : 'يُطرح: نصيبه من الضرائب والمخالفات (حسب النسبة)',
+      s.levies,
+      (d) => d.levy,
     );
-    sheet.total('ربح الشريك ${d.partner.name}', d.net);
-    sheet.part('مسحوباته في الفترة', d.drawn);
-    sheet.part('ما أضافه في الفترة', d.added);
-    sheet.total('الباقي له من ربح الفترة بعد المسحوبات', d.net - d.drawn);
-    sheet.part('رصيد حسابه الجاري (إضافات - مسحوبات)', d.balance);
+    split('ربح كل شريك', all((d) => d.net), (d) => d.net, set: true);
+    split('يُطرح: مسحوباته في الفترة', all((d) => d.drawn), (d) => d.drawn);
+    split(
+      'الباقي له من ربح الفترة',
+      all((d) => d.net - d.drawn),
+      (d) => d.net - d.drawn,
+      set: true,
+    );
+    split('ما أضافه في الفترة', all((d) => d.added), (d) => d.added);
+    split(
+      'رصيد حسابه الجاري (ما بقي له عند المركز)',
+      all((d) => d.balance),
+      (d) => d.balance,
+    );
+    if (s.unallocated != 0) {
+      line('ربح غير موزع (مجموع النسب أقل من 100%)', s.unallocated, set: true);
+    }
   }
-  if (s.partners.isNotEmpty && s.unallocated != 0) {
-    sheet.total('ربح غير موزع (النسب أقل من 100%)', s.unallocated);
-  }
+
+  title('ثالثاً: مبالغ لا تدخل في حساب الربح');
+  line('مشتريات الفترة (تُحسب تكلفتها عند بيعها فقط)', bought);
+  line('بضاعة في المخزن لم تُبَع بعد (آخر الفترة)', stock);
+  line('دفعات للموردين (تسديد دين)', paid);
+  line('سلف العمال (دين عليهم حتى تُحسم من أجورهم)', advances);
+  line('مسحوبات غير منسوبة لشريك', loose);
+
   return RData(
-    ['البيان', 'جزئي ($base)', 'كلي ($base)'],
-    sheet.rows,
-    numeric: {1, 2},
-    strong: sheet.strong,
+    [
+      'البيان',
+      'المجموع ($base)',
+      for (final d in shown) '${d.partner.name} ($base)',
+    ],
+    rows,
+    numeric: {for (var i = 1; i <= shown.length + 1; i++) i},
+    strong: strong,
     note: s.partners.isEmpty
         ? 'لا يوجد شركاء بعد؛ أضفهم من «الحسابات ← الشركاء».'
         : 'بالعملة المحاسبية $base • النسب هي الحالية في بطاقات الشركاء',
