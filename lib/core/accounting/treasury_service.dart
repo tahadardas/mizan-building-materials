@@ -91,20 +91,29 @@ class TreasuryService {
     });
   }
 
-  /// Edit a posted voucher: void the old one and post the corrected one in a
-  /// single transaction (nothing changes if the new data is rejected).
-  /// Edit = reverse + new voucher. The cash rule is checked on the end state
-  /// (correcting a receipt that was already spent stays possible).
+  /// Edit a posted voucher as itself (same number, nothing reversed left to
+  /// see), in one transaction: nothing changes if the new data is rejected.
+  /// The cash rule is checked on the end state (correcting a receipt that was
+  /// already spent stays possible).
   Future<int> replace(int oldId, VoucherInput v) => db.transaction(() async {
-    final old = await db.q1(
-      'SELECT cashbox_id,to_cashbox_id FROM vouchers WHERE id=?',
-      [oldId],
+    final old = await db.q1('SELECT * FROM vouchers WHERE id=?', [oldId]);
+    if (old == null) throw AppException('السند غير موجود');
+    final id = await acc.editInPlace(
+      table: 'vouchers',
+      source: 'voucher',
+      docType: old['voucher_type'] as String,
+      id: oldId,
+      cancelOld: () => cancel(
+        oldId,
+        'تعديل',
+        reverseDate: old['date'] as String,
+        checkCash: false,
+      ),
+      create: () => create(v),
     );
-    await cancel(oldId, 'تعديل', checkCash: false);
-    final id = await create(v);
     await acc.assertCash([
-      ?(old?['cashbox_id'] as int?),
-      ?(old?['to_cashbox_id'] as int?),
+      ?(old['cashbox_id'] as int?),
+      ?(old['to_cashbox_id'] as int?),
     ]);
     return id;
   });
@@ -216,6 +225,7 @@ class TreasuryService {
                   debitNormal: true,
                   what: 'دين للزبون',
                   asOf: v.date,
+                  excessBase: cashBase,
                 );
           lines.addAll([
             cashDr(),
@@ -244,6 +254,7 @@ class TreasuryService {
                   debitNormal: false,
                   what: 'دين للمورد',
                   asOf: v.date,
+                  excessBase: cashBase,
                 );
           lines.addAll([
             cashCr(),

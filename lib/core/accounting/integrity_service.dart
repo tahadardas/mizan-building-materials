@@ -74,9 +74,12 @@ class IntegrityService {
       for (final r in bad6) 'تسوية ${r['id']} بلا قيد',
       for (final r in over) 'طبقة ${r['id']} تجاوزت كميتها الأصلية',
     ]);
-    // 7. cashboxes: no residual base value with zero original balance
+    // 7. cashboxes: no residual base value with zero original balance. A box
+    // below zero is a fault only when the center refuses it.
+    final strict = await acc.strictLimits();
     final cb = await db.q(
-      'SELECT c.name,SUM(l.debit_orig-l.credit_orig) o,SUM(l.debit_base-l.credit_base) b FROM cashboxes c JOIN journal_lines l ON l.cashbox_id=c.id GROUP BY c.id HAVING (o=0 AND b<>0) OR o<0',
+      'SELECT c.name,SUM(l.debit_orig-l.credit_orig) o,SUM(l.debit_base-l.credit_base) b FROM cashboxes c JOIN journal_lines l ON l.cashbox_id=c.id GROUP BY c.id HAVING (o=0 AND b<>0) OR (o<0 AND ?)',
+      [strict ? 1 : 0],
     );
     add('الصناديق (لا رصيد سالب ولا قيمة دفترية دون رصيد)', [
       for (final r in cb)
@@ -159,8 +162,8 @@ class IntegrityService {
       for (final r in cashBook) '${r['name']}: ${m(r['b'] as int)}',
     ]);
     final noEntry = await db.q(
-      "SELECT 'invoice' k,id,number,fiscal_year FROM invoices WHERE status IN ('posted','cancelled') AND doc_type IN ('sale','purchase','sale_return','purchase_return') AND total>0 AND NOT EXISTS(SELECT 1 FROM journal_entries e WHERE e.source_type='invoice' AND e.source_id=invoices.id AND e.kind='orig') "
-      "UNION ALL SELECT 'voucher',id,number,fiscal_year FROM vouchers WHERE status IN ('posted','cancelled') AND amount>0 AND NOT EXISTS(SELECT 1 FROM journal_entries e WHERE e.source_type='voucher' AND e.source_id=vouchers.id AND e.kind='orig')",
+      "SELECT 'invoice' k,id,number,fiscal_year FROM invoices WHERE status IN ('posted','cancelled') AND doc_type IN ('sale','purchase','sale_return','purchase_return') AND total>0 AND number>0 AND NOT EXISTS(SELECT 1 FROM journal_entries e WHERE e.source_type='invoice' AND e.source_id=invoices.id AND e.kind='orig') "
+      "UNION ALL SELECT 'voucher',id,number,fiscal_year FROM vouchers WHERE status IN ('posted','cancelled') AND amount>0 AND number>0 AND NOT EXISTS(SELECT 1 FROM journal_entries e WHERE e.source_type='voucher' AND e.source_id=vouchers.id AND e.kind='orig')",
     );
     add('مستند مرحّل بلا قيد', [
       for (final r in noEntry) '${r['k']} ${r['fiscal_year']}-${r['number']}',
@@ -175,12 +178,13 @@ class IntegrityService {
       'سلامة ملف قاعدة البيانات',
       ic.first.values.first == 'ok' ? [] : ['${ic.first.values.first}'],
     );
-    // negative cash is never legitimate (legacy boxes are only reported)
+    // legacy boxes are only reported
     add('أرصدة الصناديق النقدية السالبة', [
-      for (final r in await db.q(
-        "SELECT c.name,l.currency_code cur,SUM(l.debit_orig-l.credit_orig) o FROM journal_lines l JOIN cashboxes c ON c.id=l.cashbox_id JOIN accounts a ON a.id=l.account_id WHERE a.code='1010' GROUP BY l.cashbox_id,l.currency_code HAVING o<0",
-      ))
-        'الصندوق ${r['name']} (${r['cur']}) رصيده سالب',
+      if (strict)
+        for (final r in await db.q(
+          "SELECT c.name,l.currency_code cur,SUM(l.debit_orig-l.credit_orig) o FROM journal_lines l JOIN cashboxes c ON c.id=l.cashbox_id JOIN accounts a ON a.id=l.account_id WHERE a.code='1010' GROUP BY l.cashbox_id,l.currency_code HAVING o<0",
+        ))
+          'الصندوق ${r['name']} (${r['cur']}) رصيده سالب',
     ]);
     // billing cost adjustments (net of their reversals) agree with the
     // billing records they came from

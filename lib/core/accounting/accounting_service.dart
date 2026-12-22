@@ -121,8 +121,50 @@ class AccountingService {
 
   int fiscalYear(String date) => int.parse(date.substring(0, 4));
 
+  /// The number an edited document keeps, waiting for its new content.
+  final _keep = <(String, int), int>{};
+
+  /// Edits a posted document as itself: [cancelOld] undoes it (with all its
+  /// guards), both its entry and the undoing one are then removed, and
+  /// [create] posts the new content under the old number. What was there
+  /// before stays in the audit log only; the old row is left under a negative
+  /// number, which every list skips.
+  Future<T> editInPlace<T>({
+    required String table,
+    required String source,
+    required String docType,
+    required int id,
+    required Future<void> Function() cancelOld,
+    required Future<T> Function() create,
+  }) => db.transaction(() async {
+    final old = await db.q1('SELECT * FROM $table WHERE id=?', [id]);
+    if (old == null) throw AppException('المستند غير موجود');
+    // removing an entry rewrites its day: that day must still be open
+    await checkPeriodOpen(old['date'] as String);
+    await cancelOld();
+    await db.upd(
+      'DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type=? AND source_id=?)',
+      [source, id],
+    );
+    await db.upd(
+      'DELETE FROM journal_entries WHERE source_type=? AND source_id=?',
+      [source, id],
+    );
+    await db.upd('UPDATE $table SET number=? WHERE id=?', [-id, id]);
+    _keep[(docType, old['fiscal_year'] as int)] = old['number'] as int;
+    try {
+      final result = await create();
+      await audit('update', source, id, oldData: Map.of(old));
+      return result;
+    } finally {
+      _keep.clear();
+    }
+  });
+
   /// Next number for a document type in a fiscal year (call inside a transaction).
   Future<int> nextNumber(String docType, int year) async {
+    final kept = _keep.remove((docType, year));
+    if (kept != null) return kept;
     await db.ins(
       'INSERT INTO doc_sequences(doc_type,fiscal_year,last_no) VALUES(?,?,0) ON CONFLICT DO NOTHING',
       [docType, year],
@@ -533,7 +575,14 @@ class AccountingService {
   /// carry an explicit base override, such as transfers) must find an active
   /// box of the same currency with enough balance both at the entry date and
   /// overall (a back-dated payment must not overdraw later balances).
+  /// Off by default, the center's choice: recording a payment comes first, so
+  /// a box may go below zero and a debt may be over-paid. Switched on, the
+  /// books refuse both.
+  Future<bool> strictLimits() async =>
+      await setting('strict_limits', '0') == '1';
+
   Future<void> _guardCashOut(List<JLine> lines, String date) async {
+    final strict = await strictLimits();
     final need = <int, int>{}; // cashbox -> amount leaving (orig)
     final cur = <int, String>{};
     for (final l in lines) {
@@ -555,6 +604,7 @@ class AccountingService {
       if (b['currency_code'] != cur[e.key]) {
         throw AppException('عملة الصندوق ${b['name']} لا تطابق عملة العملية');
       }
+      if (!strict) continue;
       final h = await cashAvailable(e.key, cur[e.key]!, date);
       if (e.value > h) {
         throw AppException(
@@ -587,6 +637,7 @@ class AccountingService {
 
   /// No cash box may be negative after any entry.
   Future<void> assertCash(Iterable<int> cashboxIds) async {
+    if (!await strictLimits()) return;
     for (final id in cashboxIds.toSet()) {
       final b = await db.q1(
         'SELECT name,currency_code FROM cashboxes WHERE id=?',
@@ -608,6 +659,9 @@ class AccountingService {
   /// A movement of foreign cash dated before later payments would change the
   /// cost those payments were already booked at.
   Future<void> _guardForeignBackdate(List<JLine> lines, String date) async {
+    // without limits a forgotten payment is entered on its own date; later
+    // payments keep the exchange cost they were booked at
+    if (!await strictLimits()) return;
     final base = await baseCurrency();
     final boxes = {
       for (final l in lines)
@@ -630,6 +684,7 @@ class AccountingService {
   /// Checks BEFORE mirroring [entryId]: the cash it brought in must still be
   /// there, and (foreign cash) no later payment may depend on its cost.
   Future<void> _guardReversal(int entryId, String date, bool checkCash) async {
+    if (!await strictLimits()) return;
     final base = await baseCurrency();
     final cash = await db.q(
       'SELECT cashbox_id cb, currency_code cur, SUM(debit_orig-credit_orig) v FROM journal_lines WHERE entry_id=? AND account_id=? AND cashbox_id IS NOT NULL GROUP BY cashbox_id, currency_code',
@@ -736,6 +791,7 @@ class AccountingService {
     String what = 'الرصيد',
     int? cashboxId,
     String? asOf,
+    int? excessBase,
   }) async {
     final col = cashboxId != null
         ? 'cashbox_id'
@@ -754,6 +810,12 @@ class AccountingService {
     final sign = debitNormal ? 1 : -1;
     final held = sign * (r!['o'] as int);
     final heldBase = sign * (r['b'] as int);
+    // what exceeds the debt is carried at the value of the money itself
+    // ([excessBase] is that value for the whole of [amt]) and stays as credit
+    if (excessBase != null && amt > held && !await strictLimits()) {
+      if (held <= 0) return excessBase;
+      return heldBase + Fx.mulDiv(excessBase, amt - held, amt);
+    }
     if (held <= 0) {
       throw AppException('لا يوجد $what مستحق بعملة $cur للتسديد');
     }

@@ -75,6 +75,7 @@ class _CS extends ConsumerState<_Center> {
       phone = TextEditingController(),
       addr = TextEditingController();
   bool loaded = false, negStock = false;
+  bool strict = false;
 
   @override
   void initState() {
@@ -85,6 +86,7 @@ class _CS extends ConsumerState<_Center> {
       phone.text = await a.setting('center_phone');
       addr.text = await a.setting('center_address');
       negStock = await a.setting('allow_negative_stock', '0') == '1';
+      strict = await a.strictLimits();
       if (mounted) setState(() => loaded = true);
     }();
   }
@@ -127,6 +129,16 @@ class _CS extends ConsumerState<_Center> {
                     value: negStock,
                     onChanged: (v) => setState(() => negStock = v),
                   ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('منع تجاوز رصيد الصندوق أو الدين'),
+                    subtitle: const Text(
+                      'مغلق: تُسجَّل الدفعة ولو لم يكفِ الصندوق (يظهر رصيده بالسالب)، ويُقبل سند أكبر من الدين. فعّله ليرفض البرنامج ذلك.',
+                      style: TextStyle(color: C.muted, fontSize: 12),
+                    ),
+                    value: strict,
+                    onChanged: (v) => setState(() => strict = v),
+                  ),
                   gap(),
                   FilledButton(
                     onPressed: () => guard(context, () async {
@@ -153,11 +165,21 @@ class _CS extends ConsumerState<_Center> {
                         'allow_negative_stock',
                         negStock ? '1' : '0',
                       );
+                      if (strict != await sv.accounting.strictLimits()) {
+                        sv.session.need('stock.negative');
+                        await sv.accounting.setSetting(
+                          'strict_limits',
+                          strict ? '1' : '0',
+                        );
+                      }
                       await sv.accounting.audit(
                         'update',
                         'settings',
                         'center',
-                        newData: {'allow_negative_stock': negStock},
+                        newData: {
+                          'allow_negative_stock': negStock,
+                          'strict_limits': strict,
+                        },
                       );
                       ref
                           .read(centerNameProvider.notifier)
@@ -540,7 +562,7 @@ class _SS extends ConsumerState<_System> {
           ),
           gap(),
           const Text(
-            'سياسة تعديل المستندات: المستند المرحل لا يُعدَّل ولا يُحذف؛ يُلغى بقيد عكسي موثق ثم يُنشأ مستند جديد. التكلفة تُثبَّت عند الترحيل (متوسط مرجح متحرك) ولا يُعاد احتسابها للماضي.',
+            'سياسة تعديل المستندات: التعديل يغيّر المستند نفسه ويبقى برقمه، وتُحفظ القيم السابقة في سجل التدقيق. الإلغاء يكون بقيد عكسي موثق. التكلفة تُثبَّت عند الترحيل (متوسط مرجح متحرك) ولا يُعاد احتسابها للماضي إلا عند تعديل فاتورة شراء، فتُعاد تكلفة وأرباح المبيعات التي بعدها.',
             style: TextStyle(color: C.muted),
           ),
         ],

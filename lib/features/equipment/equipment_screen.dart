@@ -77,7 +77,7 @@ class EquipmentScreen extends ConsumerWidget {
           add: showEquipExpenseDialog,
           cancelType: 'exp',
           sql:
-              "SELECT x.*, e.name ename, c.name party FROM equipment_expenses x JOIN equipment e ON e.id=x.equipment_id LEFT JOIN contacts c ON c.id=x.contact_id ORDER BY x.date DESC,x.id DESC",
+              "SELECT x.*, e.name ename, c.name party FROM equipment_expenses x JOIN equipment e ON e.id=x.equipment_id LEFT JOIN contacts c ON c.id=x.contact_id WHERE x.number>0 ORDER BY x.date DESC,x.id DESC",
           cols: [
             Col('الرقم', 'number', fmt: docNo),
             const Col('التاريخ', 'date'),
@@ -121,7 +121,7 @@ class EquipmentScreen extends ConsumerWidget {
           add: showRentalDialog,
           cancelType: 'rental',
           sql:
-              "SELECT r.*, e.name ename, c.name party FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id ORDER BY r.date DESC,r.id DESC",
+              "SELECT r.*, e.name ename, c.name party FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id WHERE r.number>0 ORDER BY r.date DESC,r.id DESC",
           cols: [
             Col('الرقم', 'number', fmt: docNo),
             const Col('التاريخ', 'date'),

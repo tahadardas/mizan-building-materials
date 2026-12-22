@@ -222,6 +222,21 @@ Future<String?> _editableVoucher(WidgetRef w, int id) async {
       : null;
 }
 
+/// Where a document stands among its neighbours. An edited document is a new
+/// row, so its place comes from what it keeps: its number (or, for vouchers,
+/// whose numbers run per type, its date).
+String _order(String kind) => switch (kind) {
+  'invoice' || 'rental' || 'equip_exp' => 'fiscal_year,number,id',
+  'voucher' => 'date,id',
+  _ => 'id,id',
+};
+
+/// The row an edit leaves behind is under a negative number.
+String? _kept(String kind) =>
+    _tables[kind]!.$1 == 'equipment_trips' ? null : 'number>0';
+
+String _desc(String order) => order.split(',').map((c) => '$c DESC').join(',');
+
 String _live(String kind) => switch (kind) {
   'trip' => " AND stock_state<>'cancelled'",
   'rental' || 'equip_exp' => " AND status<>'cancelled'",
@@ -241,8 +256,9 @@ Future<int?> docNeighborDb(
       ? ''
       : ' AND ${t.$3}=(SELECT ${t.$3} FROM ${t.$1} WHERE id=$id)';
   final vis = DocumentAccessPolicy.navCondition(session, kind);
+  final order = _order(kind), kept = _kept(kind);
   final r = await db.q1(
-    'SELECT id FROM ${t.$1} WHERE id ${dir > 0 ? '>' : '<'} ?$grp${vis == null ? '' : ' AND $vis'}${live ? _live(kind) : ''} ORDER BY id ${dir > 0 ? 'ASC' : 'DESC'} LIMIT 1',
+    'SELECT id FROM ${t.$1} WHERE ($order) ${dir > 0 ? '>' : '<'} (SELECT $order FROM ${t.$1} WHERE id=?)$grp${kept == null ? '' : ' AND $kept'}${vis == null ? '' : ' AND $vis'}${live ? _live(kind) : ''} ORDER BY ${dir > 0 ? order : _desc(order)} LIMIT 1',
     [id],
   );
   return r?['id'] as int?;
@@ -271,11 +287,14 @@ Future<int?> docLastDb(
   final conds = <String>[
     if (docType != null && t.$3 != null) '${t.$3}=?',
     ?vis,
+    ?_kept(kind),
   ];
+  // numbers run per invoice type: across types only the row order compares
+  final order = kind == 'invoice' && docType == null ? 'id' : _order(kind);
   final live0 = live ? _live(kind).replaceFirst(' AND ', '') : '';
   if (live0.isNotEmpty) conds.add(live0);
   final r = await db.q1(
-    'SELECT id FROM ${t.$1}${conds.isEmpty ? '' : ' WHERE ${conds.join(' AND ')}'} ORDER BY id ${oldest ? 'ASC' : 'DESC'} LIMIT 1',
+    'SELECT id FROM ${t.$1}${conds.isEmpty ? '' : ' WHERE ${conds.join(' AND ')}'} ORDER BY ${oldest ? order : _desc(order)} LIMIT 1',
     [if (docType != null && t.$3 != null) docType],
   );
   return r?['id'] as int?;
@@ -625,7 +644,7 @@ Future<Object?> _invoice(
                   true)
                 changed = true;
             },
-            child: const Text('تصحيح'),
+            child: const Text('تعديل'),
           ),
         if (!isReturn && status == 'posted' && s.can('$module:add'))
           OutlinedButton(

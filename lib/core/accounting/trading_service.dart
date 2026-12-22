@@ -9,6 +9,7 @@ import 'inventory_service.dart';
 import 'goods_receipt_service.dart';
 import 'invoice_calc.dart';
 import 'negative_stock_service.dart';
+import 'recost_service.dart';
 
 class ItemInput {
   ItemInput({
@@ -138,6 +139,7 @@ class TradingService {
     this.goods,
     this.session,
   );
+  late final recost = RecostService(db, acc, inv);
   final GoodsReceiptService goods;
   final AppDatabase db;
   final AccountingService acc;
@@ -240,34 +242,88 @@ class TradingService {
           'توجد سندات مرتبطة بهذه الفاتورة؛ ألغها أولاً أو أنشئ مستند تصحيح',
         );
       }
-      // reverse on the original date so the corrected document can keep it
-      try {
-        await cancel(
-          id,
-          'تصحيح: $reason',
-          reverseDate: h['date'] as String,
-          forCorrection: true,
-        );
-      } on AppException catch (e) {
-        if (h['doc_type'] != 'purchase') rethrow;
-        throw AppException(
-          '${e.message}\nلإضافة مادة جديدة فقط سجّلها في فاتورة شراء ثانية.',
+      final newProducts = {for (final l in i.items) l.productId};
+      final sale = h['doc_type'] == 'sale';
+      if ((sale || h['doc_type'] == 'purchase') &&
+          await recost.needed(id, newProducts)) {
+        if (!sale) return _editRecosting(h, i, newProducts);
+        // exact costing when the ledger allows it; a sale is never refused
+        // for that alone, it then takes today's average cost
+        try {
+          return await db.transaction(() => _editRecosting(h, i, newProducts));
+        } on AppException {
+          // fall through to the edit on its own date
+        }
+      }
+      inv.backdating = sale;
+      var nid = id;
+      Future<void> replace() async {
+        nid = await acc.editInPlace(
+          table: 'invoices',
+          source: 'invoice',
+          docType: h['doc_type'] as String,
+          id: id,
+          cancelOld: () async {
+            try {
+              await cancel(
+                id,
+                'تعديل: $reason',
+                reverseDate: h['date'] as String,
+                forCorrection: true,
+              );
+            } on AppException catch (e) {
+              // the refusal comes from the cancel rules: say what was asked
+              final why = e.message.replaceFirst(
+                'لا يمكن إلغاء',
+                'لا يمكن تعديل',
+              );
+              throw AppException(
+                h['doc_type'] == 'purchase'
+                    ? '$why\nلإضافة مادة جديدة فقط سجّلها في فاتورة شراء ثانية.'
+                    : why,
+              );
+            }
+          },
+          create: () async {
+            final nid = await _insert(i);
+            await _post(nid);
+            return nid;
+          },
         );
       }
-      final nid = await _insert(i);
-      await db.upd('UPDATE invoices SET corrects_id=? WHERE id=?', [id, nid]);
-      await db.upd('UPDATE invoices SET corrected_by_id=? WHERE id=?', [
-        nid,
-        id,
-      ]);
-      await _post(nid);
-      await acc.audit(
-        'correct',
-        'invoice',
-        nid,
-        oldData: {'id': id},
-        newData: {'reason': reason},
+
+      final sound = await neg.consistentProducts(id);
+      final oddBefore = await db.scalarInt(
+        'SELECT COUNT(*) FROM stock_balances WHERE (qty>0 AND value_base<0) OR (qty=0 AND value_base<>0)',
       );
+      try {
+        sale ? await neg.unsettledWhile(id, replace) : await replace();
+      } finally {
+        inv.backdating = false;
+      }
+      final odd = await db.scalarInt(
+        'SELECT COUNT(*) FROM stock_balances WHERE (qty>0 AND value_base<0) OR (qty=0 AND value_base<>0)',
+      );
+      if (odd > oddBefore) {
+        throw AppException(
+          'لا يمكن تعديل المستند: يترك المادة بقيمة مخزنية لا توافق كميتها. سجّل الفرق بفاتورة جديدة.',
+        );
+      }
+      // an edit on an old date must not leave a sale below zero standing
+      // beside stock that should have covered it
+      final now = {
+        ...await neg.consistentProducts(id),
+        ...await neg.consistentProducts(nid),
+      };
+      for (final p in sound.entries) {
+        if (!now.containsKey(p.key)) {
+          throw AppException(
+            'لا يمكن تعديل المستند: المادة ${p.value} بيع منها بالسالب بعده، وتعديله يربك ترتيب تغطية السالب. سجّل الفرق بفاتورة جديدة.',
+          );
+        }
+      }
+      // money already spent from a box must still be covered at the end
+      await acc.assertCash([?(h['cashbox_id'] as int?), ?i.cashboxId]);
       return nid;
     });
   }
@@ -277,6 +333,43 @@ class TradingService {
     if (r == null) throw AppException('الفاتورة غير موجودة');
     _req('${_mod(r['doc_type'] as String)}:add');
     await db.transaction(() => _post(id));
+  }
+
+  /// A purchase that later sales were costed on: they are costed again.
+  Future<int> _editRecosting(
+    DRow old,
+    InvoiceInput i,
+    Set<int> newProducts,
+  ) async {
+    final id = old['id'] as int;
+    var result = id;
+    _req('${_mod(old['doc_type'] as String)}:cancel');
+    await acc.checkPeriodOpen(old['date'] as String);
+    final lines = await db.q('SELECT * FROM invoice_items WHERE invoice_id=?', [
+      id,
+    ]);
+    await recost.around(id, newProducts, () async {
+      await db.upd(
+        "DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type='invoice' AND source_id=?)",
+        [id],
+      );
+      await db.upd(
+        "DELETE FROM journal_entries WHERE source_type='invoice' AND source_id=?",
+        [id],
+      );
+      await db.upd("UPDATE invoices SET status='draft' WHERE id=?", [id]);
+      // a move to another fiscal year gives the document a new number and id
+      result = await updateDraft(id, i, post: true);
+    });
+    // money already spent from a box must still be covered at the end
+    await acc.assertCash([?(old['cashbox_id'] as int?), ?i.cashboxId]);
+    await acc.audit(
+      'update',
+      'invoice',
+      result,
+      oldData: {...old, 'items': lines},
+    );
+    return result;
   }
 
   Future<int> _insert(
@@ -1397,6 +1490,7 @@ class TradingService {
           id,
           today,
           'إلغاء فاتورة ${h['fiscal_year']}-${h['number']}',
+          checkCash: !forCorrection,
         );
       }
       // Trips whose goods were replaced by this invoice are physically at the

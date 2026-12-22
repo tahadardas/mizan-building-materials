@@ -931,32 +931,6 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     }
   }
 
-  Future<String?> _askReason() async {
-    final c = TextEditingController();
-    final r = await showDialog<String>(
-      context: context,
-      builder: (dc) => AlertDialog(
-        title: const Text('تصحيح مستند مرحّل'),
-        content: TextField(
-          controller: c,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'سبب التصحيح (إلزامي)'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dc),
-            child: const Text('إلغاء'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dc, c.text.trim()),
-            child: const Text('تصحيح'),
-          ),
-        ],
-      ),
-    );
-    return (r == null || r.isEmpty) ? null : r;
-  }
-
   /// Which way of saving is running, so its own button shows the wait.
   String _how = '';
 
@@ -988,9 +962,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
       () => _withEstimate(() async {
         final inp = _input(post: post);
         if (widget.editId != null && widget.correct) {
-          final why = await _askReason();
-          if (why == null) throw AppException('لم يتم التصحيح');
-          id = await sv.trading.correctPosted(widget.editId!, inp, why);
+          id = await sv.trading.correctPosted(widget.editId!, inp, 'تعديل');
         } else if (widget.editId != null) {
           id = await sv.trading.updateDraft(widget.editId!, inp, post: post);
         } else {
@@ -1000,7 +972,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
         }
       }),
       ok: widget.correct
-          ? 'تم تصحيح المستند'
+          ? 'تم تعديل المستند'
           : (post ? 'تم ترحيل المستند' : 'تم حفظ المسودة'),
     );
     if (!mounted) return;
@@ -1674,7 +1646,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                               child: Text(
                                 bidi(
                                   widget.editId != null
-                                      ? '${widget.correct ? 'تصحيح' : 'تعديل'} $titleType'
+                                      ? 'تعديل $titleType'
                                       : '$titleType ${titleType.startsWith('فاتورة') ? 'جديدة' : 'جديد'}${original != null ? ' - على الفاتورة ${docNo(original!)}' : ''}',
                                 ),
                                 overflow: TextOverflow.ellipsis,

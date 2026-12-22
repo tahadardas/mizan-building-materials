@@ -295,7 +295,7 @@ class _VS extends ConsumerState<_Vouchers> {
   }
 
   Future<List<DRow>> _query() => ref.read(servicesProvider).db.q(
-    "SELECT v.*, c.name party, e.name emp FROM vouchers v LEFT JOIN contacts c ON c.id=v.contact_id LEFT JOIN employees e ON e.id=v.employee_id WHERE v.date BETWEEN ? AND ? AND (COALESCE(c.name,'') LIKE ? OR COALESCE(e.name,'') LIKE ? OR COALESCE(v.description,'') LIKE ?) ORDER BY v.date DESC, v.id DESC LIMIT ${_ps + 1} OFFSET ${page * _ps}",
+    "SELECT v.*, c.name party, e.name emp FROM vouchers v LEFT JOIN contacts c ON c.id=v.contact_id LEFT JOIN employees e ON e.id=v.employee_id WHERE v.number>0 AND v.date BETWEEN ? AND ? AND (COALESCE(c.name,'') LIKE ? OR COALESCE(e.name,'') LIKE ? OR COALESCE(v.description,'') LIKE ?) ORDER BY v.date DESC, v.id DESC LIMIT ${_ps + 1} OFFSET ${page * _ps}",
     [
       from.text,
       to.text,

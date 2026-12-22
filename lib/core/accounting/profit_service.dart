@@ -25,7 +25,7 @@ class ProfitService {
         'SELECT i.product_id pid, pr.name name, v.doc_type dt, v.rate rate, '
         'i.qty_base qb, i.line_total lt, i.alloc_discount ad, i.cost_value cv, i.unit_cost_base uc '
         'FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN products pr ON pr.id=i.product_id '
-        "WHERE v.doc_type IN ('sale','sale_return') AND v.status IN ('posted','cancelled') "
+        "WHERE v.doc_type IN ('sale','sale_return') AND v.status IN ('posted','cancelled') AND v.number>0 "
         'AND (? IS NULL OR i.product_id=?) AND pr.name LIKE ? ';
     final acc = <int, Map<String, Object>>{};
     Map<String, Object> slot(int pid, Object name) =>
@@ -60,7 +60,7 @@ class ProfitService {
     );
     await leg(
       await db.q(
-        "${sel}AND v.status='cancelled' AND COALESCE((SELECT date FROM journal_entries WHERE source_type='invoice' AND source_id=v.id AND kind='reversal'),substr(v.cancelled_at,1,10)) BETWEEN ? AND ?",
+        "${sel}AND v.status='cancelled' AND v.number>0 AND COALESCE((SELECT date FROM journal_entries WHERE source_type='invoice' AND source_id=v.id AND kind='reversal'),substr(v.cancelled_at,1,10)) BETWEEN ? AND ?",
         [productId, productId, like, from, to],
       ),
       -1,

@@ -110,7 +110,7 @@ Future<List<DRow>> _docs(
     """SELECT v.*, c.name cname,
          (SELECT MIN(r.date) FROM journal_entries r WHERE r.source_type='invoice' AND r.source_id=v.id AND r.kind='reversal') rev_date
        FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id
-       WHERE v.doc_type IN (?,?) AND v.status IN ('posted','cancelled')${_cur(p, 'v.currency_code')}$extraWhere
+       WHERE v.doc_type IN (?,?) AND v.status IN ('posted','cancelled') AND v.number>0${_cur(p, 'v.currency_code')}$extraWhere
          AND ((v.date BETWEEN ? AND ?) OR (v.date < ? AND EXISTS(SELECT 1 FROM journal_entries r WHERE r.source_type='invoice' AND r.source_id=v.id AND r.kind='reversal' AND r.date BETWEEN ? AND ?)))""",
     [type, '${type}_return', p.from, p.to, p.from, p.from, p.to],
   );
@@ -635,7 +635,7 @@ final reportDefs = <RDef>[
   }, filters: {'q'}),
   RDef('product_moves', 'حركة مادة', 'تجارية ومخزنية', (sv, p) async {
     final rows = await sv.db.q(
-      "SELECT m.product_id pid,m.date,p.name,u.name unit,m.type,m.qty_base,m.doc_no,m.notes,m.source_type st,m.source_id sid FROM inventory_movements m JOIN products p ON p.id=m.product_id JOIN units u ON u.id=p.base_unit_id WHERE p.name LIKE ? AND m.date<=? ORDER BY p.name,m.product_id,m.date,m.id",
+      "SELECT m.product_id pid,m.date,p.name,u.name unit,m.type,m.qty_base,m.doc_no,m.notes,m.source_type st,m.source_id sid FROM inventory_movements m JOIN products p ON p.id=m.product_id JOIN units u ON u.id=p.base_unit_id WHERE p.name LIKE ? AND m.date<=? AND NOT (m.source_type='invoice' AND m.source_id IN (SELECT id FROM invoices WHERE number<0)) ORDER BY p.name,m.product_id,m.date,m.id",
       [_like(p), p.to],
     );
     final byItem = <int, List<DRow>>{};

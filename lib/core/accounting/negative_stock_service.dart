@@ -288,6 +288,42 @@ class NegativeStockService {
   }
 
   /// A sale being cancelled: allowed only while its layers are untouched.
+  /// Edits a sale whose negative quantity was already costed by later
+  /// receipts: those settlements are undone, [edit] replaces the sale, and the
+  /// same receipts settle whatever is still open (other sales included).
+  Future<void> unsettledWhile(int saleId, Future<void> Function() edit) async {
+    final groups = await db.q(
+      'SELECT s.in_source_type t, s.in_source_id i, s.in_item_id item, l.product_id p, '
+      'SUM(s.qty) q, SUM(s.actual_cost) v, '
+      "COALESCE(MAX((SELECT e.date FROM journal_entries e WHERE e.id=s.journal_entry_id)),substr(MAX(s.settled_at),1,10)) d "
+      'FROM negative_stock_settlements s JOIN negative_stock_layers l ON l.id=s.layer_id '
+      'WHERE (s.in_source_type,s.in_source_id) IN '
+      '(SELECT x.in_source_type,x.in_source_id FROM negative_stock_settlements x '
+      'JOIN negative_stock_layers y ON y.id=x.layer_id WHERE y.source_invoice_id=?) '
+      'GROUP BY s.in_source_type,s.in_source_id,s.in_item_id,l.product_id ORDER BY MIN(s.id)',
+      [saleId],
+    );
+    final done = <(String, int)>{};
+    for (final g in groups.reversed) {
+      final source = (g['t'] as String, g['i'] as int);
+      if (done.add(source)) {
+        await unsettle(source.$1, source.$2, g['d'] as String);
+      }
+    }
+    await edit();
+    for (final g in groups) {
+      await settle(
+        productId: g['p'] as int,
+        qtyIn: g['q'] as int,
+        actualValue: g['v'] as int,
+        date: g['d'] as String,
+        inSourceType: g['t'] as String,
+        inSourceId: g['i'] as int,
+        itemId: g['item'] as int,
+      );
+    }
+  }
+
   Future<void> onSaleCancel(int invoiceId) async {
     final ls = await db.q(
       "SELECT * FROM negative_stock_layers WHERE source_invoice_id=? AND status<>'cancelled'",

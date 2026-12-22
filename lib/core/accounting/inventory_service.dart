@@ -21,6 +21,10 @@ class InventoryService {
   final AppDatabase db;
   final AccountingService acc;
 
+  /// Set while a posted sale is edited in place on its own date: the movements
+  /// recorded after that date stay where they are.
+  bool backdating = false;
+
   /// Central inbound path (wired by Services): count gains settle negative
   /// layers through it instead of entering stock directly.
   GoodsReceiptService? receipts;
@@ -160,7 +164,7 @@ class InventoryService {
         'العملية تترك قيمة مخزنية دون كمية؛ راجع التكلفة قبل التنفيذ',
       );
     }
-    if (type != 'reversal') {
+    if (type != 'reversal' && !backdating) {
       final last = await db.q1(
         'SELECT MAX(date) d FROM inventory_movements WHERE product_id=?',
         [productId],

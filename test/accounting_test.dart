@@ -400,6 +400,7 @@ void main() {
   test(
     'C02 C06: spending more than the box holds is refused (also with override)',
     () async {
+      await sv.accounting.setSetting('strict_limits', '1');
       await sv.treasury.create(
         VoucherInput(
           type: 'capital',
@@ -548,6 +549,7 @@ void main() {
   }
 
   test('D04: a receipt whose cash was spent cannot be cancelled', () async {
+    await sv.accounting.setSetting('strict_limits', '1');
     await drain();
     final r = await usd('capital', '100', '2026-02-02');
     await usd('drawing', '100', '2026-02-03');
@@ -569,6 +571,7 @@ void main() {
   test(
     'D04b: editing that receipt keeps working when the end state holds',
     () async {
+      await sv.accounting.setSetting('strict_limits', '1');
       await drain();
       final r = await usd('capital', '100', '2026-02-02');
       await usd('drawing', '100', '2026-02-03');
@@ -587,6 +590,7 @@ void main() {
   );
 
   test('D05: a back-dated payment may not overdraw a day in between', () async {
+    await sv.accounting.setSetting('strict_limits', '1');
     await drain();
     await usd('capital', '100', '2026-03-01');
     await usd('drawing', '100', '2026-03-02');
@@ -908,6 +912,7 @@ void main() {
   test(
     'E03: the box may not dip below zero between two entries of a day',
     () async {
+      await sv.accounting.setSetting('strict_limits', '1');
       await drain();
       await usd('capital', '100', '2026-03-01');
       await usd('drawing', '100', '2026-03-02');

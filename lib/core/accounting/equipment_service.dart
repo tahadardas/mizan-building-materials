@@ -557,22 +557,29 @@ class EquipmentService {
     });
   }
 
-  /// Edit = void the old document and post the corrected one, atomically.
+  /// Edit = the document itself takes the new content, atomically. A trip has
+  /// no number of its own: it is voided and logged again.
   Future<T> replaceDoc<T>(String kind, int? id, Future<T> Function() create) {
     if (id == null) return create();
-    return db.transaction(() async {
-      switch (kind) {
-        case 'trip':
-          await cancelTrip(id, 'تعديل');
-        case 'rental':
-          await cancelRental(id, 'تعديل');
-        case 'equip_exp':
-          await cancelExpense(id, 'تعديل');
-        default:
-          throw AppException('نوع غير معروف');
-      }
-      return create();
-    });
+    if (kind == 'trip') {
+      return db.transaction(() async {
+        await cancelTrip(id, 'تعديل');
+        return create();
+      });
+    }
+    final (table, cancel) = switch (kind) {
+      'rental' => ('equipment_rentals', cancelRental),
+      'equip_exp' => ('equipment_expenses', cancelExpense),
+      _ => throw AppException('نوع غير معروف'),
+    };
+    return acc.editInPlace(
+      table: table,
+      source: kind,
+      docType: kind,
+      id: id,
+      cancelOld: () => cancel(id, 'تعديل'),
+      create: create,
+    );
   }
 
   /// Voids a trip. Linked trips (already allocated to an invoice) must be

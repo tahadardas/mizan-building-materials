@@ -491,7 +491,7 @@ class _S extends ConsumerState<ProductCard>
     query: ref.read(servicesProvider).db.q,
     // cost columns are not even read without the right to see them
     sql:
-        "SELECT date,type,qty_base,${ref.read(sessionProvider)!.canSeeCost ? 'unit_cost_base,value_base,' : ''}doc_no,notes FROM inventory_movements WHERE product_id=? ORDER BY id DESC",
+        "SELECT date,type,qty_base,${ref.read(sessionProvider)!.canSeeCost ? 'unit_cost_base,value_base,' : ''}doc_no,notes FROM inventory_movements WHERE product_id=? AND NOT (source_type='invoice' AND source_id IN (SELECT id FROM invoices WHERE number<0)) ORDER BY id DESC",
     args: [widget.id],
     builder: (_, rows) {
       final s = ref.read(sessionProvider)!;

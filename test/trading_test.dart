@@ -127,7 +127,7 @@ void main() {
   });
 
   test(
-    'updateDraft keeps the number; correctPosted cancels and re-posts linked',
+    'updateDraft keeps the number; correctPosted edits the same document',
     () async {
       await sv.trading.saveAndPost(purchase(sand, m3, '30', '5', paid: '150'));
       final draft = await sv.trading.saveDraft(
@@ -175,17 +175,19 @@ void main() {
         'خطأ كمية',
       );
       expect(await stock(sand), d('22'));
+      // the edited invoice is the same document: same number, nothing
+      // cancelled beside it
       expect(
-        (await db.q1('SELECT status FROM invoices WHERE id=?', [
-          nid,
-        ]))!['status'],
-        'cancelled',
+        (await db.q1('SELECT number,status FROM invoices WHERE id=?', [
+          fixedId,
+        ]))!,
+        {'number': no, 'status': 'posted'},
       );
       expect(
-        (await db.q1('SELECT corrects_id c FROM invoices WHERE id=?', [
-          fixedId,
-        ]))!['c'],
-        nid,
+        (await db.q(
+          "SELECT id FROM invoices WHERE doc_type='sale' AND number>0",
+        )).length,
+        1,
       );
       await expectBalanced();
     },
