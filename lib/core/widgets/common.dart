@@ -1,4 +1,5 @@
 import 'fields.dart';
+import 'windows.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../app/theme.dart';
@@ -18,14 +19,23 @@ OverlayEntry? _toastEntry;
 
 /// Floating message drawn on the ROOT overlay, so it is always above dialogs.
 void toast(BuildContext c, String msg, {bool error = false}) {
-  final overlay = Overlay.maybeOf(c, rootOverlay: true);
+  final overlay = Windows.i.toasts ?? Overlay.maybeOf(c, rootOverlay: true);
   if (overlay == null) return;
   _toastEntry?.remove();
   _toastEntry = null;
   late final OverlayEntry entry;
+  // an entry may be removed only once: a second time throws, and whoever was
+  // showing the next message would never finish
+  void dismiss() {
+    if (!identical(_toastEntry, entry)) return;
+    _toastEntry = null;
+    entry.remove();
+  }
+
   entry = OverlayEntry(
     builder: (_) => Positioned(
-      bottom: 28,
+      // under the top bar: a form keeps its save buttons at the bottom
+      top: 60,
       left: 0,
       right: 0,
       child: Center(
@@ -51,15 +61,13 @@ void toast(BuildContext c, String msg, {bool error = false}) {
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
-                    msg,
+                    bidi(msg),
                     style: const TextStyle(color: Colors.white, fontSize: 14),
                   ),
                 ),
                 const SizedBox(width: 8),
                 InkWell(
-                  onTap: () {
-                    if (entry.mounted) entry.remove();
-                  },
+                  onTap: dismiss,
                   child: const Icon(Icons.close, color: Colors.white, size: 18),
                 ),
               ],
@@ -71,10 +79,7 @@ void toast(BuildContext c, String msg, {bool error = false}) {
   );
   _toastEntry = entry;
   overlay.insert(entry);
-  Future.delayed(Duration(seconds: error ? 6 : 3), () {
-    if (entry.mounted) entry.remove();
-    if (identical(_toastEntry, entry)) _toastEntry = null;
-  });
+  Future.delayed(Duration(seconds: error ? 6 : 3), dismiss);
 }
 
 /// Screens and dialogs with an action under way.
@@ -180,6 +185,36 @@ String typeLabel(String t) =>
       'opening_stock': 'رصيد افتتاحي مخزون',
     }[t] ??
     t;
+
+/// Short document codes for tables, statements and prints: «فا» invoice, «مر»
+/// return, «س» voucher; the part after the dash says which one.
+String typeCode(String t) =>
+    const {
+      'sale': 'فا-مب',
+      'purchase': 'فا-مش',
+      'sale_return': 'مر-مب',
+      'purchase_return': 'مر-مش',
+      'receipt': 'س-ق',
+      'payment': 'س-د',
+      'expense': 'س-مص',
+      'advance': 'س-سل',
+      'wage': 'س-أج',
+      'transfer': 'س-تح',
+      'exchange': 'س-صر',
+      'capital': 'س-رأ',
+      'drawing': 'س-سح',
+      'adjustment': 'س-حس',
+      'payroll': 'ك-أج',
+      'rental': 'تأ-آل',
+    }[t] ??
+    typeLabel(t);
+
+/// A stock movement's document number with the same code: «ش-3» is stored.
+String docCode(String no) => no
+    .replaceFirst(RegExp('^ش-'), 'فا-مش ')
+    .replaceFirst(RegExp('^ب-'), 'فا-مب ')
+    .replaceFirst(RegExp('^مب-'), 'مر-مب ')
+    .replaceFirst(RegExp('^مش-'), 'مر-مش ');
 
 String statusLabel(String t) =>
     const {'draft': 'مسودة', 'posted': 'مرحّل', 'cancelled': 'ملغى'}[t] ?? t;

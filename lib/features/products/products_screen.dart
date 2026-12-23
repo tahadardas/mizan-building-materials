@@ -1,3 +1,4 @@
+import '../reports/delete_doc.dart';
 import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import '../../core/widgets/screen_keys.dart';
@@ -168,6 +169,25 @@ class _PL extends ConsumerState<_ProductsList> {
                       );
                       reload();
                     }),
+                  if (s.can('products:edit'))
+                    MenuAct('حذف', (r) async {
+                      if (!await confirm(
+                        context,
+                        'حذف المادة «${r['name']}» نهائياً؟',
+                        yes: 'حذف',
+                      )) {
+                        return;
+                      }
+                      if (!context.mounted) return;
+                      if (await guard(
+                        context,
+                        () =>
+                            sv.master.delete('products', 'products', r['id']!),
+                        ok: 'تم الحذف',
+                      )) {
+                        reload();
+                      }
+                    }, icon: Icons.delete_outline),
                 ],
               ),
             ),
@@ -323,6 +343,30 @@ class _SB extends ConsumerState<StockBalances> {
                 footer: s.canSeeCost
                     ? {'name': 'الإجمالي', 'value': total}
                     : null,
+                menu: [
+                  if (s.can('inventory:add'))
+                    MenuAct('حذف الرصيد الافتتاحي', (r) async {
+                      if (!await confirm(
+                        context,
+                        'حذف الرصيد الافتتاحي للمادة «${r['name']}»؟ تستطيع إدخاله من جديد بعدها.',
+                        yes: 'حذف',
+                      )) {
+                        return;
+                      }
+                      if (!context.mounted) return;
+                      if (await guard(
+                        context,
+                        () => ref
+                            .read(servicesProvider)
+                            .inventory
+                            .deleteOpening(r['id'] as int),
+                        ok: 'تم الحذف',
+                      )) {
+                        ref.read(tickProvider.notifier).bump();
+                        reload();
+                      }
+                    }, icon: Icons.delete_outline),
+                ],
               );
             },
           ),
@@ -405,6 +449,68 @@ class _CS extends ConsumerState<_CountScreen> {
     }
   }
 
+  /// Posted counts, each removable.
+  Future<void> _history() async {
+    Future<List<DRow>> load() => ref
+        .read(servicesProvider)
+        .db
+        .q(
+          "SELECT c.id,c.date,c.fiscal_year||'-'||c.number no,COUNT(i.id) n FROM stock_counts c LEFT JOIN stock_count_items i ON i.count_id=c.id WHERE c.number>0 GROUP BY c.id ORDER BY c.date DESC,c.id DESC",
+        );
+    var rows = await load();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dc) => StatefulBuilder(
+        builder: (dc, setD) => AlertDialog(
+          title: const Text('الجردات السابقة'),
+          content: SizedBox(
+            width: 460,
+            height: 360,
+            child: rows.isEmpty
+                ? const Center(child: Text('لا جرد بعد'))
+                : ListView(
+                    children: [
+                      for (final r in rows)
+                        ListTile(
+                          title: Text('جرد ${r['no']}'),
+                          subtitle: Text('${r['date']} • ${r['n']} مادة'),
+                          trailing: IconButton(
+                            tooltip: 'حذف',
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () async {
+                              if (await deleteDocument(
+                                dc,
+                                ref,
+                                'stock_count',
+                                r['id'] as int,
+                                '${r['no']}',
+                              )) {
+                                final next = await load();
+                                if (dc.mounted) setD(() => rows = next);
+                              }
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dc),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mounted) {
+      setState(() {
+        f = _load();
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(sessionProvider)!;
@@ -423,6 +529,13 @@ class _CS extends ConsumerState<_CountScreen> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (s.can('inventory:add')) ...[
+                OutlinedButton(
+                  onPressed: _history,
+                  child: const Text('الجردات السابقة'),
+                ),
+                gap(),
+              ],
               if (s.can('inventory:add'))
                 BusyButton(
                   busy: busy,

@@ -19,10 +19,19 @@ const _invoiceTypes = {
   'purchase_return': 'مرتجع مشتريات',
 };
 
+const _otherTypes = {
+  'trip': 'نقلة',
+  'rental': 'تأجير آلية',
+  'equip_exp': 'مصروف آلية',
+  'payroll': 'كشف أجور',
+  'custody': 'عهدة',
+  'stock_count': 'جرد',
+};
+
 /// Deleted documents, newest first.
 Future<List<DRow>> deletedDocuments(Services sv) async {
   final rows = await sv.db.q(
-    "SELECT a.ts,a.entity,a.old_data,u.username FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id WHERE a.act='delete' AND a.entity IN ('invoice','voucher') ORDER BY a.id DESC",
+    "SELECT a.ts,a.entity,a.old_data,u.username FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id WHERE a.act='delete' AND a.entity IN ('invoice','voucher','trip','rental','equip_exp','payroll','custody','stock_count') ORDER BY a.id DESC",
   );
   final names = {
     for (final r in await sv.db.q('SELECT id,name FROM contacts'))
@@ -33,13 +42,16 @@ Future<List<DRow>> deletedDocuments(Services sv) async {
       () {
         final o = jsonDecode('${r['old_data']}') as Map<String, dynamic>;
         final invoice = r['entity'] == 'invoice';
-        final money = (invoice ? o['total'] : o['amount']) as int?;
+        final money =
+            (o['total'] ?? o['amount'] ?? o['net'] ?? o['trip_cost']) as int?;
         return <String, Object?>{
-          'kind': invoice
-              ? _invoiceTypes[o['doc_type']] ?? 'فاتورة'
-              : typeLabel('${o['voucher_type']}'),
-          'no': '${o['fiscal_year']}-${o['number']}',
-          'date': '${o['date']}',
+          'kind':
+              _otherTypes[r['entity']] ??
+              (invoice
+                  ? _invoiceTypes[o['doc_type']] ?? 'فاتورة'
+                  : typeLabel('${o['voucher_type']}')),
+          'no': o['number'] == null ? '' : '${o['fiscal_year']}-${o['number']}',
+          'date': '${o['date'] ?? o['end_date']}',
           'party': names[o['contact_id']] ?? '',
           'amount':
               '${Fx.money(money ?? 0)} ${o['currency_code'] ?? o['currency'] ?? ''}',

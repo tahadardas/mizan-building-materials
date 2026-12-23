@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'windows.dart';
 
 /// Screen layer of the keyboard commands: Ctrl+N (new) and Ctrl+F (search).
 /// It listens without needing focus, but only while its screen is the visible
@@ -31,7 +32,10 @@ class _ScreenKeysState extends State<ScreenKeys> {
         !HardwareKeyboard.instance.isControlPressed ||
         !mounted ||
         !TickerMode.valuesOf(context).enabled ||
-        ModalRoute.of(context)?.isCurrent == false) {
+        ModalRoute.of(context)?.isCurrent == false ||
+        // the keyboard belongs to the window being typed in
+        Windows.idOf(FocusManager.instance.primaryFocus?.context) !=
+            Windows.idOf(context)) {
       return false;
     }
     if (e.physicalKey == PhysicalKeyboardKey.keyN && widget.onNew != null) {

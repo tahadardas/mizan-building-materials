@@ -50,6 +50,8 @@ class _S extends ConsumerState<TabsPage> with TickerProviderStateMixin {
           child: TabBar(
             controller: _c,
             isScrollable: true,
+            // ten settings tabs have to fit a 1366 screen
+            labelPadding: const EdgeInsets.symmetric(horizontal: 7),
             tabAlignment: TabAlignment.start,
             labelColor: C.primary,
             indicatorColor: C.secondary,

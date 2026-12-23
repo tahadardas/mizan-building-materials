@@ -582,6 +582,29 @@ class EquipmentService {
     );
   }
 
+  /// Removes a trip, rental or equipment expense; it goes to the bin.
+  Future<void> deleteDoc(String kind, int id) => db.transaction(() async {
+    if (kind == 'trip') {
+      final old = await db.q1('SELECT * FROM equipment_trips WHERE id=?', [id]);
+      if (old == null) throw AppException('النقلة غير موجودة');
+      if (old['stock_state'] != 'cancelled') await cancelTrip(id, 'حذف');
+      // a received trip keeps its voided row: its stock history points at it
+      await acc.audit('delete', 'trip', id, oldData: old);
+      return;
+    }
+    final (table, cancel) = switch (kind) {
+      'rental' => ('equipment_rentals', cancelRental),
+      'equip_exp' => ('equipment_expenses', cancelExpense),
+      _ => throw AppException('نوع غير معروف'),
+    };
+    await acc.discard(
+      table: table,
+      source: kind,
+      id: id,
+      cancelOld: () => cancel(id, 'حذف'),
+    );
+  });
+
   /// Voids a trip. Linked trips (already allocated to an invoice) must be
   /// released by cancelling/correcting that invoice first.
   Future<void> cancelTrip(int id, String reason) async {

@@ -1,3 +1,4 @@
+import '../../core/accounting/internal_freight.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import '../../app/theme.dart';
@@ -25,12 +26,20 @@ Future<List<MonthFigures>> monthlyFigures(Services sv, String today) async {
     ['${months.first}-01', '${months.last}-31'],
   );
   final by = {for (final r in rows) r['m'] as String: r};
+  // own-truck charges count in the month their goods are sold
+  final held = [
+    for (final k in [
+      DateTime(y, m - 12).toIso8601String().substring(0, 7),
+      ...months,
+    ])
+      await unrealizedFreight(sv.db, '$k-31'),
+  ];
   return [
-    for (final k in months)
+    for (final (i, k) in months.indexed)
       MonthFigures(
         k,
         by[k]?['sales'] as int? ?? 0,
-        by[k]?['profit'] as int? ?? 0,
+        (by[k]?['profit'] as int? ?? 0) - (held[i + 1] - held[i]),
       ),
   ];
 }

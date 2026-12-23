@@ -1,5 +1,6 @@
 // Partners: each has a share of the profit and a current account (33xx) in the
 // journal. Kept in app_settings and accounts, so the schema does not change.
+import 'internal_freight.dart';
 import 'dart:convert';
 
 import '../database/app_database.dart';
@@ -338,6 +339,29 @@ class PartnerService {
     });
   }
 
+  /// Takes a month's approval back: the partners' accounts lose its shares.
+  Future<void> undistribute(String month) async {
+    session().need('treasury.capital');
+    final (_, _, key) = _monthRange(month);
+    await db.transaction(() async {
+      final old = await db.q(
+        "SELECT e.date,a.code,l.debit_base d,l.credit_base c FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id JOIN accounts a ON a.id=l.account_id WHERE e.source_type='profit_share' AND e.source_id=?",
+        [key],
+      );
+      if (old.isEmpty) throw AppException('لم يُعتمد توزيع لهذا الشهر');
+      await acc.checkPeriodOpen('${old.first['date']}');
+      await db.upd(
+        "DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type='profit_share' AND source_id=?)",
+        [key],
+      );
+      await db.upd(
+        "DELETE FROM journal_entries WHERE source_type='profit_share' AND source_id=?",
+        [key],
+      );
+      await acc.audit('delete', 'profit_share', key, oldData: old);
+    });
+  }
+
   Future<PartnerStatement> statement(String from, String to) async {
     final out = PartnerStatement()..equalLevies = await equalLevies();
     final rows = await db.q(
@@ -358,6 +382,9 @@ class PartnerService {
         if (code == '5100') out.cogs = -v;
       }
     }
+    // the center's own truck has earned nothing on goods not sold yet
+    final held = await deferredFreight(db, from, to);
+    if (held != 0) out.revenue.add((unrealizedLabel, -held));
     final base = await acc.baseCurrency();
     final cur = await db.q1('SELECT decimals FROM currencies WHERE code=?', [
       base,

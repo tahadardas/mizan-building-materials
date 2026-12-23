@@ -506,7 +506,12 @@ class _S extends ConsumerState<ProductCard>
             if (s.canSeeCost)
               const Col('تكلفة الوحدة', 'unit_cost_base', type: CT.money),
             if (s.canSeeCost) const Col('القيمة', 'value_base', type: CT.money),
-            const Col('المستند', 'doc_no', flex: 2),
+            Col(
+              'المستند',
+              'doc_no',
+              flex: 2,
+              fmt: (r) => docCode('${r['doc_no'] ?? ''}'),
+            ),
           ],
           rows: rows,
         ),
@@ -550,7 +555,7 @@ class _S extends ConsumerState<ProductCard>
             'النوع',
             'doc_type',
             flex: 2,
-            fmt: (r) => typeLabel(r['doc_type'] as String),
+            fmt: (r) => typeCode(r['doc_type'] as String),
           ),
           Col('الرقم', 'number', fmt: docNo),
           const Col('الطرف', 'party', flex: 2),

@@ -155,14 +155,93 @@ class TF extends StatelessWidget {
   );
 }
 
+/// [text] (yyyy-mm-dd, or empty for today) moved by days or months; null when
+/// it is not a whole date.
+String? shiftDate(String text, {int days = 0, int months = 0}) {
+  final t = text.trim();
+  if (t.isNotEmpty && !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(t)) return null;
+  final d = t.isEmpty ? DateTime.now() : DateTime.tryParse(t);
+  if (d == null) return null;
+  // the 31st moved into a shorter month stays on that month's last day
+  final last = DateTime.utc(d.year, d.month + months + 1, 0).day;
+  final moved = months == 0
+      ? DateTime.utc(d.year, d.month, d.day + days)
+      : DateTime.utc(d.year, d.month + months, d.day > last ? last : d.day);
+  return moved.toIso8601String().substring(0, 10);
+}
+
+/// Across the top of a window that changes something already saved.
+class EditBanner extends StatelessWidget {
+  const EditBanner({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    decoration: BoxDecoration(
+      color: C.danger,
+      borderRadius: BorderRadius.circular(6),
+    ),
+    child: const Row(
+      children: [
+        Icon(Icons.edit, color: Colors.white, size: 18),
+        SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            'وضع التعديل — أنت تعدّل سجلاً محفوظاً وليس جديداً',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// The red frame that goes with [EditBanner].
+const editShape = RoundedRectangleBorder(
+  side: BorderSide(color: C.danger, width: 3),
+  borderRadius: BorderRadius.all(Radius.circular(16)),
+);
+
 class DateF extends StatelessWidget {
   const DateF(this.ctl, this.label, {super.key, this.onChanged});
   final TextEditingController ctl;
   final String label;
   final VoidCallback? onChanged;
 
+  /// Up/down move a day, right/left a month. Anything that is not a whole
+  /// date is left alone, so the arrows still move the cursor while typing.
+  KeyEventResult _arrows(FocusNode _, KeyEvent e) {
+    if (e is KeyUpEvent) return KeyEventResult.ignored;
+    final keys = HardwareKeyboard.instance;
+    if (keys.isControlPressed || keys.isAltPressed || keys.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+    final step = {
+      LogicalKeyboardKey.arrowUp: (1, 0),
+      LogicalKeyboardKey.arrowDown: (-1, 0),
+      LogicalKeyboardKey.arrowRight: (0, 1),
+      LogicalKeyboardKey.arrowLeft: (0, -1),
+    }[e.logicalKey];
+    if (step == null) return KeyEventResult.ignored;
+    final next = shiftDate(ctl.text, days: step.$1, months: step.$2);
+    if (next == null) return KeyEventResult.ignored;
+    ctl.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
+    onChanged?.call();
+    return KeyEventResult.handled;
+  }
+
   @override
-  Widget build(BuildContext context) => TextField(
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    onKeyEvent: _arrows,
+    child: _field(context),
+  );
+
+  Widget _field(BuildContext context) => TextField(
     controller: ctl,
     textDirection: TextDirection.ltr,
     textInputAction: TextInputAction.next,

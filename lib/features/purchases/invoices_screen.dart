@@ -1,3 +1,6 @@
+import '../../core/widgets/attachments_dialog.dart';
+import '../sales/delivery_dialog.dart';
+import '../../core/widgets/doc_preview.dart';
 import '../reports/delete_doc.dart';
 import '../../app/theme.dart';
 import '../../core/widgets/commands.dart';
@@ -169,11 +172,15 @@ class _S extends ConsumerState<InvoicesScreen> {
         '${r['drafts'] == 0 ? '' : ' • مسودات ${r['drafts']} (غير محتسبة)'}';
   }
 
-  void reload() => setState(() {
-    page = 0;
-    f = _load();
-    totals = _totals();
-  });
+  void reload() {
+    // a window may close after its list is gone
+    if (!mounted) return;
+    setState(() {
+      page = 0;
+      f = _load();
+      totals = _totals();
+    });
+  }
 
   void _go(int p) => setState(() {
     page = p;
@@ -253,6 +260,18 @@ class _S extends ConsumerState<InvoicesScreen> {
           pageTitle(
             isSale ? 'المبيعات' : 'المشتريات',
             actions: [
+              if (isSale)
+                OutlinedButton.icon(
+                  onPressed: () => guard(context, () async {
+                    final doc = await ref
+                        .read(servicesProvider)
+                        .delivery
+                        .pending();
+                    if (context.mounted) await showDocPreview(context, doc);
+                  }),
+                  icon: const Icon(Icons.local_shipping_outlined),
+                  label: const Text('لم يُسلَّم'),
+                ),
               if (s.can('$module:add'))
                 FilledButton.icon(
                   onPressed: () async {
@@ -340,6 +359,25 @@ class _S extends ConsumerState<InvoicesScreen> {
                 onOpen: _view,
                 menu: [
                   MenuAct('عرض / طباعة', _view, icon: Icons.visibility),
+                  MenuAct(
+                    'المرفقات',
+                    (r) => showAttachments(
+                      context,
+                      kind: 'invoice:${r['doc_type']}',
+                      ref: '${r['fiscal_year']}-${r['number']}',
+                      title: 'الفاتورة ${r['fiscal_year']}-${r['number']}',
+                      canChange: s.can('$module:add'),
+                    ),
+                    icon: Icons.attach_file,
+                  ),
+                  if (isSale && s.can('sales:add'))
+                    MenuAct(
+                      'إذن تسليم',
+                      (r) => showDeliveryDialog(context, r['id'] as int),
+                      icon: Icons.local_shipping_outlined,
+                      when: (r) =>
+                          r['status'] == 'posted' && r['doc_type'] == 'sale',
+                    ),
                   if (s.can('reports.financial'))
                     MenuAct(
                       'القيد المحاسبي',

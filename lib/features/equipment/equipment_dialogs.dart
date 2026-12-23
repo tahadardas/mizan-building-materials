@@ -8,6 +8,7 @@ import '../../core/services.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/form_dialog.dart';
+import '../../core/widgets/windows.dart';
 import '../reports/doc_opener.dart';
 
 Services _sv(BuildContext c) =>
@@ -28,7 +29,7 @@ Widget Function(BuildContext) _navBar(
       return;
     }
     final nav = Navigator.of(dc, rootNavigator: true);
-    final ctx = nav.context;
+    final ctx = Windows.i.stable(nav.context);
     nav.pop(false);
     await open(ctx, n);
   }
@@ -94,6 +95,8 @@ Future<List<Opt>> _opts(Services sv, String sql) async =>
     (await sv.db.q(sql)).map((r) => Opt(r['v']!, '${r['l']}', r['x'])).toList();
 
 Future<bool> showTripDialog(BuildContext context, {int? editId}) async {
+  // the window outlives the screen that asked for it
+  context = Windows.i.stable(context);
   final sv = _sv(context);
   final key = 't-${DateTime.now().microsecondsSinceEpoch}';
   final eq = await _opts(
@@ -162,6 +165,8 @@ Future<bool> showTripDialog(BuildContext context, {int? editId}) async {
   return formDialog(
     context,
     editId == null ? 'تسجيل نقلة' : 'تعديل نقلة',
+    window: true,
+    windowKey: editId == null ? null : 'trip:$editId',
     (set) => [
       Row(
         children: [
@@ -279,6 +284,8 @@ Future<bool> showTripDialog(BuildContext context, {int? editId}) async {
 }
 
 Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
+  // the window outlives the screen that asked for it
+  context = Windows.i.stable(context);
   final sv = _sv(context);
   final eq = await _opts(
     sv,
@@ -391,6 +398,8 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
   return formDialog(
     context,
     editId == null ? 'فاتورة تأجير آلية' : 'تعديل فاتورة تأجير',
+    window: true,
+    windowKey: editId == null ? null : 'rental:$editId',
     (set) {
       final qty = byVolume ? volume() : qtyOf(hours);
       final total = Fx.lineTotal(qty, moneyOf(rate));
@@ -585,6 +594,8 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
 
 /// [row]: a logged line being corrected.
 Future<bool> showHoursDialog(BuildContext context, {DRow? row}) async {
+  // the window outlives the screen that asked for it
+  context = Windows.i.stable(context);
   final sv = _sv(context);
   final eq = await _opts(
     sv,
@@ -608,6 +619,8 @@ Future<bool> showHoursDialog(BuildContext context, {DRow? row}) async {
   return formDialog(
     context,
     row == null ? 'تسجيل ساعات تشغيل' : 'تعديل ساعات تشغيل',
+    window: true,
+    windowKey: row == null ? null : 'hours:${row['id']}',
     (set) => [
       DD(
         label: 'الآلية',
@@ -642,6 +655,8 @@ Future<bool> showHoursDialog(BuildContext context, {DRow? row}) async {
 }
 
 Future<bool> showEquipExpenseDialog(BuildContext context, {int? editId}) async {
+  // the window outlives the screen that asked for it
+  context = Windows.i.stable(context);
   final sv = _sv(context);
   final key = 'x-${DateTime.now().microsecondsSinceEpoch}';
   final eq = await _opts(
@@ -712,6 +727,8 @@ Future<bool> showEquipExpenseDialog(BuildContext context, {int? editId}) async {
   return formDialog(
     context,
     editId == null ? 'مصروف آلية' : 'تعديل مصروف آلية',
+    window: true,
+    windowKey: editId == null ? null : 'equip_exp:$editId',
     (set) => [
       Row(
         children: [

@@ -125,11 +125,19 @@ class PayrollService {
     final wage = e['wage'] as int;
     final wd = e['workdays_per_week'] as int;
     final hpd = e['hours_per_day'] as int;
-    final weekly = e['pay_system'] == 'weekly';
+    final mode = (e['pay_mode'] ?? e['pay_system']) as String;
+    final weekly = mode == 'weekly';
+    final monthly = mode == 'monthly', byTrip = mode == 'trip';
     if (wd < 1 || wd > 7) throw AppException('أيام العمل الأسبوعية غير صحيحة');
     // day wage / hour wage (display + deductions); the weekly base is computed
     // once from the weekly wage so a full week is EXACTLY the weekly wage.
-    final day = weekly ? Fx.mulDiv(wage, 1, wd) : wage;
+    final day = byTrip
+        ? 0
+        : monthly
+        ? Fx.mulDiv(wage, 1, 30)
+        : weekly
+        ? Fx.mulDiv(wage, 1, wd)
+        : wage;
     final hour = Fx.mulDiv(day, Fx.qScale, hpd);
     final off = <int>{
       for (final x in ((e['off_days'] as String?) ?? '5').split(','))
@@ -150,9 +158,11 @@ class PayrollService {
       [employeeId, start, end],
     );
     final have = {for (final r in recs) r['date'] as String};
+    // a monthly salary or pay by the trip does not depend on attendance
     final missing = [
-      for (final d in sched)
-        if (!have.contains(d)) d,
+      if (!monthly && !byTrip)
+        for (final d in sched)
+          if (!have.contains(d)) d,
     ];
     var f = 0, h = 0, ab = 0, ot = 0, sh = 0;
     final schedSet = sched.toSet();
@@ -179,7 +189,25 @@ class PayrollService {
     }
     final days = daysBetween(start, end);
     int base, absDed;
-    if (weekly) {
+    if (byTrip) {
+      // earned on the purchase invoices, nothing to add here
+      base = 0;
+      absDed = 0;
+    } else if (monthly) {
+      // each calendar month's share; a whole month is exactly the salary
+      base = 0;
+      var d = hire.isNotEmpty && hire.compareTo(start) > 0
+          ? DateTime.parse(hire)
+          : s0;
+      while (!d.isAfter(e0)) {
+        final last = DateTime(d.year, d.month + 1, 0).day;
+        var to = DateTime(d.year, d.month, last);
+        if (to.isAfter(e0)) to = DateTime(e0.year, e0.month, e0.day);
+        base += Fx.mulDiv(wage, to.day - d.day + 1, last);
+        d = DateTime(d.year, d.month + 1, 1);
+      }
+      absDed = Fx.mulDiv(wage, ab, 30) + Fx.mulDiv(wage, h, 60);
+    } else if (weekly) {
       base = Fx.mulDiv(wage, sched.length, wd);
       absDed = Fx.mulDiv(wage, ab, wd) + Fx.mulDiv(wage, h, 2 * wd);
     } else {
@@ -269,7 +297,7 @@ class PayrollService {
           end,
           cur,
           rate,
-          e['pay_system'],
+          e['pay_mode'] ?? e['pay_system'],
           e['wage'],
           c.dayWage,
           c.hourWage,
@@ -377,7 +405,45 @@ class PayrollService {
     });
   }
 
-  Future<void> cancel(int id, String reason) async {
+  /// Removes a pay sheet; it goes to the bin and its days can be run again.
+  Future<void> delete(int id) async {
+    session().need('payroll.cancel');
+    await acc.discard(
+      table: 'payroll_entries',
+      source: 'payroll',
+      id: id,
+      cancelOld: () => cancel(id, 'حذف'),
+    );
+  }
+
+  /// The sheet itself takes the new content, atomically, under its number.
+  Future<int> replace(
+    int id,
+    int employeeId,
+    String start,
+    String end, {
+    int bonus = 0,
+    int otherDeduction = 0,
+    int advanceDeduct = 0,
+    required int rate,
+  }) => acc.editInPlace(
+    table: 'payroll_entries',
+    source: 'payroll',
+    docType: 'payroll',
+    id: id,
+    cancelOld: () => cancel(id, 'تعديل', editing: true),
+    create: () => post(
+      employeeId,
+      start,
+      end,
+      bonus: bonus,
+      otherDeduction: otherDeduction,
+      advanceDeduct: advanceDeduct,
+      rate: rate,
+    ),
+  );
+
+  Future<void> cancel(int id, String reason, {bool editing = false}) async {
     session().need('payroll.cancel');
     await db.transaction(() async {
       final p = await db.q1('SELECT * FROM payroll_entries WHERE id=?', [id]);
@@ -391,7 +457,7 @@ class PayrollService {
         'SELECT COALESCE(SUM(credit_orig-debit_orig),0) FROM journal_lines WHERE account_id=? AND employee_id=? AND currency_code=?',
         [await acc.accountId('2200'), p['employee_id'], p['currency_code']],
       );
-      if (paid > 0 && due < (p['net'] as int))
+      if (!editing && paid > 0 && due < (p['net'] as int))
         throw AppException(
           'تم تسديد جزء من هذه الأجور؛ ألغِ سندات التسديد أولاً',
         );

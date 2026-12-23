@@ -1,5 +1,7 @@
 import '../core/widgets/commands.dart';
 import '../core/widgets/common.dart';
+import '../core/widgets/unsaved.dart';
+import '../core/widgets/windows.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +31,17 @@ class Sidebar extends Notifier<bool> {
 }
 
 final sidebarProvider = NotifierProvider<Sidebar, bool>(Sidebar.new);
+
+/// A whole screen in its own window, to read beside what is being entered.
+void openScreenWindow(BuildContext context, String title, Widget screen) =>
+    Windows.i.open<void>(
+      context,
+      title: title,
+      size: const Size(1000, 700),
+      builder: (_) => Scaffold(
+        body: Padding(padding: const EdgeInsets.all(12), child: screen),
+      ),
+    );
 
 class Shell extends ConsumerWidget {
   const Shell({super.key});
@@ -113,18 +126,22 @@ class Shell extends ConsumerWidget {
         ('تأجير تركس', Icons.construction, () => showRentalDialog(context)),
     ];
 
+    final keys = <ShortcutActivator, VoidCallback>{
+      once(LogicalKeyboardKey.f1): () => go(Sec.sales),
+      once(LogicalKeyboardKey.f2): () => go(Sec.purchases),
+      once(LogicalKeyboardKey.f3): receipt,
+      once(LogicalKeyboardKey.f4): payment,
+      once(LogicalKeyboardKey.f5): () => go(Sec.products, 3),
+      once(LogicalKeyboardKey.f6): () => go(Sec.accounts, 1),
+      once(LogicalKeyboardKey.f7): () => go(Sec.workers, 1),
+      once(LogicalKeyboardKey.f8): () => go(Sec.equipment, 1),
+      once(LogicalKeyboardKey.f9): () => go(Sec.treasury),
+    };
+    // the same keys work while the keyboard is inside a window
+    Windows.i.shortcuts = keys;
+
     return CallbackShortcuts(
-      bindings: {
-        once(LogicalKeyboardKey.f1): () => go(Sec.sales),
-        once(LogicalKeyboardKey.f2): () => go(Sec.purchases),
-        once(LogicalKeyboardKey.f3): receipt,
-        once(LogicalKeyboardKey.f4): payment,
-        once(LogicalKeyboardKey.f5): () => go(Sec.products, 3),
-        once(LogicalKeyboardKey.f6): () => go(Sec.accounts, 1),
-        once(LogicalKeyboardKey.f7): () => go(Sec.workers, 1),
-        once(LogicalKeyboardKey.f8): () => go(Sec.equipment, 1),
-        once(LogicalKeyboardKey.f9): () => go(Sec.treasury),
-      },
+      bindings: keys,
       child: Focus(
         autofocus: true,
         child: Scaffold(
@@ -203,6 +220,29 @@ class Shell extends ConsumerWidget {
                       s.fullName,
                       style: const TextStyle(color: Colors.white70),
                     ),
+                    // an icon menu: the row of quick buttons has no room left
+                    if (s.can('reports:view') || s.can('contacts:view'))
+                      PopupMenuButton<(String, Widget)>(
+                        tooltip: 'كشف الحساب أو التقارير في نافذة',
+                        icon: const Icon(
+                          Icons.picture_in_picture_alt,
+                          color: Colors.white,
+                        ),
+                        onSelected: (w) =>
+                            openScreenWindow(context, w.$1, w.$2),
+                        itemBuilder: (_) => [
+                          if (s.can('contacts:view'))
+                            const PopupMenuItem(
+                              value: ('كشف الحساب', StatementView()),
+                              child: Text('كشف حساب بنافذة'),
+                            ),
+                          if (s.can('reports:view'))
+                            const PopupMenuItem(
+                              value: ('التقارير', ReportsScreen()),
+                              child: Text('التقارير بنافذة'),
+                            ),
+                        ],
+                      ),
                     if (s.can('reports:view') || s.can('contacts:view'))
                       IconButton(
                         tooltip:
@@ -216,8 +256,12 @@ class Shell extends ConsumerWidget {
                       ),
                     IconButton(
                       tooltip: 'تسجيل الخروج',
-                      onPressed: () =>
-                          ref.read(sessionProvider.notifier).set(null),
+                      onPressed: () async {
+                        // open windows close with the session: ask first
+                        if (await AppExit.askAll() && context.mounted) {
+                          ref.read(sessionProvider.notifier).set(null);
+                        }
+                      },
                       icon: const Icon(Icons.logout, color: Colors.white),
                     ),
                   ],

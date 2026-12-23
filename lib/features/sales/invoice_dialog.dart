@@ -13,10 +13,12 @@ import '../../core/accounting/trading_service.dart';
 import '../../core/accounting/accounting_service.dart';
 import '../../core/fixed.dart';
 import '../../core/accounting/equipment_service.dart';
+import '../../core/accounting/templates.dart';
 import '../../core/printing/export_service.dart';
 import '../../core/widgets/busy.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
+import '../../core/widgets/windows.dart';
 import 'invoice_doc.dart';
 import '../../core/accounting/invoice_calc.dart';
 
@@ -48,9 +50,12 @@ Future<bool?> showInvoiceDialog(
     }
   }
   if (!c.mounted) return null;
-  return showDialog<bool>(
-    context: c,
-    barrierDismissible: false,
+  final saved = editId ?? viewId;
+  return Windows.i.open<bool>(
+    c,
+    title: editId != null ? 'تعديل ${typeLabel(docType)}' : typeLabel(docType),
+    key: saved == null ? null : 'invoice:$saved',
+    size: const Size(1150, 800),
     builder: (_) => InvoiceDialog(
       docType,
       originalInvoiceId: originalInvoiceId,
@@ -105,7 +110,7 @@ class _Fit extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (_, box) {
-      const min = 440.0;
+      const min = 520.0;
       final body = Padding(padding: const EdgeInsets.all(16), child: child);
       if (box.maxHeight >= min) return body;
       return SingleChildScrollView(
@@ -163,7 +168,18 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
       transport = TextEditingController(),
       paid = TextEditingController(),
       notes = TextEditingController(),
-      freightPaid = TextEditingController();
+      freightPaid = TextEditingController(),
+      driverTrips = TextEditingController(text: '1'),
+      driverRate = TextEditingController(),
+      driverArea = TextEditingController();
+  List<DRow> areas = []; // last pay of each area driven to before
+  String? driverCur;
+  List<Opt> drivers = [];
+  int? driverId;
+  // paid by the trip; any other worker's trips are only counted
+  bool driverByTrip = false;
+  String? cardCurrency;
+  int cardRate = 0;
   final key = 'inv-${DateTime.now().microsecondsSinceEpoch}';
   List<Opt> products = [], contacts = [], boxes = [], equips = [];
   List<DRow> currencies = [];
@@ -176,6 +192,8 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
   List<int> tripIds = [];
   Map<int, int> tripQty = {}; // billed base quantity per selected trip
   bool wholesale = false, loading = true, busy = false;
+  List<Map<String, Object?>> templates = [];
+  bool patternCash = false; // a cash pattern pays the whole total
   final lines = <_Line>[];
   DRow? original;
 
@@ -232,6 +250,12 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
               ),
             )
             .toList();
+    if (!isReturn) {
+      templates = [
+        for (final t in await _tpl.list())
+          if (t['type'] == widget.docType) t,
+      ];
+    }
     boxes = (await db.q(
       'SELECT id,name,currency_code FROM cashboxes WHERE active=1 ORDER BY id',
     )).map((r) => Opt(r['id']!, '${r['name']}', r['currency_code'])).toList();
@@ -243,6 +267,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
         'SELECT id,name FROM contacts WHERE active=1 ORDER BY name',
       )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
       carriers = all;
+      await _loadDrivers();
     }
     if (isReturn && widget.originalInvoiceId != null)
       await _loadOriginal(widget.originalInvoiceId!);
@@ -283,6 +308,128 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
   }
 
   List<Opt> carriers = [];
+
+  Future<void> _loadDrivers() async {
+    drivers =
+        (await ref
+                .read(servicesProvider)
+                .db
+                .q(
+                  'SELECT id,name FROM employees WHERE active=1 ORDER BY name',
+                ))
+            .map((r) => Opt(r['id']!, '${r['name']}'))
+            .toList();
+    areas = await ref
+        .read(servicesProvider)
+        .db
+        .q(
+          "SELECT driver_area a,driver_rate r,COALESCE(driver_currency,currency_code) c FROM invoices WHERE id IN (SELECT MAX(id) FROM invoices WHERE status='posted' AND driver_area IS NOT NULL AND driver_rate>0 GROUP BY driver_area) ORDER BY id DESC LIMIT 8",
+        );
+  }
+
+  /// The truck's usual driver and what they were paid last time.
+  Future<void> _onTruck(int? id) async {
+    setState(() => equipId = id);
+    if (id == null || driverId != null) return;
+    final e = await ref.read(servicesProvider).db.q1(
+      'SELECT driver FROM equipment WHERE id=?',
+      [id],
+    );
+    final name = '${e?['driver'] ?? ''}'.trim();
+    final d = drivers.where((o) => o.label.trim() == name).firstOrNull;
+    if (d != null && mounted) await _onDriver(d.id as int);
+  }
+
+  static String _plain(int v) =>
+      Fx.fmt(v, Fx.mScale, trim: true).replaceAll(',', '');
+
+  Future<void> _onDriver(int? id) async {
+    setState(() {
+      driverId = id;
+      driverByTrip = false;
+      driverCur = null;
+      driverRate.clear();
+    });
+    await _driverCard(id);
+    if (!mounted || driverId != id || id == null) return;
+    driverCur = cardCurrency;
+    if (driverByTrip) {
+      // the area's last pay wins over the card's usual one
+      final known = areas.where((a) => a['a'] == driverArea.text.trim());
+      if (known.isNotEmpty) {
+        _useArea(known.first);
+      } else if (cardRate > 0) {
+        driverRate.text = _plain(cardRate);
+      }
+    }
+    setState(() {});
+  }
+
+  void _useArea(DRow a) {
+    driverArea.text = a['a'] as String;
+    driverCur = a['c'] as String;
+    driverRate.text = _plain(a['r'] as int);
+    setState(() {});
+  }
+
+  void _onArea(String typed) {
+    final known = areas.where((a) => a['a'] == typed.trim());
+    if (known.isNotEmpty) {
+      driverCur = known.first['c'] as String;
+      driverRate.text = _plain(known.first['r'] as int);
+    }
+    setState(() {});
+  }
+
+  Future<void> _driverCard(int? id) async {
+    if (id == null) return;
+    final e = await ref.read(servicesProvider).db.q1(
+      'SELECT pay_mode,trip_rate,currency_code FROM employees WHERE id=?',
+      [id],
+    );
+    if (e == null) return;
+    driverByTrip = e['pay_mode'] == 'trip';
+    cardCurrency = e['currency_code'] as String;
+    cardRate = e['trip_rate'] as int;
+  }
+
+  /// A driver who has no worker card yet is added by name alone.
+  Future<void> _newDriver() async {
+    final name = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('سائق جديد'),
+        content: TF(name, 'اسم السائق', autofocus: true),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('إضافة'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted || name.text.trim().isEmpty) return;
+    try {
+      final id = await ref
+          .read(servicesProvider)
+          .master
+          .save('employees', 'employees', null, {
+            'name': name.text.trim(),
+            'job_title': 'سائق',
+            'currency_code': cur,
+            'pay_mode': 'trip',
+          });
+      await _loadDrivers();
+      if (mounted) await _onDriver(id);
+    } catch (e) {
+      if (mounted) toast(context, '$e', error: true);
+    }
+  }
 
   /// Base quantities of the posted document being corrected, per product.
   final originalQty = <int, int>{};
@@ -401,10 +548,16 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     notes.text,
     suppRef.text,
     wholesale,
+    patternCash,
     freightMode,
     freightPaid.text,
     carrierId,
     equipId,
+    driverId,
+    driverTrips.text,
+    driverRate.text,
+    driverArea.text,
+    driverCur,
     alloc,
     tripIds,
     tripQty,
@@ -483,7 +636,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     }
     if (!await mayLeave() || !mounted) return;
     final nav = Navigator.of(context, rootNavigator: true);
-    final ctx = nav.context;
+    final ctx = Windows.i.stable(nav.context);
     final w = ref;
     final h = await ref.read(servicesProvider).db.q1(
       'SELECT status FROM invoices WHERE id=?',
@@ -596,6 +749,15 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     boxId = h['cashbox_id'] as int?;
     carrierId = h['freight_carrier_id'] as int?;
     equipId = h['freight_equipment_id'] as int?;
+    driverId = h['driver_id'] as int?;
+    if (driverId != null) {
+      driverTrips.text = '${h['driver_trips']}';
+      final r = h['driver_rate'] as int;
+      driverRate.text = r == 0 ? '' : f(r);
+      driverArea.text = (h['driver_area'] as String?) ?? '';
+      await _driverCard(driverId);
+      driverCur = (h['driver_currency'] as String?) ?? cardCurrency;
+    }
     alloc = (h['alloc_method'] as String?) ?? 'value';
     notes.text = copy ? '' : ((h['notes'] as String?) ?? '');
     if (!copy) {
@@ -826,8 +988,88 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
   /// A sale with no customer can only be cash: nothing typed means all of it.
   /// A purchase is left alone, so a forgotten supplier never empties the box.
   bool get _cashSale => isSale && !isReturn && contactId == null;
-  int get paidV =>
-      _cashSale && paid.text.trim().isEmpty ? total : moneyOf(paid);
+  int get paidV => (_cashSale || patternCash) && paid.text.trim().isEmpty
+      ? total
+      : moneyOf(paid);
+
+  Templates get _tpl =>
+      Templates.invoices(ref.read(servicesProvider).accounting);
+
+  Future<void> _useTemplate(Map<String, Object?> t) async {
+    bool has(List<Opt> list, Object? id) => list.any((o) => o.id == id);
+    final c = t['currency'] as String?;
+    if (c != null && c != cur && currencies.any((x) => x['code'] == c)) {
+      await _onCur(c);
+      // the user kept the old currency and what was typed in it
+      if (!mounted || cur != c) return;
+    }
+    final box = t['box'];
+    setState(() {
+      if (boxes.any((b) => b.id == box && b.extra == cur)) boxId = box as int;
+      if (has(contacts, t['contact'])) contactId = t['contact'] as int;
+      patternCash = t['cash'] == true;
+      if (widget.docType == 'sale') {
+        wholesale = t['wholesale'] == true;
+        transportMode = (t['transport'] as String?) ?? 'none';
+      } else {
+        freightMode = (t['freight'] as String?) ?? 'none';
+        if (has(equips, t['equip'])) equipId = t['equip'] as int;
+      }
+      final note = (t['desc'] as String?) ?? '';
+      if (note.isNotEmpty) notes.text = note;
+    });
+    _loadParty();
+    for (final l in lines) {
+      await _refreshPrice(l);
+    }
+    if (!mounted) return;
+    if (freightMode == 'own' && has(drivers, t['driver'])) {
+      await _onDriver(t['driver'] as int);
+    }
+    await _loadReceived();
+  }
+
+  Future<void> _saveTemplate() async {
+    final name = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dc) => AlertDialog(
+        title: const Text('نمط جديد'),
+        content: TF(name, 'اسم النمط', autofocus: true),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dc, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dc, true),
+            child: const Text('حفظ النمط'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await guard(context, () async {
+      await _tpl.save(name.text, {
+        'type': widget.docType,
+        'currency': cur,
+        'box': boxId,
+        'contact': contactId,
+        'cash': patternCash || (total > 0 && paidV == total),
+        'wholesale': wholesale,
+        'transport': transportMode,
+        'freight': freightMode,
+        'equip': equipId,
+        'driver': driverId,
+        'desc': notes.text.trim(),
+      });
+      final all = [
+        for (final t in await _tpl.list())
+          if (t['type'] == widget.docType) t,
+      ];
+      if (mounted) setState(() => templates = all);
+    }, ok: 'تم حفظ النمط');
+  }
 
   InvoiceInput _input({bool post = true}) {
     // a mistyped value stops the save; it never silently drops a line
@@ -895,6 +1137,11 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
           ? moneyOf(freightPaid)
           : 0,
       freightEquipmentId: equipId,
+      driverId: freightMode == 'own' ? driverId : null,
+      driverTrips: int.tryParse(driverTrips.text.trim()) ?? 0,
+      driverRate: moneyOf(driverRate),
+      driverArea: driverArea.text,
+      driverCurrency: driverCur,
       trips: freightMode == 'own'
           ? [for (final t in tripIds) TripAllocation(t, tripQty[t])]
           : const [],
@@ -940,7 +1187,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
   Future<void> _new() async {
     if (!await mayLeave() || !mounted) return;
     final nav = Navigator.of(context, rootNavigator: true);
-    final ctx = nav.context;
+    final ctx = Windows.i.stable(nav.context);
     nav.pop(true);
     await showInvoiceDialog(ctx, widget.docType);
   }
@@ -993,7 +1240,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     markClean();
     if (again) {
       final nav = Navigator.of(context, rootNavigator: true);
-      final ctx = nav.context;
+      final ctx = Windows.i.stable(nav.context);
       final day = date.text.trim();
       nav.pop(true);
       if (ctx.mounted) {
@@ -1021,7 +1268,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     }
     // show the saved document, where it can only be printed again
     final nav = Navigator.of(context, rootNavigator: true);
-    final ctx = nav.context;
+    final ctx = Windows.i.stable(nav.context);
     final w = ref;
     toast(
       context,
@@ -1151,6 +1398,10 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     }
     tripIds = qtys.keys.toList();
     tripQty = qtys;
+    if (tripIds.isNotEmpty) {
+      driverTrips.text =
+          '${trips.where((t) => qtys.containsKey(t['id'])).fold<int>(0, (a, t) => a + (t['trips_count'] as int))}';
+    }
     transport.text = Fx.fmt(total, Fx.mScale, trim: true).replaceAll(',', '');
     setState(() {});
     await _loadReceived();
@@ -1627,6 +1878,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
         },
         child: Dialog(
           insetPadding: const EdgeInsets.all(16),
+          shape: widget.editId != null ? editShape : null,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1280, maxHeight: 900),
             child: loading
@@ -1638,6 +1890,10 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (widget.editId != null) ...[
+                          const EditBanner(),
+                          gap(8),
+                        ],
                         Row(
                           children: [
                             Flexible(
@@ -1650,10 +1906,12 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                                       : '$titleType ${titleType.startsWith('فاتورة') ? 'جديدة' : 'جديد'}${original != null ? ' - على الفاتورة ${docNo(original!)}' : ''}',
                                 ),
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 19,
                                   fontWeight: FontWeight.w800,
-                                  color: C.primary,
+                                  color: widget.editId != null
+                                      ? C.danger
+                                      : C.primary,
                                 ),
                               ),
                             ),
@@ -1701,6 +1959,31 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                               ),
                           ],
                         ),
+                        if (widget.editId == null && templates.isNotEmpty) ...[
+                          gap(6),
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                for (final t in templates)
+                                  Padding(
+                                    padding: const EdgeInsetsDirectional.only(
+                                      end: 6,
+                                    ),
+                                    child: ActionChip(
+                                      label: Text('${t['name']}'),
+                                      onPressed: () => _useTemplate(t),
+                                    ),
+                                  ),
+                                if (patternCash)
+                                  const Text(
+                                    'نقدي: يُدفع كامل المبلغ',
+                                    style: TextStyle(color: C.accent),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
                         gap(10),
                         Row(
                           children: [
@@ -1863,14 +2146,90 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                                     label: 'الآلية',
                                     options: equips,
                                     value: equipId,
-                                    onChanged: (v) =>
-                                        setState(() => equipId = v as int?),
+                                    onChanged: (v) => _onTruck(v as int?),
                                   ),
                                 ),
                                 OutlinedButton(
                                   onPressed: _fillFromTrips,
                                   child: const Text('احتساب من النقلات'),
                                 ),
+                                SizedBox(
+                                  width: 180,
+                                  child: Picker(
+                                    label: 'السائق',
+                                    options: drivers,
+                                    value: driverId,
+                                    noResults:
+                                        'غير موجود: أضفه بزر «سائق جديد»',
+                                    onChanged: (o) => _onDriver(o?.id as int?),
+                                  ),
+                                ),
+                                TextButton.icon(
+                                  onPressed: _newDriver,
+                                  icon: const Icon(Icons.person_add_alt),
+                                  label: const Text('سائق جديد'),
+                                ),
+                                if (driverId != null) ...[
+                                  SizedBox(
+                                    width: 110,
+                                    child: TF(
+                                      driverTrips,
+                                      'عدد النقلات',
+                                      num: true,
+                                      onChanged: (_) => setState(() {}),
+                                    ),
+                                  ),
+                                  if (driverByTrip ||
+                                      driverRate.text.isNotEmpty) ...[
+                                    SizedBox(
+                                      width: 170,
+                                      child: TF(
+                                        driverArea,
+                                        'المنطقة',
+                                        onChanged: _onArea,
+                                      ),
+                                    ),
+                                    SizedBox(
+                                      width: 140,
+                                      child: TF(
+                                        driverRate,
+                                        'أجرة النقلة',
+                                        num: true,
+                                        onChanged: (_) => setState(() {}),
+                                      ),
+                                    ),
+                                    SizedBox(
+                                      width: 110,
+                                      child: DD(
+                                        label: 'عملة الأجرة',
+                                        options: [
+                                          for (final c in currencies)
+                                            Opt(
+                                              c['code'] as String,
+                                              '${c['code']}',
+                                            ),
+                                        ],
+                                        value: driverCur ?? cur,
+                                        onChanged: (v) => setState(
+                                          () => driverCur = v as String,
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      'للسائق: ${Fx.fmt((int.tryParse(driverTrips.text.trim()) ?? 0) * moneyOf(driverRate), Fx.mScale, trim: true)} ${driverCur ?? cur}',
+                                    ),
+                                    for (final a in areas)
+                                      ActionChip(
+                                        label: Text(
+                                          '${a['a']} · ${Fx.fmt(a['r'] as int, Fx.mScale, trim: true)} ${a['c']}',
+                                        ),
+                                        onPressed: () => _useArea(a),
+                                      ),
+                                  ] else
+                                    const Text(
+                                      'ليس أجره بالنقلة: تُعدّ نقلاته فقط',
+                                    ),
+                                ],
                               ],
                               if (freightMode == 'external') ...[
                                 SizedBox(
@@ -1982,6 +2341,12 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                                     ? null
                                     : () => _save(again: true),
                                 label: 'حفظ وجديد (Ctrl+Shift+S)',
+                              ),
+                            if (widget.editId == null && !isReturn)
+                              OutlinedButton.icon(
+                                onPressed: busy ? null : _saveTemplate,
+                                icon: const Icon(Icons.bookmark_add_outlined),
+                                label: const Text('حفظ كنمط'),
                               ),
                             // a posted document cannot go back to a draft
                             if (!widget.correct)

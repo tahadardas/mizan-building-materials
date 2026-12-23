@@ -558,6 +558,91 @@ class CustodyService {
     });
   }
 
+  /// Edits a movement in place: same kind, same number, new content. Goods
+  /// bought from a custody are not edited, their quantity lives in the stock.
+  Future<void> replace(
+    int id, {
+    required int employeeId,
+    int? cashboxId,
+    required int amount,
+    required String date,
+    int? expenseTypeId,
+    String? description,
+  }) async {
+    session().need('treasury:cancel');
+    final old = await db.q1('SELECT * FROM custody_txns WHERE id=?', [id]);
+    if (old == null || old['status'] != 'posted') {
+      throw AppException('الحركة غير قابلة للتعديل');
+    }
+    final kind = old['kind'] as String;
+    if (kind == 'expense' && old['expense_type_id'] == null) {
+      throw AppException('شراء المواد لا يُعدَّل: احذفه وسجّله من جديد');
+    }
+    await acc.editInPlace<void>(
+      table: 'custody_txns',
+      source: 'custody',
+      docType: 'custody',
+      id: id,
+      cancelOld: () => cancel(id, 'تعديل'),
+      create: () async {
+        switch (kind) {
+          case 'issue':
+            await issue(
+              employeeId: employeeId,
+              cashboxId: cashboxId!,
+              amount: amount,
+              date: date,
+              rate: old['rate'] as int,
+              description: description,
+            );
+          case 'return':
+            await returnCash(
+              employeeId: employeeId,
+              cashboxId: cashboxId!,
+              amount: amount,
+              date: date,
+              description: description,
+            );
+          case 'reimburse':
+            await reimburse(
+              employeeId: employeeId,
+              cashboxId: cashboxId!,
+              amount: amount,
+              date: date,
+              description: description,
+            );
+          default:
+            await settle(
+              employeeId: employeeId,
+              currency: old['currency_code'] as String,
+              date: date,
+              rate: old['rate'] as int,
+              expenses: [
+                CustodyExpense(
+                  amount: amount,
+                  expenseTypeId:
+                      expenseTypeId ?? old['expense_type_id'] as int?,
+                  equipmentId: old['equipment_id'] as int?,
+                  description: description,
+                ),
+              ],
+            );
+        }
+      },
+    );
+  }
+
+  /// Removes a custody movement; it goes to the bin.
+  Future<void> delete(int id) async {
+    session().need('treasury:cancel');
+    await acc.discard(
+      table: 'custody_txns',
+      source: 'custody',
+      id: id,
+      cancelOld: () => cancel(id, 'حذف'),
+    );
+  }
+
   Future<void> cancel(int id, String reason) async {
     session().need('treasury:cancel');
     await db.transaction(() async {

@@ -195,6 +195,7 @@ class AppDatabase extends _$AppDatabase {
   /// created once: renaming or stopping them later is the user's choice.
   Future<void> _ensureLevies() async {
     await _ensureLevyTypes();
+    await _ensureOutsideType();
     await _linkExpenseTypes();
   }
 
@@ -237,6 +238,38 @@ class AppDatabase extends _$AppDatabase {
     }
   }
 
+  /// Money paid for what an earlier management left behind: an expense type
+  /// whose account is equity, so it leaves the box and never touches profit.
+  Future<void> _ensureOutsideType() async {
+    const name = 'مصروف إدارة سابقة (خارج الأرباح)';
+    await customStatement(
+      "INSERT OR IGNORE INTO accounts(code,name,type,is_system) VALUES('3500','مصاريف إدارة سابقة (خارج الأرباح)','equity',1)",
+    );
+    var type = await customSelect(
+      "SELECT id FROM expense_types WHERE name='$name'",
+    ).getSingleOrNull();
+    if (type == null) {
+      await customStatement(
+        "INSERT INTO expense_types(name,category) VALUES('$name','general')",
+      );
+      type = await customSelect(
+        "SELECT id FROM expense_types WHERE name='$name'",
+      ).getSingle();
+    }
+    final row = await customSelect(
+      "SELECT svalue FROM app_settings WHERE skey='levy_types'",
+    ).getSingleOrNull();
+    final map = <String, Object?>{
+      if (row != null) ...jsonDecode(row.data['svalue'] as String) as Map,
+    };
+    if (map['${type.data['id']}'] == '3500') return;
+    map['${type.data['id']}'] = '3500';
+    await customStatement(
+      "INSERT OR REPLACE INTO app_settings(skey,svalue) VALUES('levy_types',?)",
+      [jsonEncode(map)],
+    );
+  }
+
   Future<void> _ensureLevyTypes() async {
     for (final e in const [
       ('5800', 'الضرائب والرسوم'),
@@ -272,10 +305,49 @@ class AppDatabase extends _$AppDatabase {
   /// (idempotent; runs on every open, never touches data).
   Future<void> _ensureColumns() async {
     await customStatement(
+      'CREATE TABLE IF NOT EXISTS equipment_assets (id INTEGER PRIMARY KEY AUTOINCREMENT, equipment_id INTEGER NOT NULL REFERENCES equipment(id), cost INTEGER NOT NULL, salvage INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months > 0), start TEXT NOT NULL, in_books INTEGER NOT NULL DEFAULT 1, active INTEGER NOT NULL DEFAULT 1)',
+    );
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS depreciation_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, asset_id INTEGER NOT NULL REFERENCES equipment_assets(id), month TEXT NOT NULL, date TEXT NOT NULL, amount INTEGER NOT NULL, UNIQUE(asset_id, month))',
+    );
+    await customStatement(
+      "CREATE TABLE IF NOT EXISTS cheques (id INTEGER PRIMARY KEY AUTOINCREMENT, incoming INTEGER NOT NULL, number TEXT NOT NULL DEFAULT '', bank TEXT NOT NULL DEFAULT '', date TEXT NOT NULL, due TEXT NOT NULL, currency_code TEXT NOT NULL REFERENCES currencies(code), amount INTEGER NOT NULL CHECK(amount > 0), rate INTEGER NOT NULL, contact_id INTEGER NOT NULL REFERENCES contacts(id), status TEXT NOT NULL DEFAULT 'pending', voucher_id INTEGER, settle_voucher_id INTEGER)",
+    );
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS attachments (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ref TEXT NOT NULL, name TEXT NOT NULL, data BLOB NOT NULL, size INTEGER NOT NULL, created_by INTEGER, created_at TEXT NOT NULL)',
+    );
+    // goods handed over against a sale
+    await customStatement(
+      "CREATE TABLE IF NOT EXISTS delivery_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, number INTEGER NOT NULL, fiscal_year INTEGER NOT NULL, date TEXT NOT NULL, invoice_year INTEGER NOT NULL, invoice_number INTEGER NOT NULL, receiver TEXT NOT NULL DEFAULT '', driver TEXT NOT NULL DEFAULT '', vehicle TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'posted', created_by INTEGER, created_at TEXT NOT NULL)",
+    );
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS delivery_lines (id INTEGER PRIMARY KEY AUTOINCREMENT, note_id INTEGER NOT NULL REFERENCES delivery_notes(id), product_id INTEGER NOT NULL REFERENCES products(id), qty_base INTEGER NOT NULL CHECK(qty_base > 0))',
+    );
+    await customStatement(
       "CREATE TABLE IF NOT EXISTS migration_exceptions (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ref TEXT, detail TEXT, created_at TEXT NOT NULL)",
     );
     const wanted = {
-      'contacts': [('currency_code', 'TEXT REFERENCES currencies(code)')],
+      'contacts': [
+        ('currency_code', 'TEXT REFERENCES currencies(code)'),
+        ('credit_limit', 'INTEGER'),
+        ('credit_days', 'INTEGER'),
+      ],
+      // daily, weekly, monthly or per trip; pay_system only knows the first two
+      'employees': [
+        ('pay_mode', 'TEXT'),
+        ('trip_rate', 'INTEGER NOT NULL DEFAULT 0'),
+      ],
+      // the worker who drove the center's truck for a purchase
+      'invoices': [
+        ('driver_id', 'INTEGER'),
+        ('driver_trips', 'INTEGER NOT NULL DEFAULT 0'),
+        ('driver_rate', 'INTEGER NOT NULL DEFAULT 0'),
+        // pay depends on where the load went, and may not be in the
+        // invoice's currency
+        ('driver_area', 'TEXT'),
+        ('driver_currency', 'TEXT'),
+        ('driver_fx', 'INTEGER'),
+      ],
       'equipment_trips': [
         ('stock_state', "TEXT NOT NULL DEFAULT 'none'"),
         ('request_key', 'TEXT'),
@@ -308,6 +380,9 @@ class AppDatabase extends _$AppDatabase {
         }
       }
     }
+    await customStatement(
+      'UPDATE employees SET pay_mode=pay_system WHERE pay_mode IS NULL',
+    );
   }
 
   /// V5: settlement identity per receipt item, GRNI (unbilled quarry
@@ -620,6 +695,7 @@ class AppDatabase extends _$AppDatabase {
     if (o is bool) return Variable.withInt(o ? 1 : 0);
     if (o is int) return Variable.withInt(o);
     if (o is String) return Variable.withString(o);
+    if (o is Uint8List) return Variable.withBlob(o);
     throw ArgumentError('Unsupported SQL arg ${o.runtimeType}');
   }
 

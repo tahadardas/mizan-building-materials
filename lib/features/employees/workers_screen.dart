@@ -1,3 +1,4 @@
+import '../reports/delete_doc.dart';
 import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -42,8 +43,9 @@ const _cfg = MasterConfig(
     Col('الاسم', 'name', flex: 2),
     Col('الوظيفة', 'job_title'),
     Col('الهاتف', 'phone'),
-    Col('النظام', 'pay_system', fmt: _sys),
+    Col('النظام', 'pay_mode', fmt: _sys),
     Col('الأجر', 'wage', type: CT.money, curKey: 'currency_code'),
+    Col('أجرة النقلة', 'trip_rate', type: CT.money, curKey: 'currency_code'),
     Col('العملة', 'currency_code'),
   ],
   fields: [
@@ -53,18 +55,30 @@ const _cfg = MasterConfig(
     FieldSpec('job_title', 'الوظيفة'),
     FieldSpec('hire_date', 'تاريخ المباشرة', type: FT.date),
     FieldSpec(
-      'pay_system',
+      'pay_mode',
       'نظام الأجر',
       type: FT.select,
-      options: [Opt('daily', 'يومي'), Opt('weekly', 'أسبوعي')],
+      options: [
+        Opt('daily', 'يومي'),
+        Opt('weekly', 'أسبوعي'),
+        Opt('monthly', 'راتب شهري ثابت'),
+        Opt('trip', 'بالنقلة (سائق تريلا)'),
+      ],
       required: true,
       def: 'daily',
     ),
     FieldSpec(
       'wage',
-      'قيمة الأجر (يومي/أسبوعي)',
+      'قيمة الأجر (يومي/أسبوعي/شهري)',
       type: FT.money,
       required: true,
+      def: 0,
+    ),
+    FieldSpec(
+      'trip_rate',
+      'أجرة النقلة (لمن أجره بالنقلة)',
+      type: FT.money,
+      def: 0,
     ),
     FieldSpec(
       'currency_code',
@@ -90,7 +104,12 @@ const _cfg = MasterConfig(
   ],
 );
 
-String _sys(DRow r) => r['pay_system'] == 'weekly' ? 'أسبوعي' : 'يومي';
+String _sys(DRow r) => switch (r['pay_mode'] ?? r['pay_system']) {
+  'weekly' => 'أسبوعي',
+  'monthly' => 'شهري ثابت',
+  'trip' => 'بالنقلة',
+  _ => 'يومي',
+};
 
 class _Payroll extends ConsumerStatefulWidget {
   const _Payroll();
@@ -110,6 +129,29 @@ class _PS extends ConsumerState<_Payroll> {
   DRow? e;
   int listStamp = 0;
   bool busy = false;
+  DRow? editing; // the posted sheet being changed
+
+  Future<void> _edit(DRow r) async {
+    String money(Object? v) =>
+        Fx.fmt((v as int?) ?? 0, Fx.mScale, trim: true).replaceAll(',', '');
+    emp = r['employee_id'] as int;
+    from.text = r['start_date'] as String;
+    to.text = r['end_date'] as String;
+    bonus.text = money(r['bonus']);
+    other.text = money(r['other_deduction']);
+    editing = r;
+    await _calc();
+    // what it took from the advances then, not what is left of them now
+    adv.text = money(r['advance_deducted']);
+    if (mounted) setState(() {});
+  }
+
+  void _stopEditing() => setState(() {
+    editing = null;
+    calc = null;
+    bonus.clear();
+    other.clear();
+  });
 
   @override
   void initState() {
@@ -159,21 +201,37 @@ class _PS extends ConsumerState<_Payroll> {
       final r = await sv.currency.latestRate(cur);
       if (r == null)
         throw AppException('أدخل سعر الصرف للعملة $cur من الإعدادات');
-      await sv.payroll.post(
-        emp!,
-        from.text,
-        to.text,
-        bonus: moneyOf(bonus),
-        otherDeduction: moneyOf(other),
-        advanceDeduct: moneyOf(adv),
-        rate: r,
-      );
-    }, ok: 'تم احتساب الأجور وترحيلها');
+      final old = editing;
+      if (old != null) {
+        await sv.payroll.replace(
+          old['id'] as int,
+          emp!,
+          from.text,
+          to.text,
+          bonus: moneyOf(bonus),
+          otherDeduction: moneyOf(other),
+          advanceDeduct: moneyOf(adv),
+          // the sheet keeps the rate it was posted at
+          rate: old['rate'] as int,
+        );
+      } else {
+        await sv.payroll.post(
+          emp!,
+          from.text,
+          to.text,
+          bonus: moneyOf(bonus),
+          otherDeduction: moneyOf(other),
+          advanceDeduct: moneyOf(adv),
+          rate: r,
+        );
+      }
+    }, ok: editing != null ? 'تم تعديل الكشف' : 'تم احتساب الأجور وترحيلها');
     if (!mounted) return;
     setState(() {
       busy = false;
       if (ok) {
         calc = null;
+        editing = null;
         listStamp++;
       }
     });
@@ -217,12 +275,15 @@ class _PS extends ConsumerState<_Payroll> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text(
-                      'احتساب أجور فترة',
+                    if (editing != null) ...[const EditBanner(), gap(8)],
+                    Text(
+                      editing == null
+                          ? 'احتساب أجور فترة'
+                          : 'تعديل كشف الأجور ${docNo(editing!)}',
                       style: TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 16,
-                        color: C.primary,
+                        color: editing == null ? C.primary : C.danger,
                       ),
                     ),
                     gap(),
@@ -314,8 +375,17 @@ class _PS extends ConsumerState<_Payroll> {
                         BusyButton(
                           busy: busy,
                           onPressed: busy ? null : _post,
-                          label: 'ترحيل كشف الأجور',
+                          label: editing == null
+                              ? 'ترحيل كشف الأجور'
+                              : 'حفظ تعديل الكشف',
                         ),
+                    ],
+                    if (editing != null) ...[
+                      gap(),
+                      OutlinedButton(
+                        onPressed: _stopEditing,
+                        child: const Text('إلغاء التعديل'),
+                      ),
                     ],
                     gap(),
                     if (emp != null &&
@@ -356,7 +426,7 @@ class _PS extends ConsumerState<_Payroll> {
           child: PagedBox(
             query: ref.read(servicesProvider).db.q,
             sql:
-                "SELECT p.*, e.name FROM payroll_entries p JOIN employees e ON e.id=p.employee_id ORDER BY p.id DESC",
+                "SELECT p.*, e.name FROM payroll_entries p JOIN employees e ON e.id=p.employee_id WHERE p.number>0 ORDER BY p.id DESC",
             stamp: listStamp,
             builder: (_, rows) => DataGrid(
               copyModule: 'employees',
@@ -392,6 +462,13 @@ class _PS extends ConsumerState<_Payroll> {
               ],
               rows: rows,
               menu: [
+                if (s.can('payroll.post') && s.can('payroll.cancel'))
+                  MenuAct(
+                    'تعديل',
+                    _edit,
+                    icon: Icons.edit_outlined,
+                    when: (r) => r['status'] == 'posted',
+                  ),
                 if (s.can('payroll.cancel'))
                   MenuAct(
                     'إلغاء الكشف',
@@ -417,6 +494,18 @@ class _PS extends ConsumerState<_Payroll> {
                     icon: Icons.block,
                     when: (r) => r['status'] == 'posted',
                   ),
+                if (s.can('payroll.cancel'))
+                  MenuAct('حذف', (r) async {
+                    if (await deleteDocument(
+                      context,
+                      ref,
+                      'payroll',
+                      r['id'] as int,
+                      docNo(r),
+                    )) {
+                      setState(() => listStamp++);
+                    }
+                  }, icon: Icons.delete_outline),
               ],
             ),
           ),

@@ -1,9 +1,12 @@
+import '../../core/widgets/doc_preview.dart';
+import '../../core/accounting/credit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/view_memory.dart';
 import '../../core/accounting/accounting_service.dart';
 import '../../core/accounting/aging.dart';
+import '../../core/accounting/receivables.dart';
 import '../../core/excavation.dart';
 import '../../core/fixed.dart';
 import '../../core/printing/export_service.dart';
@@ -62,9 +65,22 @@ class AccountsScreen extends ConsumerWidget {
         ),
         FieldSpec('is_customer', 'زبون', type: FT.bool_, def: 1),
         FieldSpec('is_supplier', 'مورد', type: FT.bool_, def: 0),
+        FieldSpec(
+          'credit_limit',
+          'سقف الدين بالعملة المحاسبية (0 = بلا سقف)',
+          type: FT.money,
+        ),
+        FieldSpec('credit_days', 'مهلة السداد بالأيام', type: FT.int_),
         FieldSpec('notes', 'ملاحظات', type: FT.multiline),
       ],
       extra: (ctx, reload) => [
+        MenuAct('كشف مطابقة رصيد', (r) async {
+          final doc = await ref
+              .read(servicesProvider)
+              .accounting
+              .balanceConfirmation(r['id'] as int, today());
+          if (ctx.mounted) await showDocPreview(ctx, doc);
+        }, icon: Icons.fact_check_outlined),
         MenuAct('كشف حساب', (r) {
           ref.read(statementTargetProvider.notifier).set(r['id'] as int);
           ref.read(navProvider.notifier).go(Sec.accounts, 1);
@@ -80,18 +96,12 @@ class AccountsScreen extends ConsumerWidget {
 
   Future<void> _opening(BuildContext ctx, WidgetRef ref, DRow r) async {
     final sv = ref.read(servicesProvider);
-    if (await sv.db.scalarInt(
-          "SELECT COUNT(*) FROM journal_entries WHERE source_type='opening_contact' AND source_id=?",
-          [r['id']],
-        ) >
-        0) {
-      toast(
-        ctx,
-        'الرصيد الافتتاحي مسجل مسبقاً ولا يُعدّل إلا بمستند تسوية',
-        error: true,
-      );
-      return;
-    }
+    // one already recorded is shown for editing, under its own date
+    final old = await sv.db.q1(
+      "SELECT date FROM journal_entries WHERE source_type='opening_contact' AND source_id=?",
+      [r['id']],
+    );
+    var remove = false;
     final curs = await sv.db.q('SELECT code FROM currencies WHERE active=1');
     final base = await sv.accounting.baseCurrency();
     final rec = {
@@ -108,6 +118,28 @@ class AccountsScreen extends ConsumerWidget {
       rates[c['code'] as String]!.text = rt == null
           ? ''
           : Fx.fmt(rt, Fx.rScale, trim: true).replaceAll(',', '');
+    }
+    if (old != null) {
+      String money(Object v) => v == 0
+          ? ''
+          : Fx.fmt(v as int, Fx.mScale, trim: true).replaceAll(',', '');
+      for (final o in await sv.db.q(
+        'SELECT * FROM contact_openings WHERE contact_id=?',
+        [r['id']],
+      )) {
+        rec[o['currency_code']]?.text = money(o['receivable']!);
+        pay[o['currency_code']]?.text = money(o['payable']!);
+      }
+      for (final l in await sv.db.q(
+        "SELECT l.currency_code c,l.rate FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE e.source_type='opening_contact' AND e.source_id=?",
+        [r['id']],
+      )) {
+        rates[l['c']]?.text = Fx.fmt(
+          l['rate'] as int,
+          Fx.rScale,
+          trim: true,
+        ).replaceAll(',', '');
+      }
     }
     if (!ctx.mounted) return;
     final ok = await showDialog<bool>(
@@ -152,6 +184,14 @@ class AccountsScreen extends ConsumerWidget {
           ),
         ),
         actions: [
+          if (old != null)
+            TextButton(
+              onPressed: () {
+                remove = true;
+                Navigator.pop(c, true);
+              },
+              child: const Text('حذف الرصيد الافتتاحي'),
+            ),
           TextButton(
             onPressed: () => Navigator.pop(c, false),
             child: const Text('إلغاء'),
@@ -173,8 +213,19 @@ class AccountsScreen extends ConsumerWidget {
         if (rate <= 0) throw AppException('أدخل سعر الصرف للعملة $cur');
         bal[cur] = (rate: rate, receivable: a, payable: b);
       }
-      await sv.treasury.openContact(r['id'] as int, bal, today());
-    }, ok: 'تم تسجيل الرصيد الافتتاحي');
+      await sv.db.transaction(() async {
+        if (old != null) {
+          await sv.treasury.removeOpening('opening_contact', r['id'] as int);
+        }
+        if (!remove) {
+          await sv.treasury.openContact(
+            r['id'] as int,
+            bal,
+            (old?['date'] as String?) ?? today(),
+          );
+        }
+      });
+    }, ok: remove ? 'تم حذف الرصيد الافتتاحي' : 'تم حفظ الرصيد الافتتاحي');
   }
 }
 
@@ -513,7 +564,10 @@ class _SV extends ConsumerState<StatementView> {
       if (side == 'd' && (r['d'] as int) == 0) continue;
       if (side == 'c' && (r['c'] as int) == 0) continue;
       final items = summary ? const <DRow>[] : r['items'] as List<DRow>;
-      final doc = '${_kinds['${r['kind']}'] ?? ''} ${r['docno']}'.trim();
+      final kind = '${r['kind']}';
+      final doc =
+          '${_kinds[kind] ?? (kind == 'other' ? '' : typeCode(kind))} ${r['docno']}'
+              .trim();
       final money = {'run': run.abs(), 'side': _sideOf(run)};
       final one = items.length == 1 && '${r['description']}'.isEmpty;
       out.add({
@@ -577,13 +631,13 @@ class _SV extends ConsumerState<StatementView> {
   }
 
   static const _kinds = {
-    'sale': 'فاتورة مبيعات',
-    'sale_return': 'مرتجع مبيعات',
-    'purchase': 'فاتورة مشتريات',
-    'purchase_return': 'مرتجع مشتريات',
-    'receipt': 'سند قبض',
-    'payment': 'سند دفع',
-    'rental': 'تأجير آلية',
+    'sale': 'فا-مب',
+    'sale_return': 'مر-مب',
+    'purchase': 'فا-مش',
+    'purchase_return': 'مر-مش',
+    'receipt': 'س-ق',
+    'payment': 'س-د',
+    'rental': 'تأ-آل',
     'other': 'حركة أخرى',
   };
 
@@ -911,25 +965,110 @@ class _SV extends ConsumerState<StatementView> {
   }
 }
 
-class _Receivables extends ConsumerWidget {
+class _Receivables extends ConsumerStatefulWidget {
   const _Receivables();
   @override
-  Widget build(BuildContext context, WidgetRef ref) => AsyncBox<List<DRow>>(
-    future: ref
-        .read(servicesProvider)
-        .db
-        .q(
-          "SELECT c.id,c.name,l.currency_code cur,COALESCE(SUM(CASE WHEN a.code='1200' THEN l.debit_orig-l.credit_orig END),0) recv,COALESCE(SUM(CASE WHEN a.code='2100' THEN l.credit_orig-l.debit_orig END),0) pay FROM journal_lines l JOIN accounts a ON a.id=l.account_id JOIN contacts c ON c.id=l.contact_id WHERE a.code IN ('1200','2100') GROUP BY c.id,l.currency_code HAVING recv<>0 OR pay<>0 ORDER BY c.name",
-        ),
-    builder: (_, rows) => DataGrid(
-      copyModule: 'contacts',
-      cols: const [
-        Col('الحساب', 'name', flex: 3),
-        Col('العملة', 'cur'),
-        Col('الديون لنا (ذمم مدينة)', 'recv', type: CT.money, curKey: 'cur'),
-        Col('الديون علينا (ذمم دائنة)', 'pay', type: CT.money, curKey: 'cur'),
-      ],
-      rows: rows,
+  ConsumerState<_Receivables> createState() => _ReceivablesState();
+}
+
+class _ReceivablesState extends ConsumerState<_Receivables> {
+  bool suppliers = false;
+
+  @override
+  Widget build(BuildContext context) {
+    ref.watch(tickProvider);
+    return AsyncBox<Dues>(
+      future: duesOf(ref.read(servicesProvider).db),
+      builder: (_, d) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              _card('لك بالسوق', d.ours, C.success),
+              _card('عليك للزبائن والموردين', d.theirs, C.danger),
+              if (d.wages.isNotEmpty)
+                _card('عليك أجور للعمال والسائقين', d.wages, C.danger),
+            ],
+          ),
+          gap(),
+          Wrap(
+            spacing: 12,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(value: false, label: Text('ذمم الزبائن')),
+                  ButtonSegment(value: true, label: Text('ذمم الموردين')),
+                ],
+                selected: {suppliers},
+                onSelectionChanged: (v) => setState(() => suppliers = v.first),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => guard(context, () async {
+                  final doc = await ref
+                      .read(servicesProvider)
+                      .accounting
+                      .overdue(today());
+                  if (context.mounted) await showDocPreview(context, doc);
+                }),
+                icon: const Icon(Icons.schedule),
+                label: const Text('المتأخرون'),
+              ),
+            ],
+          ),
+          gap(),
+          Expanded(
+            child: DataGrid(
+              key: ValueKey(suppliers),
+              copyModule: 'contacts',
+              cols: const [
+                Col('الحساب', 'name', flex: 3),
+                Col('الهاتف', 'phone', flex: 2),
+                Col('العملة', 'cur'),
+                Col('لنا عليه', 'ours', type: CT.money, curKey: 'cur'),
+                Col('له علينا', 'theirs', type: CT.money, curKey: 'cur'),
+              ],
+              rows: [
+                for (final x in suppliers ? d.suppliers : d.customers)
+                  <String, Object?>{
+                    'id': x.id,
+                    'name': x.name,
+                    'phone': x.phone,
+                    'cur': x.cur,
+                    'ours': x.ours,
+                    'theirs': x.theirs,
+                  },
+              ],
+              empty: suppliers ? 'لا ذمم مع الموردين' : 'لا ذمم مع الزبائن',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _card(String title, Map<String, int> sums, Color color) => Card(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(title, style: const TextStyle(color: C.muted)),
+          for (final e in sums.isEmpty ? [const MapEntry('', 0)] : sums.entries)
+            Text(
+              // amount then currency, as everywhere else
+              '\u2066${fmtMoney(e.value, e.key.isEmpty ? null : e.key)} ${e.key}\u2069',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: color,
+              ),
+            ),
+        ],
+      ),
     ),
   );
 }

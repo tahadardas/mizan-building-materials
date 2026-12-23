@@ -140,7 +140,7 @@ class AccountingService {
     final old = await db.q1('SELECT * FROM $table WHERE id=?', [id]);
     if (old == null) throw AppException('المستند غير موجود');
     // removing an entry rewrites its day: that day must still be open
-    await checkPeriodOpen(old['date'] as String);
+    await checkPeriodOpen((old['date'] ?? old['end_date']) as String);
     await cancelOld();
     await db.upd(
       'DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type=? AND source_id=?)',
@@ -503,6 +503,13 @@ class AccountingService {
     if (checkPeriod) await checkPeriodOpen(date);
     if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
       throw AppException('تاريخ غير صالح: $date');
+    }
+    if (checkPeriod &&
+        date.compareTo(DateTime.now().toIso8601String().substring(0, 10)) > 0 &&
+        await setting('allow_future_dates', '1') != '1') {
+      throw AppException(
+        'التسجيل بتاريخ لاحق لليوم ($date) ممنوع من «السياسات»',
+      );
     }
     final table = _sourceTables[sourceType];
     if (table != null &&

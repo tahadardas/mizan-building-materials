@@ -1,11 +1,22 @@
-// Deleting an invoice or a voucher from any screen: one question, one message.
+// Deleting a document from any screen: one question, one message.
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/widgets/common.dart';
 
-/// Asks, then deletes [kind] ('invoice' or 'voucher') number [label].
+const _names = {
+  'invoice': 'الفاتورة',
+  'voucher': 'السند',
+  'trip': 'النقلة',
+  'rental': 'مستند التأجير',
+  'equip_exp': 'مصروف الآلية',
+  'payroll': 'كشف الأجور',
+  'custody': 'حركة العهدة',
+  'stock_count': 'الجرد',
+};
+
+/// Asks, then deletes [kind] (a key of the names above) number [label].
 /// True when it was deleted.
 Future<bool> deleteDocument(
   BuildContext context,
@@ -14,7 +25,7 @@ Future<bool> deleteDocument(
   int id,
   String label,
 ) async {
-  final what = kind == 'voucher' ? 'السند' : 'الفاتورة';
+  final what = _names[kind]!;
   if (!await confirm(
     context,
     'حذف $what $label؟ سيُلغى أثره على الأرصدة والمخزون ويُنقل إلى سلة المحذوفات.',
@@ -26,7 +37,14 @@ Future<bool> deleteDocument(
   final sv = ref.read(servicesProvider);
   final ok = await guard(
     context,
-    () => kind == 'voucher' ? sv.treasury.delete(id) : sv.trading.delete(id),
+    () => switch (kind) {
+      'invoice' => sv.trading.delete(id),
+      'voucher' => sv.treasury.delete(id),
+      'payroll' => sv.payroll.delete(id),
+      'custody' => sv.custody.delete(id),
+      'stock_count' => sv.inventory.deleteCount(id),
+      _ => sv.equipment.deleteDoc(kind, id),
+    },
     ok: 'تم الحذف ونقله إلى سلة المحذوفات',
   );
   if (ok) ref.read(tickProvider.notifier).bump();

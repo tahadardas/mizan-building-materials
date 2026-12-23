@@ -1,5 +1,6 @@
 // Year-end statements built from the journal: income statement, balance sheet
 // and the annual tax return.
+import '../../core/accounting/internal_freight.dart';
 import '../../core/accounting/partner_service.dart';
 import '../../core/fixed.dart';
 import '../../core/services.dart';
@@ -27,10 +28,18 @@ class _Sheet {
 
 /// Revenue and expense accounts with their movement in the period, each as a
 /// positive amount on its natural side.
-Future<List<DRow>> _results(Services sv, String from, String to) => sv.db.q(
-  "SELECT a.code,a.name,a.type,SUM(CASE WHEN a.type='revenue' THEN l.credit_base-l.debit_base ELSE l.debit_base-l.credit_base END) v FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE a.type IN ('revenue','expense') AND e.date BETWEEN ? AND ? GROUP BY a.id HAVING v<>0 ORDER BY a.code",
-  [from, to],
-);
+Future<List<DRow>> _results(Services sv, String from, String to) async {
+  final rows = await sv.db.q(
+    "SELECT a.code,a.name,a.type,SUM(CASE WHEN a.type='revenue' THEN l.credit_base-l.debit_base ELSE l.debit_base-l.credit_base END) v FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE a.type IN ('revenue','expense') AND e.date BETWEEN ? AND ? GROUP BY a.id HAVING v<>0 ORDER BY a.code",
+    [from, to],
+  );
+  final held = await deferredFreight(sv.db, from, to);
+  return [
+    ...rows,
+    if (held != 0)
+      {'code': '4900', 'name': unrealizedLabel, 'type': 'revenue', 'v': -held},
+  ];
+}
 
 int _sum(Iterable<DRow> rows) =>
     rows.fold<int>(0, (a, r) => a + (r['v'] as int));
@@ -113,7 +122,9 @@ Future<RData> partnersReport(Services sv, RParams p) async {
     bought += r['doc_type'] == 'purchase' ? v : -v;
   }
   final period = [p.from, p.to];
-  final stock = await debit("a.code='1100' AND e.date<=?", [p.to]);
+  final stock =
+      await debit("a.code='1100' AND e.date<=?", [p.to]) -
+      await unrealizedFreight(sv.db, p.to);
   final advances = await debit(
     "a.code='1300' AND e.source_type='voucher' AND e.date BETWEEN ? AND ?",
     period,
@@ -123,6 +134,10 @@ Future<RData> partnersReport(Services sv, RParams p) async {
     period,
   );
   final loose = await debit("a.code='3200' AND e.date BETWEEN ? AND ?", period);
+  final former = await debit(
+    "a.code='3500' AND e.date BETWEEN ? AND ?",
+    period,
+  );
 
   final only = p.q.trim();
   final shown = [
@@ -208,6 +223,7 @@ Future<RData> partnersReport(Services sv, RParams p) async {
   line('دفعات للموردين (تسديد دين)', paid);
   line('سلف العمال (دين عليهم حتى تُحسم من أجورهم)', advances);
   line('مسحوبات غير منسوبة لشريك', loose);
+  line('مصاريف إدارة سابقة (خارج الأرباح)', former);
 
   return RData(
     [
@@ -255,8 +271,21 @@ Future<Balances> balancesAt(Services sv, String asOf) async {
     "SELECT COALESCE(SUM(CASE WHEN e.date<? THEN l.credit_base-l.debit_base ELSE 0 END),0) past,COALESCE(SUM(CASE WHEN e.date>=? THEN l.credit_base-l.debit_base ELSE 0 END),0) cur FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE a.type IN ('revenue','expense') AND e.date<=?",
     [year, year, asOf],
   );
-  add(out.equity, 'أرباح سنوات سابقة', profit!['past'] as int);
-  add(out.equity, 'ربح السنة الحالية', profit['cur'] as int);
+  // own-truck charges still in stock are neither profit nor stock value
+  final held = await unrealizedFreight(sv.db, asOf);
+  final heldBefore = held == 0
+      ? 0
+      : held - await deferredFreight(sv.db, year, asOf);
+  if (held != 0) {
+    final stock = await sv.db.q1("SELECT name FROM accounts WHERE code='1100'");
+    add(out.assets, '${stock!['name']}', -held);
+  }
+  add(out.equity, 'أرباح سنوات سابقة', (profit!['past'] as int) - heldBefore);
+  add(
+    out.equity,
+    'ربح السنة الحالية',
+    (profit['cur'] as int) - (held - heldBefore),
+  );
   return out;
 }
 

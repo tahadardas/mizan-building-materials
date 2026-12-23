@@ -9,11 +9,16 @@ import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/accounting/accounting_service.dart';
 import '../../core/accounting/treasury_service.dart';
+import '../../core/accounting/templates.dart';
 import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/busy.dart';
+import '../../core/widgets/doc_preview.dart';
+import '../../core/widgets/windows.dart';
 import '../../core/widgets/fields.dart';
 import '../reports/doc_opener.dart';
+import 'settlement_dialog.dart';
+import 'voucher_doc.dart';
 
 Future<bool?> showVoucherDialog(
   BuildContext c,
@@ -38,9 +43,21 @@ Future<bool?> showVoucherDialog(
     }
   }
   if (!c.mounted) return null;
-  return showDialog<bool>(
-    context: c,
-    barrierDismissible: false,
+  // a settlement is a voucher without a cashbox, with its own form
+  if (editId != null && type == 'adjustment') {
+    final sv = ProviderScope.containerOf(c).read(servicesProvider);
+    final v = await sv.db.q1('SELECT cashbox_id FROM vouchers WHERE id=?', [
+      editId,
+    ]);
+    if (!c.mounted) return null;
+    if (v != null && v['cashbox_id'] == null) {
+      return showSettlementDialog(c, editId: editId);
+    }
+  }
+  return Windows.i.open<bool>(
+    c,
+    title: editId != null ? 'تعديل ${typeLabel(type)}' : typeLabel(type),
+    key: editId == null ? null : 'voucher:$editId',
     builder: (_) => VoucherDialog(
       type,
       contactId: contactId,
@@ -107,6 +124,100 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
   String hint = '';
   bool prepay = false;
   String docLabel = '';
+  List<Map<String, Object?>> templates = [];
+  int stamp = 0; // rebuilds the fields after a template fills them
+
+  Templates get _tpl =>
+      Templates.vouchers(ref.read(servicesProvider).accounting);
+
+  void _useTemplate(Map<String, Object?> t) {
+    type = t['type'] as String;
+    // a box, person or account removed since then is simply left empty
+    final box = t['box'] as int?;
+    if (boxes.any((b) => b['id'] == box)) boxId = box;
+    final to = t['toBox'] as int?;
+    toBoxId = boxes.any((b) => b['id'] == to) ? to : null;
+    int? known(List<Opt> list, Object? id) =>
+        list.any((o) => o.id == id) ? id as int? : null;
+    contactId = known(contacts, t['contact']);
+    employeeId = known(employees, t['employee']);
+    expType = known(expTypes, t['expType']);
+    equipId = known(equips, t['equip']);
+    partner = partners.any((o) => o.id == t['partner'])
+        ? t['partner'] as String?
+        : null;
+    account = t['account'] as String?;
+    direction = (t['direction'] as int?) ?? 1;
+    debtCur = (t['debtCur'] as String?) ?? debtCur;
+    desc.text = (t['desc'] as String?) ?? '';
+    amount.text = (t['amount'] as String?) ?? '';
+    debtAmt.text = isDebt && debtCur == boxCur ? amount.text : '';
+    toAmount.text = type == 'transfer' ? amount.text : '';
+    setState(() => stamp++);
+    _boxChanged();
+  }
+
+  Future<void> _saveTemplate() async {
+    final name = TextEditingController(text: desc.text.trim());
+    var withAmount = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dc) => StatefulBuilder(
+        builder: (dc, setD) => AlertDialog(
+          title: const Text('نمط جديد'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TF(name, 'اسم النمط', autofocus: true),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('احفظ المبلغ أيضاً'),
+                value: withAmount,
+                onChanged: (v) => setD(() => withAmount = v == true),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dc, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dc, true),
+              child: const Text('حفظ النمط'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await guard(context, () async {
+      await _tpl.save(name.text, {
+        'type': type,
+        'box': boxId,
+        'toBox': toBoxId,
+        'contact': contactId,
+        'employee': employeeId,
+        'expType': expType,
+        'equip': equipId,
+        'partner': partner,
+        'account': account,
+        'direction': direction,
+        'debtCur': debtCur,
+        'desc': desc.text.trim(),
+        if (withAmount) 'amount': amount.text.trim(),
+      });
+      final all = await _tpl.list();
+      if (mounted) setState(() => templates = all);
+    }, ok: 'تم حفظ النمط');
+  }
+
+  Future<void> _removeTemplate(String name) async {
+    if (!await confirm(context, 'حذف النمط «$name»؟', yes: 'حذف')) return;
+    await _tpl.remove(name);
+    final all = await _tpl.list();
+    if (mounted) setState(() => templates = all);
+  }
 
   Future<void> _openId(int? n) async {
     if (n == null) {
@@ -115,7 +226,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
     }
     if (!await mayLeave() || !mounted) return;
     final nav = Navigator.of(context, rootNavigator: true);
-    final ctx = nav.context;
+    final ctx = Windows.i.stable(nav.context);
     final w = ref;
     final row = await ref.read(servicesProvider).db.q1(
       'SELECT voucher_type,status FROM vouchers WHERE id=?',
@@ -200,6 +311,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
       ))
         Opt('${a['code']}', '${a['code']}  ${a['name']}'),
     ];
+    templates = await _tpl.list();
     if (boxes.isNotEmpty) boxId = boxes.first['id'] as int;
     await _boxChanged();
     if (widget.editId != null) {
@@ -330,6 +442,10 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                 '${b['cur']}: مستحق ${fmtMoney(b['wages_due'] as int, b['cur'] as String)} / سلف ${fmtMoney(b['advances'] as int, b['cur'] as String)}',
           )
           .join('   |   ');
+      if (type == 'wage' && !await sv.accounting.strictLimits()) {
+        hint =
+            '$hint\nما يزيد عن المستحق يُسجَّل مصروف أجور ويدخل في حساب الربح.';
+      }
     }
     if (mounted) setState(() {});
   }
@@ -360,10 +476,23 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
     prepay,
   ].join('|');
 
-  Future<void> _save({bool again = false}) async {
+  Future<void> _print() async {
+    // the paper must say what is stored
+    if (isDirty) {
+      toast(context, 'احفظ التعديل قبل الطباعة', error: true);
+      return;
+    }
+    await guard(context, () async {
+      final doc = await voucherDoc(ref.read(servicesProvider), widget.editId!);
+      if (mounted) await showDocPreview(context, doc);
+    });
+  }
+
+  Future<void> _save({bool again = false, bool print = false}) async {
     if (busy) return;
     setState(() => busy = true);
     final sv = ref.read(servicesProvider);
+    int? saved;
     final ok = await guard(context, () async {
       if (boxId == null) throw AppException('حدد الصندوق');
       final r = boxCur == base ? Fx.rScale : rateOf(rate);
@@ -393,9 +522,9 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
         prepayment: isDebt && prepay,
       );
       if (widget.editId != null) {
-        await sv.treasury.replace(widget.editId!, input);
+        saved = await sv.treasury.replace(widget.editId!, input);
       } else {
-        await sv.treasury.create(input);
+        saved = await sv.treasury.create(input);
       }
     }, ok: widget.editId != null ? 'تم تعديل السند' : 'تم تسجيل السند');
     if (!mounted) return;
@@ -403,9 +532,14 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
     if (ok) {
       ref.read(tickProvider.notifier).bump();
       final nav = Navigator.of(context, rootNavigator: true);
-      final ctx = nav.context;
+      final ctx = Windows.i.stable(nav.context);
       final day = date.text.trim();
       nav.pop(true);
+      if (print && saved != null) {
+        final doc = await voucherDoc(sv, saved!);
+        if (ctx.mounted) await showDocPreview(ctx, doc);
+        return;
+      }
       if (again && ctx.mounted) {
         await showVoucherDialog(ctx, type, date: day);
       }
@@ -434,6 +568,8 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
             once(LogicalKeyboardKey.keyS, control: true, shift: true): () =>
                 _save(again: true),
           once(LogicalKeyboardKey.escape): closeWindow,
+          if (widget.editId != null)
+            once(LogicalKeyboardKey.keyP, control: true): _print,
           once(LogicalKeyboardKey.home, control: true): () async {
             if (!typingNow()) _openId(await docFirst(ref, 'voucher'));
           },
@@ -442,6 +578,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
           },
         },
         child: Dialog(
+          shape: widget.editId != null ? editShape : null,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 640, maxHeight: 680),
             child: loading
@@ -455,13 +592,10 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        DocNavBar(
-                          label: widget.editId == null ? 'جديد' : docLabel,
-                          onPrev: () => _goNeighbor(-1),
-                          onNext: () => _goNeighbor(1),
-                          onJump: _goNumber,
-                        ),
-                        gap(6),
+                        if (widget.editId != null) ...[
+                          const EditBanner(),
+                          gap(8),
+                        ],
                         Text(
                           '${widget.editId != null ? 'تعديل: ' : ''}${voucherTypes[type]!}',
                           style: const TextStyle(
@@ -470,11 +604,45 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                             color: C.primary,
                           ),
                         ),
+                        gap(6),
+                        DocNavBar(
+                          label: widget.editId == null ? 'جديد' : docLabel,
+                          onPrev: () => _goNeighbor(-1),
+                          onNext: () => _goNeighbor(1),
+                          onJump: _goNumber,
+                        ),
                         gap(12),
                         Flexible(
                           child: SingleChildScrollView(
                             child: Column(
+                              key: ValueKey(stamp),
                               children: [
+                                if (widget.editId == null &&
+                                    templates.any(
+                                      (t) => types.contains(t['type']),
+                                    )) ...[
+                                  Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: Wrap(
+                                      spacing: 6,
+                                      runSpacing: 6,
+                                      children: [
+                                        for (final t in templates)
+                                          if (types.contains(t['type']))
+                                            InputChip(
+                                              label: Text('${t['name']}'),
+                                              onPressed: () => _useTemplate(t),
+                                              onDeleted: () => _removeTemplate(
+                                                '${t['name']}',
+                                              ),
+                                              deleteButtonTooltipMessage:
+                                                  'حذف النمط',
+                                            ),
+                                      ],
+                                    ),
+                                  ),
+                                  gap(),
+                                ],
                                 Row(
                                   children: [
                                     Expanded(
@@ -769,12 +937,30 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                               icon: Icons.check,
                               label: 'حفظ (Ctrl+S)',
                             ),
+                            if (widget.editId != null)
+                              OutlinedButton.icon(
+                                onPressed: busy ? null : _print,
+                                icon: const Icon(Icons.print),
+                                label: const Text('طباعة (Ctrl+P)'),
+                              ),
                             if (widget.editId == null) ...[
+                              OutlinedButton.icon(
+                                onPressed: busy
+                                    ? null
+                                    : () => _save(print: true),
+                                icon: const Icon(Icons.print),
+                                label: const Text('حفظ وطباعة'),
+                              ),
                               OutlinedButton(
                                 onPressed: busy
                                     ? null
                                     : () => _save(again: true),
                                 child: const Text('حفظ وجديد (Ctrl+Shift+S)'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: busy ? null : _saveTemplate,
+                                icon: const Icon(Icons.bookmark_add_outlined),
+                                label: const Text('حفظ كنمط'),
                               ),
                             ],
                             OutlinedButton(

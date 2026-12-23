@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'common.dart';
 import 'fields.dart';
+import 'windows.dart';
 
 /// The one answer to "may the program close?". Every open window is asked
 /// before anything is shut down: with separate listeners the database was
@@ -19,12 +20,25 @@ class AppExit {
     _listen();
   }
 
+  /// Every open window agrees to be closed; newest first.
+  static Future<bool> askAll() async {
+    for (final ask in List.of(_windows.reversed)) {
+      if (!await ask()) return false;
+    }
+    return true;
+  }
+
+  /// For an editing window that is not an [Unsaved] state.
+  static void register(Future<bool> Function() ask) {
+    _listen();
+    _windows.add(ask);
+  }
+
+  static void unregister(Future<bool> Function() ask) => _windows.remove(ask);
+
   static void _listen() => _listener ??= AppLifecycleListener(
     onExitRequested: () async {
-      // newest window first
-      for (final ask in List.of(_windows.reversed)) {
-        if (!await ask()) return AppExitResponse.cancel;
-      }
+      if (!await askAll()) return AppExitResponse.cancel;
       await _closing?.call();
       return AppExitResponse.exit;
     },
@@ -69,6 +83,8 @@ mixin Unsaved<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     }
     // a name typed but not chosen is input too
     if (!isDirty && Picker.unresolved(context) == null) return true;
+    // a minimised window must be seen to be answered
+    Windows.i.reveal(context);
     return confirm(
       context,
       'توجد تعديلات غير محفوظة. هل تريد الإغلاق وتجاهلها؟',

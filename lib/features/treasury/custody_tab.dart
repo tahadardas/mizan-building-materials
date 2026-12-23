@@ -1,3 +1,5 @@
+import '../../core/fixed.dart';
+import '../reports/delete_doc.dart';
 import '../../core/widgets/min_height.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -57,7 +59,7 @@ class _CT extends ConsumerState<CustodyTab> {
       "FROM custody_txns t JOIN employees e ON e.id=t.employee_id WHERE t.status='posted' GROUP BY e.id,t.currency_code ORDER BY e.name",
     );
     final m = await db.q(
-      "SELECT t.*, e.name ename, x.name xname, c.name cbox FROM custody_txns t JOIN employees e ON e.id=t.employee_id LEFT JOIN expense_types x ON x.id=t.expense_type_id LEFT JOIN cashboxes c ON c.id=t.cashbox_id ${emp == null ? '' : 'WHERE t.employee_id=$emp'} ORDER BY t.date DESC,t.id DESC ${emp == null ? 'LIMIT ${shown + 1}' : ''}",
+      "SELECT t.*, e.name ename, x.name xname, c.name cbox FROM custody_txns t JOIN employees e ON e.id=t.employee_id LEFT JOIN expense_types x ON x.id=t.expense_type_id LEFT JOIN cashboxes c ON c.id=t.cashbox_id WHERE t.number>0 ${emp == null ? '' : 'AND t.employee_id=$emp'} ORDER BY t.date DESC,t.id DESC ${emp == null ? 'LIMIT ${shown + 1}' : ''}",
     );
     balances = b;
     more = emp == null && m.length > shown;
@@ -88,17 +90,40 @@ class _CT extends ConsumerState<CustodyTab> {
           .toList();
 
   /// Issue / return / reimburse share one small form.
-  Future<void> _simple(String kind, {int? preEmp}) async {
+  Future<void> _simple(String kind, {int? preEmp, DRow? row}) async {
     final sv = ref.read(servicesProvider);
     final emps = await _emps(), boxes = await _boxes();
     if (!mounted) return;
-    int? e = preEmp ?? emp, box = boxes.firstOrNull?.id as int?;
-    final amount = TextEditingController(),
-        date = TextEditingController(text: today()),
-        note = TextEditingController();
+    int? e = (row?['employee_id'] as int?) ?? preEmp ?? emp,
+        box = (row?['cashbox_id'] as int?) ?? boxes.firstOrNull?.id as int?;
+    int? type = row?['expense_type_id'] as int?;
+    final amount = TextEditingController(
+          text: row == null
+              ? ''
+              : Fx.fmt(
+                  row['amount'] as int,
+                  Fx.mScale,
+                  trim: true,
+                ).replaceAll(',', ''),
+        ),
+        date = TextEditingController(
+          text: (row?['date'] as String?) ?? today(),
+        ),
+        note = TextEditingController(
+          text: (row?['description'] as String?) ?? '',
+        );
+    final types = kind == 'expense'
+        ? [
+            for (final r in await sv.db.q(
+              'SELECT id,name FROM expense_types WHERE active=1 ORDER BY name',
+            ))
+              Opt(r['id']!, '${r['name']}'),
+          ]
+        : <Opt>[];
+    if (!mounted) return;
     final ok = await formDialog(
       context,
-      CustodyService.labels[kind]!,
+      '${row == null ? '' : 'تعديل: '}${CustodyService.labels[kind]!}',
       (set) => [
         Picker(
           label: 'الموظف',
@@ -107,16 +132,20 @@ class _CT extends ConsumerState<CustodyTab> {
           onChanged: (o) => set(() => e = o?.id as int?),
         ),
         gap(),
-        DD(
-          label: kind == 'issue'
-              ? 'من صندوق'
-              : kind == 'return'
-              ? 'إلى صندوق'
-              : 'من صندوق',
-          options: boxes,
-          value: box,
-          onChanged: (v) => set(() => box = v as int?),
-        ),
+        if (kind == 'expense')
+          DD(
+            label: 'نوع المصروف',
+            options: types,
+            value: type,
+            onChanged: (v) => set(() => type = v as int?),
+          )
+        else
+          DD(
+            label: kind == 'return' ? 'إلى صندوق' : 'من صندوق',
+            options: boxes,
+            value: box,
+            onChanged: (v) => set(() => box = v as int?),
+          ),
         gap(),
         TF(amount, 'المبلغ', num: true),
         gap(),
@@ -126,8 +155,22 @@ class _CT extends ConsumerState<CustodyTab> {
       ],
       () async {
         if (e == null) throw AppException('اختر الموظف');
-        if (box == null) throw AppException('اختر الصندوق');
+        if (kind != 'expense' && box == null) {
+          throw AppException('اختر الصندوق');
+        }
         final a = moneyOf(amount);
+        if (row != null) {
+          await sv.custody.replace(
+            row['id'] as int,
+            employeeId: e!,
+            cashboxId: box,
+            amount: a,
+            date: date.text,
+            expenseTypeId: type,
+            description: note.text.trim(),
+          );
+          return;
+        }
         switch (kind) {
           case 'issue':
             final cur = boxes.firstWhere((o) => o.id == box).extra as String;
@@ -671,6 +714,29 @@ class _CT extends ConsumerState<CustodyTab> {
                       icon: Icons.block,
                       when: (r) => r['status'] == 'posted',
                     ),
+                  if (s.can('treasury:cancel'))
+                    MenuAct(
+                      'تعديل',
+                      (r) => _simple(r['kind'] as String, row: r),
+                      icon: Icons.edit_outlined,
+                      // goods bought from the custody are deleted and redone
+                      when: (r) =>
+                          r['status'] == 'posted' &&
+                          (r['kind'] != 'expense' ||
+                              r['expense_type_id'] != null),
+                    ),
+                  if (s.can('treasury:cancel'))
+                    MenuAct('حذف', (r) async {
+                      if (await deleteDocument(
+                        context,
+                        ref,
+                        'custody',
+                        r['id'] as int,
+                        docNo(r),
+                      )) {
+                        reload();
+                      }
+                    }, icon: Icons.delete_outline),
                 ],
               ),
             ),

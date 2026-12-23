@@ -323,16 +323,47 @@ class TreasuryService {
           ]);
         case 'wage':
           if (v.employeeId == null) throw AppException('حدد العامل');
-          final carry = await acc.carry(
-            account: '2200',
-            employeeId: v.employeeId,
-            cur: cur,
-            amt: v.amount,
-            debitNormal: false,
-            what: 'أجر للعامل',
-            asOf: v.date,
-          );
+          // what is paid beyond the wages owed is earned by this payment: a
+          // wage expense, credited to the worker and settled at once
+          var excess = 0;
+          if (!await acc.strictLimits()) {
+            final owed = await db.scalarInt(
+              'SELECT COALESCE(SUM(l.credit_orig-l.debit_orig),0) FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE a.code=? AND l.employee_id=? AND l.currency_code=? AND e.date<=?',
+              ['2200', v.employeeId, cur, v.date],
+            );
+            excess = v.amount - (owed < 0 ? 0 : owed);
+            if (excess < 0) excess = 0;
+          }
+          final excessBase = Fx.mulDiv(cashBase, excess, v.amount);
+          var carry = excessBase;
+          if (v.amount > excess) {
+            carry += await acc.carry(
+              account: '2200',
+              employeeId: v.employeeId,
+              cur: cur,
+              amt: v.amount - excess,
+              debitNormal: false,
+              what: 'أجر للعامل',
+              asOf: v.date,
+            );
+          }
           lines.addAll([
+            if (excess > 0) ...[
+              JLine.dr(
+                '5200',
+                excess,
+                currency: cur,
+                baseOverride: excessBase,
+                employeeId: v.employeeId,
+              ),
+              JLine.cr(
+                '2200',
+                excess,
+                currency: cur,
+                baseOverride: excessBase,
+                employeeId: v.employeeId,
+              ),
+            ],
             JLine.dr(
               '2200',
               v.amount,
@@ -683,6 +714,58 @@ class TreasuryService {
   }
 
   // ---- opening balances ----
+  /// Takes back the opening balance of a cash box ('opening_cash') or a party
+  /// ('opening_contact'), so it can be entered again.
+  Future<void> removeOpening(String source, int id) async {
+    session().need(
+      source == 'opening_cash' ? 'treasury:cancel' : 'contacts:edit',
+    );
+    await db.transaction(() async {
+      final old = await db.q(
+        'SELECT date FROM journal_entries WHERE source_type=? AND source_id=?',
+        [source, id],
+      );
+      if (old.isEmpty) throw AppException('لا رصيد افتتاحي مسجل');
+      for (final e in old) {
+        await acc.checkPeriodOpen(e['date'] as String);
+      }
+      await db.upd(
+        'DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type=? AND source_id=?)',
+        [source, id],
+      );
+      await db.upd(
+        'DELETE FROM journal_entries WHERE source_type=? AND source_id=?',
+        [source, id],
+      );
+      if (source == 'opening_cash') {
+        await db.upd('UPDATE cashboxes SET opening_balance=0 WHERE id=?', [id]);
+      } else {
+        await db.upd('DELETE FROM contact_openings WHERE contact_id=?', [id]);
+      }
+      await acc.audit('delete', source, id);
+    });
+  }
+
+  /// Sets a cash box's opening balance, replacing the one it has; 0 removes it.
+  Future<void> setCashOpening(
+    int cashboxId,
+    int amount,
+    int rate,
+    String date,
+  ) async {
+    session().need('treasury:cancel');
+    await db.transaction(() async {
+      final has = await db.scalarInt(
+        "SELECT COUNT(*) FROM journal_entries WHERE source_type='opening_cash' AND source_id=?",
+        [cashboxId],
+      );
+      if (has > 0) await removeOpening('opening_cash', cashboxId);
+      await openCashbox(cashboxId, amount, rate, date);
+      // money already spent from the box must still be covered
+      await acc.assertCash([cashboxId]);
+    });
+  }
+
   Future<void> openCashbox(
     int cashboxId,
     int amount,

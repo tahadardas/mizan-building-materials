@@ -1,6 +1,7 @@
 // The Ministry of Finance return (نموذج 2/أ) filled from the books. The blank
 // workbook in assets/forms keeps its own layout and formulas; only input cells
 // are written here.
+import '../../core/accounting/internal_freight.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -190,6 +191,16 @@ Future<_Year> _read(Services sv, int year, int Function(int) conv) async {
     "SELECT COALESCE(SUM(l.credit_base-l.debit_base),0) v $join WHERE a.type IN ('revenue','expense') AND e.date<?",
     [from],
   );
+  // own-truck charges still in stock are neither income nor stock value
+  final before = conv(await unrealizedFreight(sv.db, '${year - 1}-12-31'));
+  final after = conv(await unrealizedFreight(sv.db, to));
+  if (before != 0 || after != 0) {
+    out.sales['4900'] = (out.sales['4900'] ?? 0) - (after - before);
+    out.openingStock -= before;
+    out.closingStock -= after;
+    out.balance['1100'] = (out.balance['1100'] ?? 0) - after;
+    out.pastProfit -= before;
+  }
   return out;
 }
 

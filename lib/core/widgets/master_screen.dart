@@ -185,6 +185,24 @@ class _S extends ConsumerState<MasterScreen> {
                       );
                       reload();
                     }, icon: Icons.toggle_on),
+                  if (s.can('${c.module}:edit'))
+                    MenuAct('حذف', (r) async {
+                      if (!await confirm(
+                        context,
+                        'حذف «${r['name'] ?? r[c.keyCol]}» نهائياً؟',
+                        yes: 'حذف',
+                      )) {
+                        return;
+                      }
+                      if (!context.mounted) return;
+                      if (await guard(
+                        context,
+                        () => sv.master.delete(c.table, c.module, r[c.keyCol]!),
+                        ok: 'تم الحذف',
+                      )) {
+                        reload();
+                      }
+                    }, icon: Icons.delete_outline),
                 ],
               ),
             ),

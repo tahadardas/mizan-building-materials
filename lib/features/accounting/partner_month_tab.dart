@@ -61,6 +61,24 @@ class _Month extends ConsumerState<PartnerMonthTab> {
     _load();
   }
 
+  Future<void> _unapprove() async {
+    if (!await confirm(
+      context,
+      'إلغاء توزيع شهر $month؟ تُسحب الحصص من حسابات الشركاء.',
+      yes: 'إلغاء التوزيع',
+    )) {
+      return;
+    }
+    if (!mounted) return;
+    if (await guard(
+      context,
+      () => ref.read(servicesProvider).partners.undistribute(month),
+      ok: 'تم إلغاء التوزيع',
+    )) {
+      _changed();
+    }
+  }
+
   Future<void> _approve() async {
     setState(() => busy = true);
     final ok = await guard(
@@ -246,6 +264,12 @@ class _Month extends ConsumerState<PartnerMonthTab> {
                   'profit_share:${month.replaceAll('-', '')}',
                 ),
                 child: const Text('عرض قيد التوزيع'),
+              ),
+            if (may && m.approved.isNotEmpty)
+              OutlinedButton.icon(
+                icon: const Icon(Icons.delete_outline, size: 20),
+                label: const Text('حذف التوزيع'),
+                onPressed: busy ? null : _unapprove,
               ),
           ],
         ),

@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/core/accounting/accounting_service.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/core/accounting/treasury_service.dart';
+import 'package:mizan/features/reports/report_defs.dart';
+import 'package:mizan/features/reports/statements.dart';
 import 'core_test.dart' hide main;
 
 const sypRate = 1000000; // 0.0001 USD
@@ -187,6 +189,66 @@ void main() {
     await sv.trading.correctPosted(a, sell('4', '2026-02-02'), 'تعديل');
     expect(await stock(sand), d('13'));
     expect(await bal('1200'), d('84'));
+    await sound();
+  });
+
+  test('a worker is paid with nothing owed: it is a wage expense', () async {
+    await db.ins(
+      "INSERT INTO employees(code,name,pay_system,wage,currency_code,workdays_per_week,hours_per_day) VALUES('W9','سائق','daily',0,'USD',6,80000)",
+    );
+    final w = await id("SELECT id FROM employees WHERE code='W9'");
+    VoucherInput v(String type, String amount) => VoucherInput(
+      type: type,
+      date: '2026-02-03',
+      cashboxId: usdBox,
+      amount: d(amount),
+      rate: r1,
+      employeeId: w,
+    );
+    // recorded first as an advance, then edited into a wage
+    final a = await sv.treasury.create(v('advance', '40'));
+    await sv.treasury.replace(a, v('wage', '40'));
+    expect(await bal('5200'), d('40'));
+    expect(await bal('2200'), 0);
+    expect(await bal('1300'), 0);
+    await sound();
+
+    await sv.accounting.setSetting('strict_limits', '1');
+    await expectLater(
+      sv.treasury.create(v('wage', '5')),
+      throwsA(predicate((e) => '$e'.contains('لا يوجد أجر'))),
+    );
+  });
+
+  test('an old management expense leaves the box, not the profit', () async {
+    final type = await id(
+      "SELECT id FROM expense_types WHERE name LIKE '%إدارة سابقة%'",
+    );
+    final box = await boxBal(usdBox);
+    await sv.treasury.create(
+      VoucherInput(
+        type: 'expense',
+        date: '2026-02-03',
+        cashboxId: usdBox,
+        amount: d('90'),
+        rate: r1,
+        expenseTypeId: type,
+      ),
+    );
+    expect(await boxBal(usdBox), box - d('90'));
+    expect(await bal('3500'), d('90'));
+    final s = await sv.partners.statement('2026-01-01', '2026-12-31');
+    expect(s.netProfit, 0);
+    final report = await partnersReport(
+      sv,
+      RParams(from: '2026-01-01', to: '2026-12-31'),
+    );
+    expect(
+      report.rows.firstWhere((r) => r.first.contains('إدارة سابقة'))[1],
+      '90.00',
+    );
+    final sheet = await balancesAt(sv, '2026-12-31');
+    expect(sheet.totalAssets, sheet.totalClaims);
     await sound();
   });
 }

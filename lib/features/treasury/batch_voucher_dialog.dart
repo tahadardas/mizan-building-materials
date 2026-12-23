@@ -11,10 +11,12 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/busy.dart';
 import '../../core/widgets/commands.dart';
 import '../../core/widgets/fields.dart';
+import '../../core/widgets/windows.dart';
 
-Future<bool?> showBatchVoucherDialog(BuildContext c) => showDialog<bool>(
-  context: c,
-  barrierDismissible: false,
+Future<bool?> showBatchVoucherDialog(BuildContext c) => Windows.i.open<bool>(
+  c,
+  title: 'سند مجمّع',
+  size: const Size(1000, 760),
   builder: (_) => const BatchVoucherDialog(),
 );
 

@@ -1,3 +1,8 @@
+import 'attachments.dart';
+import 'accounting/cheques.dart';
+import 'accounting/delivery.dart';
+import 'accounting/depreciation.dart';
+import 'accounting/settlement.dart';
 import 'dart:io';
 import 'accounting/accounting_service.dart';
 import 'permissions/document_access.dart';
@@ -75,6 +80,11 @@ class Services {
         needs: needs,
       );
     };
+    ExportService.letterhead = () async => (
+      name: await accounting.setting('center_name'),
+      phone: await accounting.setting('center_phone'),
+      address: await accounting.setting('center_address'),
+    );
     ExportService.authorizer = (d, action) async {
       final s = session;
       if (s == null) throw AppException('سجّل الدخول أولاً');
@@ -100,6 +110,11 @@ class Services {
   late final ProfitService profit;
   late final TradingService trading;
   late final PartnerService partners;
+  late final settlement = SettlementService(db, accounting);
+  late final delivery = DeliveryService(db, accounting);
+  late final attachments = Attachments(db, accounting);
+  late final cheques = ChequeService(db, accounting, treasury);
+  late final depreciation = DepreciationService(db, accounting);
   late final AccountService accounts;
   late final TreasuryService treasury;
   late final PayrollService payroll;

@@ -1,4 +1,5 @@
 import 'recycle_bin.dart';
+import '../reports/year_close.dart';
 import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +17,8 @@ import '../../core/widgets/grid.dart';
 import '../../core/widgets/master_screen.dart';
 import '../../core/widgets/tabs_page.dart';
 import 'audit_view.dart';
+import 'templates_tab.dart';
+import 'policies_tab.dart';
 import 'users_backup.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -27,8 +30,10 @@ class SettingsScreen extends ConsumerWidget {
       section: Sec.settings,
       tabs: [
         ('بيانات المركز', const _Center()),
+        ('السياسات', const PoliciesTab()),
         ('العملات وأسعار الصرف', const _Currencies()),
         ('الخدمات', MasterScreen(_svc)),
+        ('إدارة الأنماط', const TemplatesTab()),
         if (s.can('users:view')) ('المستخدمون والصلاحيات', const UsersTab()),
         if (s.can('backup:view')) ('النسخ الاحتياطي', const BackupTab()),
         ('الفترات وسلامة النظام', const _System()),
@@ -76,8 +81,7 @@ class _CS extends ConsumerState<_Center> {
   final name = TextEditingController(),
       phone = TextEditingController(),
       addr = TextEditingController();
-  bool loaded = false, negStock = false;
-  bool strict = false;
+  bool loaded = false;
 
   @override
   void initState() {
@@ -87,8 +91,6 @@ class _CS extends ConsumerState<_Center> {
       name.text = await a.setting('center_name');
       phone.text = await a.setting('center_phone');
       addr.text = await a.setting('center_address');
-      negStock = await a.setting('allow_negative_stock', '0') == '1';
-      strict = await a.strictLimits();
       if (mounted) setState(() => loaded = true);
     }();
   }
@@ -119,29 +121,6 @@ class _CS extends ConsumerState<_Center> {
                   gap(),
                   TF(addr, 'العنوان'),
                   gap(),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text(
-                      'السماح بالبيع بالسالب (بيع كمية أكبر من المتوفر)',
-                    ),
-                    subtitle: const Text(
-                      'عند التفعيل يُسعَّر الجزء غير المتوفر بآخر تكلفة معروفة للمادة، ويظهر رصيدها بالسالب حتى يصل شراء جديد. يُنصح بتركه مغلقاً إلا للضرورة.',
-                      style: TextStyle(color: C.muted, fontSize: 12),
-                    ),
-                    value: negStock,
-                    onChanged: (v) => setState(() => negStock = v),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('منع تجاوز رصيد الصندوق أو الدين'),
-                    subtitle: const Text(
-                      'مغلق: تُسجَّل الدفعة ولو لم يكفِ الصندوق (يظهر رصيده بالسالب)، ويُقبل سند أكبر من الدين. فعّله ليرفض البرنامج ذلك.',
-                      style: TextStyle(color: C.muted, fontSize: 12),
-                    ),
-                    value: strict,
-                    onChanged: (v) => setState(() => strict = v),
-                  ),
-                  gap(),
                   FilledButton(
                     onPressed: () => guard(context, () async {
                       sv.session.need('settings:edit');
@@ -157,32 +136,7 @@ class _CS extends ConsumerState<_Center> {
                         'center_address',
                         addr.text.trim(),
                       );
-                      final cur = await sv.accounting.setting(
-                        'allow_negative_stock',
-                        '0',
-                      );
-                      if (cur != (negStock ? '1' : '0'))
-                        sv.session.need('stock.negative');
-                      await sv.accounting.setSetting(
-                        'allow_negative_stock',
-                        negStock ? '1' : '0',
-                      );
-                      if (strict != await sv.accounting.strictLimits()) {
-                        sv.session.need('stock.negative');
-                        await sv.accounting.setSetting(
-                          'strict_limits',
-                          strict ? '1' : '0',
-                        );
-                      }
-                      await sv.accounting.audit(
-                        'update',
-                        'settings',
-                        'center',
-                        newData: {
-                          'allow_negative_stock': negStock,
-                          'strict_limits': strict,
-                        },
-                      );
+                      await sv.accounting.audit('update', 'settings', 'center');
                       ref
                           .read(centerNameProvider.notifier)
                           .set(name.text.trim());
@@ -256,6 +210,55 @@ class _CuS extends ConsumerState<_Currencies> {
     if (ok) setState(() => stamp++);
   }
 
+  Future<void> _editRate(DRow r) async {
+    final sv = ref.read(servicesProvider);
+    final base = await sv.accounting.baseCurrency();
+    final c = r['currency_code'] as String;
+    final v = TextEditingController(),
+        d = TextEditingController(text: r['date'] as String);
+    if (!mounted) return;
+    final ok = await formDialog(
+      context,
+      'تعديل سعر $c',
+      (_) => [
+        TF(
+          v,
+          CurrencyService.quoteLabel(c, base).replaceAll('؟', '').trim(),
+          num: true,
+          autofocus: true,
+        ),
+        DateF(d, 'التاريخ'),
+      ],
+      () async {
+        sv.session.need('settings:edit');
+        await sv.currency.updateRate(
+          r['id'] as int,
+          CurrencyService.rateFromQuote(c, base, Fx.parse(v.text, Fx.mScale)),
+          d.text,
+        );
+      },
+    );
+    if (ok) setState(() => stamp++);
+  }
+
+  Future<void> _deleteRate(DRow r) async {
+    if (!await confirm(
+      context,
+      'حذف سعر ${r['currency_code']} بتاريخ ${r['date']}؟',
+      yes: 'حذف',
+    )) {
+      return;
+    }
+    if (!mounted) return;
+    final sv = ref.read(servicesProvider);
+    if (await guard(context, () async {
+      sv.session.need('settings:edit');
+      await sv.currency.deleteRate(r['id'] as int);
+    }, ok: 'تم الحذف')) {
+      setState(() => stamp++);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -305,6 +308,12 @@ class _CuS extends ConsumerState<_Currencies> {
                 sql: 'SELECT * FROM exchange_rates ORDER BY date DESC,id DESC',
                 stamp: stamp,
                 builder: (_, rows) => DataGrid(
+                  menu: [
+                    if (ref.read(sessionProvider)!.can('settings:edit')) ...[
+                      MenuAct('تعديل', _editRate, icon: Icons.edit_outlined),
+                      MenuAct('حذف', _deleteRate, icon: Icons.delete_outline),
+                    ],
+                  ],
                   copyModule: 'settings',
                   cols: [
                     const Col('التاريخ', 'date'),
@@ -498,6 +507,19 @@ class _SS extends ConsumerState<_System> {
                           }, ok: 'تم إغلاق الفترة');
                         },
                         child: const Text('إغلاق الفترة'),
+                      ),
+                      gap(),
+                      OutlinedButton(
+                        onPressed: () async {
+                          final year = int.tryParse(date.text.split('-').first);
+                          if (year == null) return;
+                          await closeYear(context, sv, year);
+                          final now = await sv.accounting.setting(
+                            'closed_through',
+                          );
+                          if (mounted) setState(() => closed = now);
+                        },
+                        child: const Text('إقفال السنة'),
                       ),
                     ],
                   ),

@@ -1,3 +1,7 @@
+import '../../core/widgets/attachments_dialog.dart';
+import 'cheques_tab.dart';
+import '../../core/widgets/form_dialog.dart';
+import '../../core/accounting/accounting_service.dart';
 import '../reports/delete_doc.dart';
 import '../../core/widgets/commands.dart';
 import 'package:flutter/material.dart';
@@ -16,7 +20,10 @@ import '../../core/widgets/tabs_page.dart';
 import 'custody_tab.dart';
 import '../reports/doc_opener.dart';
 import 'batch_voucher_dialog.dart';
+import 'settlement_dialog.dart';
 import 'voucher_dialog.dart';
+import 'voucher_doc.dart';
+import '../../core/widgets/doc_preview.dart';
 import '../accounting/entry_dialog.dart';
 
 class TreasuryScreen extends ConsumerWidget {
@@ -30,12 +37,59 @@ class TreasuryScreen extends ConsumerWidget {
       ('عُهد الموظفين', const CustodyTab()),
       ('إغلاق اليومية', const _Closing()),
       ('بطاقات الصناديق', MasterScreen(_boxCfg)),
+      ('الشيكات', const ChequesTab()),
     ],
   );
 }
 
+/// Sets, changes or (with an empty amount) removes a box's opening balance.
+Future<void> _boxOpening(BuildContext ctx, DRow r, VoidCallback reload) async {
+  final sv = ProviderScope.containerOf(ctx).read(servicesProvider);
+  final id = r['id'] as int;
+  final cur = r['currency_code'] as String;
+  final base = await sv.accounting.baseCurrency();
+  final old = await sv.db.q1(
+    "SELECT e.date,l.debit_orig a,l.rate FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id WHERE e.source_type='opening_cash' AND e.source_id=? AND l.debit_orig>0",
+    [id],
+  );
+  final latest = old?['rate'] as int? ?? await sv.currency.latestRate(cur);
+  String text(int v, int scale) =>
+      Fx.fmt(v, scale, trim: true).replaceAll(',', '');
+  final amount = TextEditingController(
+        text: old == null ? '' : text(old['a'] as int, Fx.mScale),
+      ),
+      rate = TextEditingController(
+        text: latest == null ? '' : text(latest, Fx.rScale),
+      ),
+      date = TextEditingController(text: (old?['date'] as String?) ?? today());
+  if (!ctx.mounted) return;
+  final ok = await formDialog(
+    ctx,
+    'رصيد افتتاحي: ${r['name']}',
+    (_) => [
+      TF(amount, 'المبلغ ($cur) — اتركه فارغاً للحذف', num: true),
+      if (cur != base) TF(rate, 'سعر الصرف', num: true),
+      DateF(date, 'التاريخ'),
+    ],
+    () async {
+      final a = amount.text.trim().isEmpty ? 0 : moneyOf(amount);
+      final x = cur == base ? Fx.rScale : rateOf(rate);
+      if (a > 0 && x <= 0) throw AppException('أدخل سعر الصرف');
+      await sv.treasury.setCashOpening(id, a, x, date.text);
+    },
+  );
+  if (ok) reload();
+}
+
 final _boxCfg = MasterConfig(
   title: 'صندوق',
+  extra: (ctx, reload) => [
+    MenuAct(
+      'الرصيد الافتتاحي',
+      (r) => _boxOpening(ctx, r, reload),
+      icon: Icons.account_balance_wallet_outlined,
+    ),
+  ],
   table: 'cashboxes',
   module: 'treasury',
   cols: const [
@@ -110,9 +164,13 @@ class _MS extends ConsumerState<_Movements> {
     return (boxes, out);
   }
 
-  void reload() => setState(() {
-    f = _load();
-  });
+  void reload() {
+    // a window may close after its list is gone
+    if (!mounted) return;
+    setState(() {
+      f = _load();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -170,6 +228,13 @@ class _MS extends ConsumerState<_Movements> {
                     ),
                   ),
                 ),
+            ],
+          ),
+          gap(),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
               if (s.allows('treasury.receipt') ||
                   s.allows('treasury.payment') ||
                   s.allows('treasury.expense')) ...[
@@ -199,6 +264,15 @@ class _MS extends ConsumerState<_Movements> {
                   icon: const Icon(Icons.table_rows_outlined),
                   label: const Text('سند مجمّع'),
                 ),
+                if (s.can('treasury.adjustment'))
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      await showSettlementDialog(context);
+                      reload();
+                    },
+                    icon: const Icon(Icons.balance),
+                    label: const Text('تسوية ذمة'),
+                  ),
                 OutlinedButton(
                   onPressed: () async {
                     await showVoucherDialog(context, 'expense');
@@ -228,7 +302,7 @@ class _MS extends ConsumerState<_Movements> {
                   'source_type',
                   fmt: (r) => r['source_type'] == null
                       ? ''
-                      : typeLabel(r['source_type'] as String),
+                      : typeCode(r['source_type'] as String),
                 ),
                 const Col('البيان', 'description', flex: 3),
                 const Col('وارد', 'din', type: CT.money, curKey: 'cur'),
@@ -352,11 +426,15 @@ class _VS extends ConsumerState<_Vouchers> {
     },
   );
 
-  void reload() => setState(() {
-    page = 0;
-    f = _load();
-    totals = _totals();
-  });
+  void reload() {
+    // a window may close after its list is gone
+    if (!mounted) return;
+    setState(() {
+      page = 0;
+      f = _load();
+      totals = _totals();
+    });
+  }
 
   void _go(int p) => setState(() {
     page = p;
@@ -425,7 +503,7 @@ class _VS extends ConsumerState<_Vouchers> {
                     'النوع',
                     'voucher_type',
                     flex: 2,
-                    fmt: (r) => typeLabel(r['voucher_type'] as String),
+                    fmt: (r) => typeCode(r['voucher_type'] as String),
                   ),
                   const Col('التاريخ', 'date'),
                   Col(
@@ -451,6 +529,26 @@ class _VS extends ConsumerState<_Vouchers> {
                   }
                 },
                 menu: [
+                  MenuAct('طباعة', (r) async {
+                    await guard(context, () async {
+                      final doc = await voucherDoc(
+                        ref.read(servicesProvider),
+                        r['id'] as int,
+                      );
+                      if (context.mounted) await showDocPreview(context, doc);
+                    });
+                  }, icon: Icons.print),
+                  MenuAct(
+                    'المرفقات',
+                    (r) => showAttachments(
+                      context,
+                      kind: 'voucher:${r['voucher_type']}',
+                      ref: '${r['fiscal_year']}-${r['number']}',
+                      title: 'السند ${r['fiscal_year']}-${r['number']}',
+                      canChange: s.can('treasury:edit'),
+                    ),
+                    icon: Icons.attach_file,
+                  ),
                   if (s.can('reports.financial'))
                     MenuAct(
                       'القيد المحاسبي',

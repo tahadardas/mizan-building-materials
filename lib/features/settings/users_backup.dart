@@ -187,6 +187,42 @@ class _US extends ConsumerState<UsersTab> {
                       }, ok: 'تم');
                       reload();
                     }, icon: Icons.toggle_on),
+                    MenuAct('تعديل الاسم', (r) async {
+                      final name = TextEditingController(
+                        text: '${r['full_name'] ?? ''}',
+                      );
+                      final sv = ref.read(servicesProvider);
+                      if (await formDialog(
+                        context,
+                        'تعديل الاسم',
+                        (_) => [TF(name, 'الاسم', autofocus: true)],
+                        () => sv.auth.renameUser(
+                          r['id'] as int,
+                          name.text,
+                          sv.session!,
+                        ),
+                      )) {
+                        reload();
+                      }
+                    }, icon: Icons.edit_outlined),
+                    MenuAct('حذف', (r) async {
+                      if (!await confirm(
+                        context,
+                        'حذف المستخدم «${r['username']}»؟',
+                        yes: 'حذف',
+                      )) {
+                        return;
+                      }
+                      if (!context.mounted) return;
+                      final sv = ref.read(servicesProvider);
+                      if (await guard(
+                        context,
+                        () => sv.auth.deleteUser(r['id'] as int, sv.session!),
+                        ok: 'تم الحذف',
+                      )) {
+                        reload();
+                      }
+                    }, icon: Icons.delete_outline),
                   ],
                 ),
               ),

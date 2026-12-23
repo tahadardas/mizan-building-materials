@@ -1,3 +1,5 @@
+import 'depreciation_tab.dart';
+import '../reports/delete_doc.dart';
 import '../../core/excavation.dart';
 import '../../core/fixed.dart';
 import '../../core/widgets/paged.dart';
@@ -27,7 +29,7 @@ class EquipmentScreen extends ConsumerWidget {
           title: 'نقلة جديدة',
           add: showTripDialog,
           sql:
-              "SELECT t.*, e.name ename, p.name pname, COALESCE(i.fiscal_year||'-'||i.number, s.fiscal_year||'-'||s.number,'') inv FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products p ON p.id=t.product_id LEFT JOIN invoices i ON i.id=t.purchase_invoice_id LEFT JOIN invoices s ON s.id=t.sale_invoice_id ORDER BY t.date DESC,t.id DESC",
+              "SELECT t.*, e.name ename, p.name pname, COALESCE(i.fiscal_year||'-'||i.number, s.fiscal_year||'-'||s.number,'') inv FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products p ON p.id=t.product_id LEFT JOIN invoices i ON i.id=t.purchase_invoice_id LEFT JOIN invoices s ON s.id=t.sale_invoice_id WHERE t.stock_state<>'cancelled' ORDER BY t.date DESC,t.id DESC",
           cols: [
             const Col('التاريخ', 'date'),
             const Col('الآلية', 'ename'),
@@ -175,6 +177,7 @@ class EquipmentScreen extends ConsumerWidget {
           ],
         ),
       ),
+      ('الإهلاك', const DepreciationTab()),
     ],
   );
 }
@@ -234,7 +237,10 @@ class _List extends ConsumerStatefulWidget {
 class _LS extends ConsumerState<_List> {
   int stamp = 0;
 
-  void reload() => setState(() => stamp++);
+  void reload() {
+    // a window may close after its list is gone
+    if (mounted) setState(() => stamp++);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -313,6 +319,31 @@ class _LS extends ConsumerState<_List> {
                     }
                   }, icon: Icons.delete_outline),
                 ],
+                if ((widget.key as ValueKey?)?.value == 'trips' &&
+                    s.can('equipment.trips'))
+                  MenuAct('حذف', (r) async {
+                    if (await deleteDocument(
+                      context,
+                      ref,
+                      'trip',
+                      r['id'] as int,
+                      '${r['ename']} ${r['date']}',
+                    )) {
+                      reload();
+                    }
+                  }, icon: Icons.delete_outline),
+                if (widget.cancelType != null && s.can('equipment:cancel'))
+                  MenuAct('حذف', (r) async {
+                    if (await deleteDocument(
+                      context,
+                      ref,
+                      widget.cancelType == 'rental' ? 'rental' : 'equip_exp',
+                      r['id'] as int,
+                      docNo(r),
+                    )) {
+                      reload();
+                    }
+                  }, icon: Icons.delete_outline),
                 if ((widget.key as ValueKey?)?.value == 'trips' &&
                     s.can('equipment.trips'))
                   MenuAct(

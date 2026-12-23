@@ -294,6 +294,51 @@ class AuthService {
     );
   }
 
+  Future<void> renameUser(int userId, String fullName, Session by) async {
+    by.require('users:edit');
+    if (fullName.trim().isEmpty) throw AppException('اكتب الاسم');
+    await db.upd('UPDATE users SET full_name=? WHERE id=?', [
+      fullName.trim(),
+      userId,
+    ]);
+    await _userAudit(by, 'update', userId);
+  }
+
+  /// Removes a user who never recorded anything; one who did is only stopped,
+  /// so documents keep the name of who wrote them.
+  Future<void> deleteUser(int userId, Session by) async {
+    by.require('users:edit');
+    if (by.userId == userId) throw AppException('لا يمكنك حذف حسابك الحالي');
+    await db.transaction(() async {
+      final u = await db.q1(
+        'SELECT u.active,r.name rname FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?',
+        [userId],
+      );
+      if (u == null) throw AppException('المستخدم غير موجود');
+      if (u['rname'] == 'المدير' &&
+          u['active'] == 1 &&
+          await _activeManagers(except: userId) == 0) {
+        throw AppException('لا يمكن حذف آخر مدير فعال');
+      }
+      final wrote = await db.scalarInt(
+        "SELECT COUNT(*) FROM audit_logs WHERE user_id=? AND act NOT IN ('login','logout','login_failed')",
+        [userId],
+      );
+      if (wrote > 0) {
+        throw AppException(
+          'لا يمكن حذفه لأنه سجّل عمليات باسمه. أوقفه من «إيقاف / تفعيل».',
+        );
+      }
+      await db.upd('DELETE FROM users WHERE id=?', [userId]);
+      await _userAudit(by, 'delete', userId);
+    });
+  }
+
+  Future<void> _userAudit(Session by, String act, int userId) => db.ins(
+    'INSERT INTO audit_logs(ts,user_id,act,entity,entity_id) VALUES(?,?,?,?,?)',
+    [DateTime.now().toIso8601String(), by.userId, act, 'user', '$userId'],
+  );
+
   /// A non-manager may only hand out roles whose permissions he already holds.
   Future<void> _assertGrantable(int roleId, Session by) async {
     final mgr = await db.q1("SELECT id FROM roles WHERE name='المدير'");

@@ -165,14 +165,17 @@ class InventoryService {
       );
     }
     if (type != 'reversal' && !backdating) {
+      // an undone movement and its reversal leave nothing behind them, so
+      // they hold no date
       final last = await db.q1(
-        'SELECT MAX(date) d FROM inventory_movements WHERE product_id=?',
+        "SELECT MAX(date) d FROM inventory_movements m WHERE product_id=? AND type<>'reversal' "
+        'AND NOT EXISTS(SELECT 1 FROM inventory_movements r WHERE r.reverses_id=m.id)',
         [productId],
       );
       final ld = last?['d'] as String?;
       if (ld != null && date.compareTo(ld) < 0) {
         throw AppException(
-          'لا يمكن تسجيل حركة بتاريخ $date لأن آخر حركة لهذه المادة بتاريخ $ld (يفسد المتوسط المرجح)',
+          'لا يمكن تسجيل حركة بتاريخ $date لأن آخر حركة لهذه المادة بتاريخ $ld (يفسد المتوسط المرجح). اختر تاريخ $ld أو بعده.',
         );
       }
     }
@@ -628,7 +631,7 @@ class InventoryService {
   ) async {
     acc.session().need('inventory:add');
     final ex = await db.scalarInt(
-      "SELECT COUNT(*) FROM inventory_movements WHERE product_id=? AND type='opening'",
+      "SELECT COUNT(*) FROM inventory_movements WHERE product_id=? AND type='opening' AND source_type='opening'",
       [productId],
     );
     if (ex > 0) throw AppException('الرصيد الافتتاحي مسجل مسبقاً لهذه المادة');
@@ -654,6 +657,60 @@ class InventoryService {
         ],
       );
     });
+  }
+
+  /// Takes the opening stock back so it can be entered again. Refused once
+  /// later sales were costed on it.
+  Future<void> deleteOpening(int productId) async {
+    acc.session().need('inventory:add');
+    await db.transaction(() async {
+      final m = await db.q1(
+        "SELECT * FROM inventory_movements WHERE product_id=? AND type='opening' AND source_type='opening'",
+        [productId],
+      );
+      if (m == null) throw AppException('لا رصيد افتتاحي لهذه المادة');
+      final date = m['date'] as String;
+      await acc.checkPeriodOpen(date);
+      await reverseSource('opening', productId, date);
+      await db.upd(
+        "DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type='opening_stock' AND source_id=?)",
+        [productId],
+      );
+      await db.upd(
+        "DELETE FROM journal_entries WHERE source_type='opening_stock' AND source_id=?",
+        [productId],
+      );
+      // the movement and its undoing stay as history, out of a new entry's way
+      await db.upd(
+        "UPDATE inventory_movements SET source_type='opening_deleted' WHERE source_type='opening' AND source_id=?",
+        [productId],
+      );
+      await acc.audit('delete', 'opening_stock', productId, oldData: m);
+    });
+  }
+
+  /// Removes a stock count and its differences; it goes to the bin.
+  Future<void> deleteCount(int id) async {
+    acc.session().need('inventory:add');
+    final c = await db.q1('SELECT date FROM stock_counts WHERE id=?', [id]);
+    if (c == null) throw AppException('الجرد غير موجود');
+    await acc.discard(
+      table: 'stock_counts',
+      source: 'stock_count',
+      id: id,
+      cancelOld: () async {
+        final covered = await db.scalarInt(
+          "SELECT COUNT(*) FROM negative_stock_settlements WHERE in_source_type='stock_count' AND in_source_id=?",
+          [id],
+        );
+        if (covered > 0) {
+          throw AppException(
+            'لا يمكن حذف الجرد: غطّى كميات مباعة بالسالب وسُوّيت تكلفتها. صحّحه بجرد جديد.',
+          );
+        }
+        await reverseSource('stock_count', id, c['date'] as String);
+      },
+    );
   }
 
   // ---- stock count (جرد) ----

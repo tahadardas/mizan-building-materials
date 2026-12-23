@@ -1,3 +1,4 @@
+import '../../core/tafqeet.dart';
 import '../../core/fixed.dart';
 import '../../core/printing/export_service.dart';
 import '../../core/services.dart';
@@ -22,6 +23,9 @@ Future<TableDoc> invoiceDoc(Services sv, int id) async {
     needs: {'$mod:view'},
     title: '${typeLabel(type)} رقم ${docNo(h)}',
     subtitle: center,
+    signatures: type.startsWith('purchase')
+        ? const ['المورد', 'المستلم', 'المحاسب']
+        : const ['المستلم', 'المحاسب', 'المدير'],
     info: [
       'التاريخ: ${h['date']}    العملة: $cur    الحالة: ${statusLabel(h['status'] as String)}',
       if (h['party'] != null)
@@ -43,6 +47,7 @@ Future<TableDoc> invoiceDoc(Services sv, int id) async {
         ],
     ],
     footer: [
+      amountWords(h['total'] as int, cur),
       'المجموع: ${m(h['subtotal'] as int)}    الخصم: ${m(h['discount'] as int)}${h['transport_mode'] == 'separate' ? '    أجرة النقل: ${m(h['transport_amount'] as int)}' : ''}',
       'الإجمالي: ${m(h['total'] as int)} $cur    المدفوع: ${m(h['paid'] as int)}    المتبقي: ${m(h['remaining'] as int)}',
       if (h['freight_mode'] == 'external')

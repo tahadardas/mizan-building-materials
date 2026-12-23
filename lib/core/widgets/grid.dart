@@ -273,12 +273,13 @@ class _DataGridState extends State<DataGrid> {
         ),
       ),
     ];
+    final area = Overlay.of(context).context.findRenderObject()! as RenderBox;
     showMenu<int>(
       context: context,
       // inside the window, whichever edge the click is near
       position: RelativeRect.fromRect(
-        pos & Size.zero,
-        Offset.zero & MediaQuery.sizeOf(context),
+        area.globalToLocal(pos) & Size.zero,
+        Offset.zero & area.size,
       ),
       items: items,
     ).then((v) {
@@ -400,7 +401,7 @@ class _DataGridState extends State<DataGrid> {
                   child: widget.rows.isEmpty
                       ? Center(
                           child: Text(
-                            widget.empty,
+                            bidi(widget.empty),
                             style: const TextStyle(color: C.muted),
                           ),
                         )

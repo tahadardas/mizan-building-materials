@@ -676,7 +676,7 @@ final reportDefs = <RDef>[
         row([
           '${r['date']}',
           name,
-          '${_mt('${r['type']}')} ${r['doc_no'] ?? ''}'.trim(),
+          '${_mt('${r['type']}')} ${docCode('${r['doc_no'] ?? ''}')}'.trim(),
           '${r['notes'] ?? ''}',
           unit,
           q > 0 ? _q(q) : '',
@@ -715,7 +715,7 @@ final reportDefs = <RDef>[
   }, filters: {'range', 'q'}),
   RDef('stock_counts', 'جرد المخزون', 'تجارية ومخزنية', (sv, p) async {
     final rows = await sv.db.q(
-      "SELECT c.date,c.fiscal_year||'-'||c.number no,pr.name,i.book_qty,i.actual_qty,i.diff_qty,i.diff_value,i.reason FROM stock_count_items i JOIN stock_counts c ON c.id=i.count_id JOIN products pr ON pr.id=i.product_id WHERE c.date BETWEEN ? AND ? AND pr.name LIKE ? ORDER BY c.date DESC,c.id DESC",
+      "SELECT c.date,c.fiscal_year||'-'||c.number no,pr.name,i.book_qty,i.actual_qty,i.diff_qty,i.diff_value,i.reason FROM stock_count_items i JOIN stock_counts c ON c.id=i.count_id JOIN products pr ON pr.id=i.product_id WHERE c.number>0 AND c.date BETWEEN ? AND ? AND pr.name LIKE ? ORDER BY c.date DESC,c.id DESC",
       [p.from, p.to, _like(p)],
     );
     return RData(
@@ -1327,6 +1327,14 @@ final reportDefs2 = <RDef>[
     needs: 'equipment:view',
   ),
   RDef(
+    'driver_trips',
+    'نقلات السائقين وحسابهم',
+    'تشغيلية',
+    _driverTrips,
+    needs: 'equipment:view',
+    filters: {'range', 'q'},
+  ),
+  RDef(
     'trips_tractor',
     'نقلات الجرار',
     'تشغيلية',
@@ -1491,6 +1499,84 @@ final reportDefs2 = <RDef>[
     filters: {'range', 'q'},
   ),
 ];
+
+/// Trips each driver brought on purchase invoices, what they earned in the
+/// period and what is still owed to them today.
+Future<RData> _driverTrips(Services sv, RParams p) async {
+  final rows = await sv.db.q(
+    "SELECT i.id,i.date,i.number,c.name sup,e.name en,d.id did,d.name dn,i.driver_trips n,i.driver_rate r,COALESCE(i.driver_currency,i.currency_code) cur,i.driver_area area FROM invoices i JOIN employees d ON d.id=i.driver_id LEFT JOIN contacts c ON c.id=i.contact_id LEFT JOIN equipment e ON e.id=i.freight_equipment_id WHERE i.status='posted' AND i.date BETWEEN ? AND ? AND d.name LIKE ? ORDER BY d.name,d.id,i.date,i.id",
+    [p.from, p.to, _like(p)],
+  );
+  final out = <List<String>>[];
+  final refs = <String?>[];
+  var k = 0;
+  while (k < rows.length) {
+    final driver = rows[k]['did'] as int;
+    final name = '${rows[k]['dn']}';
+    var trips = 0;
+    final pay = <String, int>{};
+    for (; k < rows.length && rows[k]['did'] == driver; k++) {
+      final r = rows[k];
+      final cur = r['cur'] as String;
+      final due = (r['n'] as int) * (r['r'] as int);
+      trips += r['n'] as int;
+      pay[cur] = (pay[cur] ?? 0) + due;
+      out.add([
+        name,
+        '${r['date']}',
+        '${r['number']}',
+        '${r['sup'] ?? ''}',
+        '${r['en'] ?? ''}',
+        '${r['area'] ?? ''}',
+        '${r['n']}',
+        _m(r['r'], cur),
+        _m(due, cur),
+        '',
+      ]);
+      refs.add('invoice:${r['id']}');
+    }
+    final owed = {
+      for (final b in await sv.db.q(
+        "SELECT l.currency_code cur,SUM(l.credit_orig-l.debit_orig) v FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.code='2200' AND l.employee_id=? GROUP BY l.currency_code",
+        [driver],
+      ))
+        b['cur'] as String: b['v'] as int,
+    };
+    for (final cur in {...pay.keys, ...owed.keys}) {
+      out.add([
+        'مجموع $name',
+        '',
+        '',
+        '',
+        '',
+        '',
+        cur == pay.keys.first ? '$trips' : '',
+        '',
+        _m(pay[cur] ?? 0, cur),
+        _m(owed[cur] ?? 0, cur),
+      ]);
+      refs.add(null);
+    }
+  }
+  return RData(
+    [
+      'السائق',
+      'التاريخ',
+      'الفاتورة',
+      'المورد',
+      'الآلية',
+      'المنطقة',
+      'النقلات',
+      'أجرة النقلة',
+      'المستحق',
+      'الباقي له الآن',
+    ],
+    out,
+    numeric: {6, 7, 8, 9},
+    refs: refs,
+    note: 'الباقي له الآن: رصيد أجوره غير المسددة. يُسدد بسند «تسديد أجور».',
+  );
+}
 
 Future<RData> _trips(Services sv, RParams p, String kind) async {
   final rows = await sv.db.q(

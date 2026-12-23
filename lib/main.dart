@@ -16,6 +16,7 @@ import 'core/database/app_database.dart';
 import 'core/services.dart';
 import 'core/widgets/busy.dart';
 import 'core/widgets/unsaved.dart';
+import 'core/widgets/windows.dart';
 
 /// Empty for the program's own window, null if an extra window cannot tell.
 /// The answer comes from the running engine: the command line, which anyone can
@@ -204,6 +205,7 @@ class _MizanAppState extends ConsumerState<MizanApp> {
   Widget _app(String title) => MaterialApp(
     title: title,
     navigatorKey: _nav,
+    navigatorObservers: [Windows.i.observer],
     debugShowCheckedModeBanner: false,
     theme: buildTheme(),
     locale: const Locale('ar'),
@@ -213,8 +215,10 @@ class _MizanAppState extends ConsumerState<MizanApp> {
       GlobalWidgetsLocalizations.delegate,
       GlobalCupertinoLocalizations.delegate,
     ],
-    builder: (c, child) =>
-        Directionality(textDirection: TextDirection.rtl, child: child!),
+    builder: (c, child) => Directionality(
+      textDirection: TextDirection.rtl,
+      child: WindowLayer(child: child!),
+    ),
     home: const RootGate(),
   );
 }

@@ -1,9 +1,11 @@
+import 'credit.dart';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import '../database/app_database.dart';
 import '../fixed.dart';
 import '../permissions/permissions.dart';
 import 'accounting_service.dart';
+import 'policies.dart';
 import 'equipment_service.dart';
 import 'inventory_service.dart';
 import 'goods_receipt_service.dart';
@@ -55,6 +57,11 @@ class InvoiceInput {
     this.freightCarrierId,
     this.freightPaid = 0,
     this.freightEquipmentId,
+    this.driverId,
+    this.driverTrips = 0,
+    this.driverRate = 0,
+    this.driverArea,
+    this.driverCurrency,
     this.allocMethod = 'value',
     this.originalInvoiceId,
     this.requestKey,
@@ -76,7 +83,14 @@ class InvoiceInput {
       cashboxId,
       freightCarrierId,
       freightEquipmentId,
-      originalInvoiceId;
+      originalInvoiceId,
+      driverId;
+
+  /// Driver of the center's truck: trips brought and pay per trip.
+  final int driverTrips, driverRate;
+
+  /// Where the load went, and the currency of the pay (the invoice's if null).
+  final String? driverArea, driverCurrency;
   final String? supplierRef, notes, requestKey;
   final int discount, transportAmount, paid, freightAmount, freightPaid;
   final String transportMode, freightMode, allocMethod;
@@ -109,6 +123,8 @@ class InvoiceInput {
             allocMethod,
             notes ?? '',
             originalInvoiceId,
+            if (driverId != null)
+              [driverId, driverTrips, driverRate, driverArea, driverCurrency],
             [
               for (final a in allocations..sort((x, y) => x.tripId - y.tripId))
                 [a.tripId, a.billingQty],
@@ -245,7 +261,7 @@ class TradingService {
       final newProducts = {for (final l in i.items) l.productId};
       final sale = h['doc_type'] == 'sale';
       if ((sale || h['doc_type'] == 'purchase') &&
-          await recost.needed(id, newProducts)) {
+          await recost.needed(id, newProducts, sale ? null : i.date)) {
         if (!sale) return _editRecosting(h, i, newProducts);
         // exact costing when the ledger allows it; a sale is never refused
         // for that alone, it then takes today's average cost
@@ -441,7 +457,7 @@ class TradingService {
       await db.upd("UPDATE invoices SET status='draft' WHERE id=?", [id]);
       // a move to another fiscal year gives the document a new number and id
       result = await updateDraft(id, i, post: true);
-    });
+    }, i.date);
     // money already spent from a box must still be covered at the end
     await acc.assertCash([?(old['cashbox_id'] as int?), ?i.cashboxId]);
     await acc.audit(
@@ -619,6 +635,10 @@ class TradingService {
       discount = lines.fold<int>(0, (a, l) => a + l.disc);
     } else {
       if (discount > sub) throw AppException('الخصم أكبر من الإجمالي');
+      final max = int.parse(await acc.policy(Policy.maxDiscount));
+      if (i.docType == 'sale' && discount * 100 > sub * max) {
+        throw AppException('الخصم أكبر من المسموح ($max%)');
+      }
       final al = shareOut(discount, [for (final l in lines) l.lt]);
       for (var k = 0; k < lines.length; k++) {
         final l = lines[k];
@@ -644,6 +664,11 @@ class TradingService {
     final total = totals.total, remaining = totals.remaining;
     if (i.paid > total) {
       throw AppException('المبلغ المدفوع أكبر من صافي الفاتورة');
+    }
+    if (i.docType == 'sale' &&
+        remaining > 0 &&
+        !await acc.allows(Policy.creditSales)) {
+      throw AppException('البيع الآجل ممنوع من «السياسات»: أدخل المبلغ كاملاً');
     }
     if (remaining > 0 &&
         i.contactId == null &&
@@ -676,11 +701,43 @@ class TradingService {
     if (i.freightPaid > i.freightAmount) {
       throw AppException('المدفوع للناقل أكبر من أجرة النقل');
     }
+    final driver = i.docType == 'purchase' && i.freightMode == 'own'
+        ? i.driverId
+        : null;
+    if (driver != null) {
+      if (i.driverTrips < 1) throw AppException('حدد عدد نقلات السائق');
+      if (i.driverRate < 0) throw AppException('لا يُسمح بقيم سالبة');
+      final e = await db.q1('SELECT id FROM employees WHERE id=?', [driver]);
+      if (e == null) throw AppException('السائق غير موجود');
+    }
+    // the pay's own rate to the accounting currency, fixed with the invoice
+    final payCur = driver == null ? null : i.driverCurrency ?? i.currency;
+    int? payFx;
+    if (payCur != null) {
+      if (payCur == i.currency) {
+        payFx = i.rate;
+      } else if (payCur == await acc.baseCurrency()) {
+        payFx = Fx.rScale;
+      } else {
+        payFx =
+            (await db.q1(
+                  'SELECT rate_to_base r FROM exchange_rates WHERE currency_code=? AND date<=? ORDER BY date DESC,id DESC LIMIT 1',
+                  [payCur, i.date],
+                ))?['r']
+                as int?;
+        if (payFx == null) {
+          throw AppException(
+            'لا يوجد سعر صرف لعملة $payCur بتاريخ الفاتورة. أدخله من الإعدادات أولاً',
+          );
+        }
+      }
+    }
+    final area = driver == null ? null : i.driverArea?.trim();
     final year = keep?.year ?? acc.fiscalYear(i.date);
     final no = keep?.no ?? await acc.nextNumber(i.docType, year);
     final id = await db.ins(
-      'INSERT INTO invoices(${keep != null ? 'id,' : ''}doc_type,number,fiscal_year,date,status,contact_id,currency_code,rate,supplier_ref,subtotal,discount,transport_mode,transport_amount,total,paid,remaining,cashbox_id,original_invoice_id,freight_mode,freight_amount,freight_carrier_id,freight_paid,freight_equipment_id,alloc_method,notes,request_key,request_hash,created_by,created_at) '
-      "VALUES(${keep != null ? '?,' : ''}?,?,?,?,'draft',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      'INSERT INTO invoices(${keep != null ? 'id,' : ''}doc_type,number,fiscal_year,date,status,contact_id,currency_code,rate,supplier_ref,subtotal,discount,transport_mode,transport_amount,total,paid,remaining,cashbox_id,original_invoice_id,freight_mode,freight_amount,freight_carrier_id,freight_paid,freight_equipment_id,driver_id,driver_trips,driver_rate,driver_area,driver_currency,driver_fx,alloc_method,notes,request_key,request_hash,created_by,created_at) '
+      "VALUES(${keep != null ? '?,' : ''}?,?,?,?,'draft',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       [
         if (keep != null) keep.id,
         i.docType,
@@ -705,6 +762,12 @@ class TradingService {
         i.freightCarrierId,
         i.freightPaid,
         i.freightEquipmentId,
+        driver,
+        driver == null ? 0 : i.driverTrips,
+        driver == null ? 0 : i.driverRate,
+        area == null || area.isEmpty ? null : area,
+        payCur,
+        payFx,
         i.allocMethod,
         i.notes,
         i.requestKey,
@@ -1038,6 +1101,25 @@ class TradingService {
         lines.add(JLine.cr('5600', -lossTotal, currency: base));
       }
     }
+    // the driver's pay is owed to him, settled later by a wage voucher
+    final driverPay = (h['driver_trips'] as int) * (h['driver_rate'] as int);
+    if (h['driver_id'] != null && driverPay > 0) {
+      final to = h['driver_area'] == null ? '' : ' إلى ${h['driver_area']}';
+      final memo = 'أجرة ${h['driver_trips']} نقلة$to - فاتورة مشتريات $no';
+      final payCur = (h['driver_currency'] as String?) ?? cur;
+      final payFx = (h['driver_fx'] as int?) ?? rate;
+      lines.addAll([
+        JLine.dr('5200', driverPay, currency: payCur, rate: payFx, memo: memo),
+        JLine.cr(
+          '2200',
+          driverPay,
+          currency: payCur,
+          rate: payFx,
+          employeeId: h['driver_id'] as int,
+          memo: memo,
+        ),
+      ]);
+    }
     await acc.post(
       date: date,
       sourceType: 'invoice',
@@ -1054,10 +1136,17 @@ class TradingService {
         date = h['date'] as String;
     final contact = h['contact_id'] as int?, cashbox = h['cashbox_id'] as int?;
     final base = await acc.baseCurrency();
+    if (contact != null) {
+      await acc.checkCreditLimit(
+        contact,
+        Fx.toBase(h['remaining'] as int, rate),
+      );
+    }
     var cogs = 0;
     final negOk =
         await acc.setting('allow_negative_stock', '0') == '1' &&
         session().allows('stock.sell_negative');
+    final belowCostOk = await acc.allows(Policy.belowCost);
     for (final it in items) {
       final qb = it['qty_base'] as int;
       int? uncQty, uncCost;
@@ -1088,6 +1177,19 @@ class TradingService {
           qty: uncQty!,
           cost: uncCost!,
           source: uncSrc,
+        );
+      }
+      if (!belowCostOk &&
+          cost >
+              Fx.toBase(
+                (it['line_total'] as int) - (it['alloc_discount'] as int),
+                rate,
+              )) {
+        final p = await db.q1('SELECT name FROM products WHERE id=?', [
+          it['product_id'],
+        ]);
+        throw AppException(
+          'سعر ${p?['name']} أقل من كلفته، والبيع تحت الكلفة ممنوع من «السياسات»',
         );
       }
       cogs += cost;

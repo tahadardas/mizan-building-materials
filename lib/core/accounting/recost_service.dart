@@ -19,8 +19,9 @@ class RecostService {
   /// True when stock moved after purchase [id] in a way that rests on it: an
   /// issue of one of its materials, or anything dated after it (posting it
   /// again would then be out of order).
-  Future<bool> needed(int id, Set<int> newProducts) async {
-    final (date, cuts) = await _cuts(id, newProducts);
+  /// [newDate] is the date the edit moves the purchase to, when it does.
+  Future<bool> needed(int id, Set<int> newProducts, [String? newDate]) async {
+    final (date, cuts) = await _cuts(id, newProducts, newDate);
     if (date == null) return false;
     for (final e in cuts.entries) {
       final n = await db.scalarInt(
@@ -38,22 +39,30 @@ class RecostService {
   /// [id]. A material the purchase already has is cut at its own movement; one
   /// being added is cut at the first movement dated after the purchase. Ids are
   /// only ordered within one material, hence one cut for each.
-  Future<(String?, Map<int, int>)> _cuts(int id, Set<int> newProducts) async {
+  Future<(String?, Map<int, int>)> _cuts(
+    int id,
+    Set<int> newProducts, [
+    String? newDate,
+  ]) async {
     final own = await db.q(
       'SELECT product_id p, MIN(id) first, MIN(date) d FROM inventory_movements '
       "WHERE source_type='invoice' AND source_id=? GROUP BY product_id",
       [id],
     );
     if (own.isEmpty) return (null, <int, int>{});
-    final date = own.first['d'] as String;
+    final was = own.first['d'] as String;
+    // moved to an earlier day, everything after that day rests on it too
+    final earlier = newDate != null && newDate.compareTo(was) < 0;
+    final date = earlier ? newDate : was;
     final cuts = {for (final r in own) r['p'] as int: r['first'] as int};
-    for (final p in newProducts.where((p) => !cuts.containsKey(p))) {
+    for (final p in {...newProducts, if (earlier) ...cuts.keys}) {
       final first = await db.scalarInt(
         'SELECT COALESCE(MIN(id),0) FROM inventory_movements WHERE product_id=? AND date>?',
         [p, date],
       );
       // nothing after it: the material is simply added
-      if (first > 0) cuts[p] = first;
+      final own = cuts[p];
+      if (first > 0 && (own == null || first < own)) cuts[p] = first;
     }
     return (date, cuts);
   }
@@ -64,9 +73,10 @@ class RecostService {
   Future<void> around(
     int id,
     Set<int> newProducts,
-    Future<void> Function() post,
-  ) async {
-    final (_, cuts) = await _cuts(id, newProducts);
+    Future<void> Function() post, [
+    String? newDate,
+  ]) async {
+    final (_, cuts) = await _cuts(id, newProducts, newDate);
     // the cuts are row ids read from this database
     final from = cuts.entries
         .map((e) => '(product_id=${e.key} AND id>=${e.value})')
@@ -119,7 +129,7 @@ class RecostService {
     for (final p in {...was.keys, ...now.keys}) {
       if (was[p] == now[p]) continue;
       final counted = await db.scalarInt(
-        'SELECT COUNT(*) FROM stock_count_items i JOIN stock_counts c ON c.id=i.count_id JOIN invoices v ON v.id=? WHERE i.product_id=? AND c.date>=v.date',
+        'SELECT COUNT(*) FROM stock_count_items i JOIN stock_counts c ON c.id=i.count_id JOIN invoices v ON v.id=? WHERE i.product_id=? AND c.number>0 AND c.date>=v.date',
         [id, p],
       );
       if (counted > 0) {
