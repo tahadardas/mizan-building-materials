@@ -836,6 +836,7 @@ class AccountingService {
     int? cashboxId,
     String? asOf,
     int? excessBase,
+    bool overpay = false,
   }) async {
     final col = cashboxId != null
         ? 'cashbox_id'
@@ -856,7 +857,7 @@ class AccountingService {
     final heldBase = sign * (r['b'] as int);
     // what exceeds the debt is carried at the value of the money itself
     // ([excessBase] is that value for the whole of [amt]) and stays as credit
-    if (excessBase != null && amt > held && !await strictLimits()) {
+    if (excessBase != null && amt > held && (overpay || !await strictLimits())) {
       if (held <= 0) return excessBase;
       return heldBase + Fx.mulDiv(excessBase, amt - held, amt);
     }

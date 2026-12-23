@@ -17,6 +17,7 @@ import '../../core/widgets/grid.dart';
 import '../../core/widgets/master_screen.dart';
 import '../../core/widgets/tabs_page.dart';
 import 'audit_view.dart';
+import 'maintenance_card.dart';
 import 'templates_tab.dart';
 import 'policies_tab.dart';
 import 'users_backup.dart';
@@ -36,7 +37,7 @@ class SettingsScreen extends ConsumerWidget {
         ('إدارة الأنماط', const TemplatesTab()),
         if (s.can('users:view')) ('المستخدمون والصلاحيات', const UsersTab()),
         if (s.can('backup:view')) ('النسخ الاحتياطي', const BackupTab()),
-        ('الفترات وسلامة النظام', const _System()),
+        ('الصيانة والفترات', const _System()),
         if (s.can('settings:view')) ('سجل التدقيق', const _Audit()),
         if (s.can('settings:view')) ('سلة المحذوفات', const RecycleBin()),
       ],
@@ -453,6 +454,8 @@ class _SS extends ConsumerState<_System> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          const MaintenanceCard(),
+          gap(),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),

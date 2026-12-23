@@ -213,7 +213,8 @@ void main() {
     expect(await bal('1300'), 0);
     await sound();
 
-    await sv.accounting.setSetting('strict_limits', '1');
+    // paying beyond the wages has its own rule
+    await sv.accounting.setSetting('wage_within_due', '1');
     await expectLater(
       sv.treasury.create(v('wage', '5')),
       throwsA(predicate((e) => '$e'.contains('لا يوجد أجر'))),

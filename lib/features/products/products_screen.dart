@@ -1,4 +1,5 @@
 import '../reports/delete_doc.dart';
+import '../../core/accounting/stock_outlook.dart';
 import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import '../../core/widgets/screen_keys.dart';
@@ -214,12 +215,13 @@ class _SB extends ConsumerState<StockBalances> {
     f = _load();
   }
 
-  Future<List<DRow>> _load() => ref
-      .read(servicesProvider)
-      .db
-      .q(
+  Future<List<DRow>> _load() async {
+    final db = ref.read(servicesProvider).db;
+    final rows = await db.q(
         "SELECT p.id,p.name,p.code,p.min_stock,u.name unit,COALESCE(b.qty,0) qty,COALESCE(b.value_base,0) value,CASE WHEN COALESCE(b.qty,0)>0 THEN b.value_base*10000/b.qty ELSE 0 END avg FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 ${lowOnly ? 'AND COALESCE(b.qty,0)<=p.min_stock' : ''} ORDER BY p.code",
-      );
+    );
+    return withSaleOutlook(db, rows);
+  }
 
   void reload() => setState(() {
     f = _load();
@@ -313,10 +315,9 @@ class _SB extends ConsumerState<StockBalances> {
           child: AsyncBox<List<DRow>>(
             future: f,
             builder: (_, rows) {
-              final total = rows.fold<int>(
-                0,
-                (a, r) => a + (r['value'] as int),
-              );
+              int sum(String k) =>
+                  rows.fold<int>(0, (a, r) => a + ((r[k] as int?) ?? 0));
+              final total = sum('value');
               return DataGrid(
                 copyModule: 'inventory',
                 cols: [
@@ -335,13 +336,22 @@ class _SB extends ConsumerState<StockBalances> {
                               : 'جيد'),
                   ),
                   if (s.canSeeCost)
-                    const Col('متوسط التكلفة', 'avg', type: CT.money),
+                    const Col('الكلفة مع النقل', 'avg', type: CT.money),
                   if (s.canSeeCost)
                     const Col('قيمة المخزون', 'value', type: CT.money),
+                  const Col('البيع الوسطي', 'sale_avg', type: CT.money),
+                  const Col('قيمته بالبيع', 'sale_value', type: CT.money),
+                  if (s.canSeeCost)
+                    const Col('ربح الموجود', 'profit', type: CT.money),
                 ],
                 rows: rows,
                 footer: s.canSeeCost
-                    ? {'name': 'الإجمالي', 'value': total}
+                    ? {
+                        'name': 'الإجمالي',
+                        'value': total,
+                        'sale_value': sum('sale_value'),
+                        'profit': sum('profit'),
+                      }
                     : null,
                 menu: [
                   if (s.can('inventory:add'))

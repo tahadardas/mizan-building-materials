@@ -11,6 +11,7 @@ class Policy {
   static const maxDiscount = 'max_discount_percent';
   static const creditLimit = 'enforce_credit_limit';
   static const deliverAll = 'deliver_every_sale';
+  static const wageCap = 'wage_within_due';
 
   static const defaults = {
     negativeStock: '0',
@@ -22,6 +23,8 @@ class Policy {
     // a ceiling is only there once someone writes one on a card
     creditLimit: '1',
     deliverAll: '0',
+    // a worker may be handed more than he has earned
+    wageCap: '0',
   };
 }
 

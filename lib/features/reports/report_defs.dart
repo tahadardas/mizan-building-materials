@@ -4,6 +4,7 @@ import '../../core/fixed.dart';
 import '../../core/services.dart';
 import '../../core/widgets/common.dart';
 import 'statements.dart';
+import 'weekly.dart';
 
 class RParams {
   RParams({
@@ -604,6 +605,14 @@ final reportDefs = <RDef>[
     (sv, p) => _agingReport(sv, p, false),
     needs: 'reports:view',
     filters: {'range', 'cur', 'q'},
+  ),
+  RDef(
+    'weekly',
+    'تقرير الأعمال الأسبوعي',
+    'مالية',
+    weeklyReport,
+    needs: 'reports.financial',
+    filters: {'range'},
   ),
   RDef('stock_balances', 'جرد المواد', 'تجارية ومخزنية', (sv, p) async {
     final rows = await sv.db.q(

@@ -445,7 +445,7 @@ class TradingService {
     final lines = await db.q('SELECT * FROM invoice_items WHERE invoice_id=?', [
       id,
     ]);
-    await recost.around(id, newProducts, () async {
+    Future<void> moveCosts() => recost.around(id, newProducts, () async {
       await db.upd(
         "DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type='invoice' AND source_id=?)",
         [id],
@@ -458,6 +458,24 @@ class TradingService {
       // a move to another fiscal year gives the document a new number and id
       result = await updateDraft(id, i, post: true);
     }, i.date);
+
+    // stock sold below zero around this purchase: the documents from here on
+    // are posted again instead of having their costs moved over
+    final negative =
+        old['doc_type'] == 'purchase' &&
+        await acc.setting('allow_negative_stock', '0') == '1';
+    if (old['doc_type'] == 'purchase' &&
+        await recost.restsOnNegative(id, newProducts, i.date)) {
+      result = await _editReposting(old, i, newProducts);
+    } else {
+      try {
+        await db.transaction(moveCosts);
+      } on AppException catch (e) {
+        // a smaller quantity may now leave a later sale below zero
+        if (!negative || !e.message.contains('لا تكفي')) rethrow;
+        result = await _editReposting(old, i, newProducts);
+      }
+    }
     // money already spent from a box must still be covered at the end
     await acc.assertCash([?(old['cashbox_id'] as int?), ?i.cashboxId]);
     await acc.audit(
@@ -467,6 +485,117 @@ class TradingService {
       oldData: {...old, 'items': lines},
     );
     return result;
+  }
+
+  bool _reposting = false;
+
+  /// Takes every document of the purchase's materials from its date on out of
+  /// the books and posts them again in date order with the new purchase among
+  /// them, so negative layers, their settlements, averages and costs of sales
+  /// come out as if it had been typed right. Quantities, prices, numbers and
+  /// money of the other documents stay as they are.
+  Future<int> _editReposting(
+    DRow old,
+    InvoiceInput i,
+    Set<int> newProducts,
+  ) async {
+    final id = old['id'] as int;
+    final plan = await recost.reposting(id, newProducts, i.date);
+    final result = await _runPlan(plan, i);
+    await recost.checkCounts(plan, result);
+    await recost.checkSound(plan.products);
+    return result;
+  }
+
+  /// Posts the documents of [plan] again in order; [edit] is the new content
+  /// of the purchase being edited. Returns that purchase's id.
+  Future<int> _runPlan(Reposting plan, [InvoiceInput? edit]) async {
+    var result = plan.edited ?? 0;
+    await recost.takeOut(plan);
+    _reposting = true;
+    inv.backdating = true;
+    try {
+      for (final step in plan.steps) {
+        if (step.source == 'invoice' && step.id == plan.edited) {
+          await db.upd("UPDATE invoices SET status='draft' WHERE id=?", [
+            step.id,
+          ]);
+          result = await updateDraft(step.id, edit!, post: true);
+        } else if (step.source == 'invoice') {
+          final was = (await db.q1(
+            'SELECT posted_at FROM invoices WHERE id=?',
+            [step.id],
+          ))!;
+          try {
+            await _post(step.id);
+          } on AppException catch (e) {
+            throw AppException(
+              'تعذّر إعادة ترحيل مستند (${step.label}).\n${e.message}',
+            );
+          }
+          await db.upd('UPDATE invoices SET posted_at=? WHERE id=?', [
+            was['posted_at'],
+            step.id,
+          ]);
+        } else if (step.source == 'stock_count') {
+          await recost.putBack(step);
+        } else {
+          for (final m in step.moves) {
+            if (step.source == 'custody') {
+              await goods.receive(
+                productId: m['product_id'] as int,
+                date: m['date'] as String,
+                type: m['type'] as String,
+                qtyBase: m['qty_base'] as int,
+                valueBase: m['value_base'] as int,
+                sourceType: step.source,
+                sourceId: step.id,
+                docNo: m['doc_no'] as String?,
+                notes: m['notes'] as String?,
+              );
+            } else {
+              await recost.putBackReceipt(m);
+            }
+          }
+        }
+      }
+    } finally {
+      _reposting = false;
+      inv.backdating = false;
+    }
+    return result;
+  }
+
+  /// Costs every movement of [products] again from the first one. Quantities
+  /// and everyone's balances must come out as they were; only costs may move.
+  /// Call inside a transaction.
+  Future<void> recostFromStart(Set<int> products) async {
+    final plan = await recost.reposting(null, products);
+    final marks = List.filled(plan.products.length, '?').join(',');
+    Future<String> untouched() async {
+      final qty = await db.q(
+        'SELECT product_id p, SUM(qty_base) q FROM inventory_movements WHERE product_id IN ($marks) GROUP BY product_id ORDER BY product_id',
+        [...plan.products],
+      );
+      // what people owe, what the boxes hold and what was sold
+      final money = await db.q(
+        'SELECT a.code, l.contact_id c, l.employee_id e, l.cashbox_id b, l.currency_code u, SUM(l.debit_orig-l.credit_orig) v '
+        'FROM journal_lines l JOIN accounts a ON a.id=l.account_id '
+        "WHERE (l.contact_id IS NOT NULL OR l.employee_id IS NOT NULL OR l.cashbox_id IS NOT NULL OR a.code IN ('4100','4200')) "
+        'GROUP BY a.code,l.contact_id,l.employee_id,l.cashbox_id,l.currency_code HAVING v<>0 '
+        'ORDER BY 1,2,3,4,5',
+      );
+      return '${[for (final r in qty) r.values.toList()]}${[for (final r in money) r.values.toList()]}';
+    }
+
+    final before = await untouched();
+    await _runPlan(plan);
+    await recost.checkSound(plan.products);
+    if (await untouched() != before) {
+      throw AppException(
+        'إعادة الاحتساب كانت ستغيّر كميات أو أرصدة، فلم تُطبَّق.',
+      );
+    }
   }
 
   Future<int> _insert(
@@ -1136,7 +1265,8 @@ class TradingService {
         date = h['date'] as String;
     final contact = h['contact_id'] as int?, cashbox = h['cashbox_id'] as int?;
     final base = await acc.baseCurrency();
-    if (contact != null) {
+    // a sale posted again for its cost was accepted when it was made
+    if (contact != null && !_reposting) {
       await acc.checkCreditLimit(
         contact,
         Fx.toBase(h['remaining'] as int, rate),
@@ -1144,9 +1274,10 @@ class TradingService {
     }
     var cogs = 0;
     final negOk =
+        _reposting ||
         await acc.setting('allow_negative_stock', '0') == '1' &&
-        session().allows('stock.sell_negative');
-    final belowCostOk = await acc.allows(Policy.belowCost);
+            session().allows('stock.sell_negative');
+    final belowCostOk = _reposting || await acc.allows(Policy.belowCost);
     for (final it in items) {
       final qb = it['qty_base'] as int;
       int? uncQty, uncCost;

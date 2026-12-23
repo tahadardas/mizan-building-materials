@@ -11,6 +11,7 @@ import 'widgets/grid.dart';
 import 'accounting/custody_service.dart';
 import 'accounting/equipment_service.dart';
 import 'accounting/goods_receipt_service.dart';
+import 'accounting/maintenance.dart';
 import 'accounting/inventory_service.dart';
 import 'accounting/integrity_service.dart';
 import 'accounting/profit_service.dart';
@@ -111,6 +112,14 @@ class Services {
   late final TradingService trading;
   late final PartnerService partners;
   late final settlement = SettlementService(db, accounting);
+  late final maintenance = MaintenanceService(
+    db,
+    accounting,
+    inventory,
+    trading,
+    integrity,
+    backup,
+  );
   late final delivery = DeliveryService(db, accounting);
   late final attachments = Attachments(db, accounting);
   late final cheques = ChequeService(db, accounting, treasury);

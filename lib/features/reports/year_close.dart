@@ -16,6 +16,7 @@ Future<TableDoc> yearDoc(Services sv, int year) async {
   final r = await incomeStatement(
     sv,
     RParams(from: '$year-01-01', to: '$year-12-31'),
+    expected: false,
   );
   final b = await balancesAt(sv, '$year-12-31');
   List<String> line(String name, [String value = '']) => [name, value];

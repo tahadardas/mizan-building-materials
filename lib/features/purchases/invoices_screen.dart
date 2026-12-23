@@ -247,6 +247,8 @@ class _S extends ConsumerState<InvoicesScreen> {
   Widget build(BuildContext context) {
     final s = ref.watch(sessionProvider)!;
     final isSale = widget.docType == 'sale';
+    // a save in another window shows here at once
+    ref.listen(tickProvider, (_, _) => reload());
     return ScreenKeys(
       search: searchFocus,
       onNew: s.can('$module:add')
@@ -260,6 +262,11 @@ class _S extends ConsumerState<InvoicesScreen> {
           pageTitle(
             isSale ? 'المبيعات' : 'المشتريات',
             actions: [
+              OutlinedButton.icon(
+                onPressed: reload,
+                icon: const Icon(Icons.refresh),
+                label: const Text('تحديث'),
+              ),
               if (isSale)
                 OutlinedButton.icon(
                   onPressed: () => guard(context, () async {

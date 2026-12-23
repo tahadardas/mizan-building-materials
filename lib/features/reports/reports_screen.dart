@@ -12,6 +12,7 @@ import '../../core/widgets/grid.dart';
 import 'doc_opener.dart';
 import 'official_form.dart';
 import 'report_defs.dart';
+import 'weekly.dart';
 import 'tax_dialog.dart';
 
 class ReportsScreen extends ConsumerStatefulWidget {
@@ -237,6 +238,12 @@ class _S extends ConsumerState<ReportsScreen> {
                       ),
                       onTap: () {
                         cur = r;
+                        // the partners' sheet opens on the working week
+                        if (r.id == 'weekly') {
+                          final week = workWeek(DateTime.now());
+                          from.text = week.from;
+                          to.text = week.to;
+                        }
                         data = null;
                         _shown = null;
                         setState(() {});

@@ -1,3 +1,4 @@
+import 'policies.dart';
 import '../database/app_database.dart';
 import '../fixed.dart';
 import '../permissions/permissions.dart';
@@ -323,13 +324,16 @@ class TreasuryService {
           ]);
         case 'wage':
           if (v.employeeId == null) throw AppException('حدد العامل');
-          // what is paid beyond the wages owed is earned by this payment: a
-          // wage expense, credited to the worker and settled at once
+          // What is paid beyond everything the worker has earned is earned by
+          // this payment: a wage expense, credited and settled at once. Wages
+          // dated after the voucher are already booked, so paying them early
+          // adds no expense.
+          final capped = await acc.allows(Policy.wageCap);
           var excess = 0;
-          if (!await acc.strictLimits()) {
+          if (!capped) {
             final owed = await db.scalarInt(
-              'SELECT COALESCE(SUM(l.credit_orig-l.debit_orig),0) FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE a.code=? AND l.employee_id=? AND l.currency_code=? AND e.date<=?',
-              ['2200', v.employeeId, cur, v.date],
+              'SELECT COALESCE(SUM(l.credit_orig-l.debit_orig),0) FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.code=? AND l.employee_id=? AND l.currency_code=?',
+              ['2200', v.employeeId, cur],
             );
             excess = v.amount - (owed < 0 ? 0 : owed);
             if (excess < 0) excess = 0;
@@ -337,15 +341,23 @@ class TreasuryService {
           final excessBase = Fx.mulDiv(cashBase, excess, v.amount);
           var carry = excessBase;
           if (v.amount > excess) {
-            carry += await acc.carry(
-              account: '2200',
-              employeeId: v.employeeId,
-              cur: cur,
-              amt: v.amount - excess,
-              debitNormal: false,
-              what: 'أجر للعامل',
-              asOf: v.date,
-            );
+            try {
+              carry += await acc.carry(
+                account: '2200',
+                employeeId: v.employeeId,
+                cur: cur,
+                amt: v.amount - excess,
+                debitNormal: false,
+                what: 'أجر للعامل',
+                asOf: v.date,
+                excessBase: capped ? null : cashBase - excessBase,
+                overpay: !capped,
+              );
+            } on AppException catch (e) {
+              throw AppException(
+                '${e.message}\nدفع أكثر من الأجر المستحق ممنوع من «السياسات».',
+              );
+            }
           }
           lines.addAll([
             if (excess > 0) ...[

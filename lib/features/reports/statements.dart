@@ -2,6 +2,7 @@
 // and the annual tax return.
 import '../../core/accounting/internal_freight.dart';
 import '../../core/accounting/partner_service.dart';
+import '../../core/accounting/stock_outlook.dart';
 import '../../core/fixed.dart';
 import '../../core/services.dart';
 import '../../core/widgets/common.dart';
@@ -44,7 +45,12 @@ Future<List<DRow>> _results(Services sv, String from, String to) async {
 int _sum(Iterable<DRow> rows) =>
     rows.fold<int>(0, (a, r) => a + (r['v'] as int));
 
-Future<RData> incomeStatement(Services sv, RParams p) async {
+/// [expected] adds what the stock on hand would earn, apart from the result.
+Future<RData> incomeStatement(
+  Services sv,
+  RParams p, {
+  bool expected = true,
+}) async {
   final base = await sv.accounting.baseCurrency();
   final rows = await _results(sv, p.from, p.to);
   final sales = rows.where((r) => r['code'] == '4100');
@@ -77,6 +83,16 @@ Future<RData> incomeStatement(Services sv, RParams p) async {
       sheet.total('مجموع المصاريف', _sum(spent));
     }
     sheet.total('صافي الربح (الخسارة)', net);
+  }
+  final stock = expected
+      ? await stockExpectation(sv.db, p.to)
+      : (cost: 0, profit: 0);
+  if (stock.cost != 0) {
+    sheet.title('للعلم: المخزون الموجود (ليس ربحاً محققاً)');
+    sheet.part('كلفة المخزون', stock.cost);
+    sheet.part('قيمته لو بيع بالسعر الوسطي', stock.cost + stock.profit);
+    sheet.part('الربح المتوقع منه', stock.profit);
+    sheet.total('صافي الربح لو بيع المخزون كله', net + stock.profit);
   }
   return RData(
     ['البيان', 'جزئي ($base)', 'كلي ($base)'],
@@ -214,6 +230,30 @@ Future<RData> partnersReport(Services sv, RParams p) async {
     );
     if (s.unallocated != 0) {
       line('ربح غير موزع (مجموع النسب أقل من 100%)', s.unallocated, set: true);
+    }
+  }
+
+  final expected = await stockExpectation(sv.db, p.to);
+  if (stock != 0) {
+    title('لو بيع المخزون الموجود بالسعر الوسطي (ليس ربحاً محققاً بعد)');
+    line('كلفة المخزون', expected.cost);
+    line('قيمته لو بيع', expected.cost + expected.profit);
+    int share(PartnerDue d) =>
+        Fx.mulDiv(expected.profit, d.partner.share, 100 * Fx.qScale);
+    split('الربح المتوقع منه', expected.profit, share);
+    if (s.partners.isNotEmpty) {
+      split(
+        'ربح كل شريك لو بيع المخزون',
+        all((d) => d.net) + expected.profit,
+        (d) => d.net + share(d),
+        set: true,
+      );
+    } else {
+      line(
+        'صافي الربح لو بيع المخزون كله',
+        s.netProfit + expected.profit,
+        set: true,
+      );
     }
   }
 

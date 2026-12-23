@@ -6,6 +6,9 @@ import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
+import '../../core/permissions/permissions.dart';
+import '../../core/widgets/doc_preview.dart';
+import '../reports/weekly.dart';
 import 'monthly_chart.dart';
 
 class DashboardScreen extends ConsumerWidget {
@@ -188,7 +191,32 @@ class DashboardScreen extends ConsumerWidget {
                 ),
                 gap(),
               ],
-              pageTitle('لوحة القيادة - ${today()}'),
+              pageTitle(
+                'لوحة القيادة - ${today()}',
+                actions: [
+                  if (ref
+                      .read(servicesProvider)
+                      .accounting
+                      .session()
+                      .allows('reports.financial'))
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.summarize_outlined),
+                      label: const Text('تقرير الأسبوع للشركاء'),
+                      onPressed: () => guard(context, () async {
+                        final week = workWeek(DateTime.now());
+                        final doc = await weeklyDoc(
+                          ref.read(servicesProvider),
+                          week.from,
+                          week.to,
+                          center: ref.read(centerNameProvider) ?? '',
+                        );
+                        if (context.mounted) {
+                          await showDocPreview(context, doc);
+                        }
+                      }),
+                    ),
+                ],
+              ),
               Row(
                 children: [
                   _tile(

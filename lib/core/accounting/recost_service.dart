@@ -2,6 +2,24 @@ import '../database/app_database.dart';
 import '../fixed.dart';
 import 'accounting_service.dart';
 import 'inventory_service.dart';
+import 'profit_service.dart';
+
+typedef RepostStep = ({
+  String source,
+  int id,
+  String date,
+  int order,
+  String label,
+  List<DRow> moves,
+});
+
+class Reposting {
+  Reposting(this.steps, this.products, this.quantities, this.edited);
+  final List<RepostStep> steps;
+  final Set<int> products;
+  final Map<int, int> quantities;
+  final int? edited;
+}
 
 /// Editing a purchase that later documents were costed on: the later stock
 /// movements are lifted, the purchase is posted again with its new content and
@@ -66,6 +84,323 @@ class RecostService {
     }
     return (date, cuts);
   }
+
+  /// True when a negative sale is among what rests on purchase [id].
+  Future<bool> restsOnNegative(
+    int id,
+    Set<int> newProducts, [
+    String? newDate,
+  ]) async {
+    final (_, cuts) = await _cuts(id, newProducts, newDate);
+    final products = {...cuts.keys, ...newProducts}.toList();
+    if (products.isEmpty) return false;
+    final marks = List.filled(products.length, '?').join(',');
+    return await db.scalarInt(
+          'SELECT (SELECT COUNT(*) FROM negative_stock_layers WHERE product_id IN ($marks) AND remaining_negative_qty>0)'
+          "+(SELECT COUNT(*) FROM negative_stock_settlements WHERE in_source_type='invoice' AND in_source_id=?)"
+          "+(SELECT COUNT(*) FROM cost_adjustments WHERE source_type='invoice' AND source_id=?)"
+          "+(SELECT COUNT(*) FROM inventory_movements WHERE product_id IN ($marks) AND date>=? AND cost_basis IN ('provisional_negative','manual_estimate','layer_cancel'))",
+          [...products, id, id, ...products, newDate ?? '9999'],
+        ) >
+        0;
+  }
+
+  /// What has to be posted again when purchase [id] changes: every live
+  /// document of its materials from the earlier of its two dates on, and of
+  /// the materials those documents touch, in the order they happened.
+  /// Without [id] it is every document of [newProducts] from the start.
+  Future<Reposting> reposting(
+    int? id,
+    Set<int> newProducts, [
+    String date = '',
+  ]) async {
+    var from = '';
+    if (id != null) {
+      final old = (await db.q1('SELECT date FROM invoices WHERE id=?', [id]))!;
+      final was = old['date'] as String;
+      from = date.compareTo(was) < 0 ? date : was;
+    }
+    // live movements: not a reversal and not undone by one
+    const live =
+        "type<>'reversal' AND NOT EXISTS(SELECT 1 FROM inventory_movements r WHERE r.reverses_id=m.id)";
+    final products = {
+      ...newProducts,
+      for (final r in await db.q(
+        "SELECT product_id p FROM inventory_movements WHERE source_type='invoice' AND source_id=?",
+        [id],
+      ))
+        r['p'] as int,
+    };
+    final docs = <(String, int), DRow>{};
+    while (true) {
+      final marks = List.filled(products.length, '?').join(',');
+      final rows = await db.q(
+        'SELECT source_type s, source_id i, product_id p, MIN(date) d, MIN(id) first, MAX(doc_no) n '
+        'FROM inventory_movements m WHERE product_id IN ($marks) AND $live '
+        "AND source_type<>'neg_settle' "
+        'AND (date>=? OR (source_type=\'invoice\' AND source_id=?)) '
+        'GROUP BY source_type,source_id,product_id',
+        [...products, from, id],
+      );
+      for (final r in rows) {
+        docs[(r['s'] as String, r['i'] as int)] = r;
+      }
+      final more = <int>{};
+      for (final k in docs.keys) {
+        for (final r in await db.q(
+          'SELECT DISTINCT product_id p FROM inventory_movements WHERE source_type=? AND source_id=?',
+          [k.$1, k.$2],
+        )) {
+          more.add(r['p'] as int);
+        }
+      }
+      if (products.containsAll(more)) break;
+      products.addAll(more);
+    }
+
+    Never refuse(String why) => throw AppException('لا يمكن تعديل المستند: $why');
+    if (await db.scalarInt(
+          'SELECT COUNT(*) FROM invoices WHERE original_invoice_id=?',
+          [id],
+        ) >
+        0) {
+      refuse('للفاتورة مرتجعات مسجلة عليها.');
+    }
+    final steps = <RepostStep>[];
+    for (final e in docs.entries) {
+      final (source, sid) = e.key;
+      // a return was priced with the cost the sale or purchase had then
+      if (id != null &&
+          source == 'invoice' &&
+          await db.scalarInt(
+                "SELECT COUNT(*) FROM invoices WHERE id=? AND doc_type LIKE '%return'",
+                [sid],
+              ) >
+              0) {
+        refuse(
+          'توجد بعده مرتجعات (${e.value['n']}). ألغِ المرتجع ثم عدّل الفاتورة وأعد إدخاله.',
+        );
+      }
+      if (!const [
+        'invoice',
+        'stock_count',
+        'opening',
+        'custody',
+      ].contains(source)) {
+        refuse('توجد بعده حركة من نوع لا يُعاد حساب تكلفته (${e.value['n'] ?? source}).');
+      }
+      if (source == 'invoice') {
+        final linked = await db.scalarInt(
+          'SELECT (SELECT COUNT(*) FROM receipt_billings WHERE invoice_id=?)'
+          '+(SELECT COUNT(*) FROM cost_reprices c JOIN inventory_movements m ON m.id=c.movement_id WHERE m.source_type=\'invoice\' AND m.source_id=?)',
+          [sid, sid],
+        );
+        if (linked > 0) {
+          refuse('توجد بعده فاتورة مرتبطة بنقلات مفوترة (${e.value['n']}).');
+        }
+      }
+      steps.add((
+        source: source,
+        id: sid,
+        date: sid == id && source == 'invoice' ? date : e.value['d'] as String,
+        order: e.value['first'] as int,
+        label: '${e.value['n'] ?? e.value['d']}',
+        moves: source == 'invoice'
+            ? const <DRow>[]
+            : await db.q(
+                'SELECT * FROM inventory_movements m WHERE source_type=? AND source_id=? AND $live ORDER BY id',
+                [source, sid],
+              ),
+      ));
+    }
+    steps.sort((a, b) {
+      final c = a.date.compareTo(b.date);
+      return c != 0 ? c : a.order.compareTo(b.order);
+    });
+    for (final s in steps) {
+      await acc.checkPeriodOpen(s.date);
+    }
+    return Reposting(
+      steps,
+      products,
+      id == null ? const {} : await _quantities(id),
+      id,
+    );
+  }
+
+  /// Removes what the documents of [plan] wrote: stock movements, shortages
+  /// and their settlements, and ledger entries.
+  Future<void> takeOut(Reposting plan) async {
+    Future<void> dropEntries(String source, int sid) async {
+      await db.upd(
+        'DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type=? AND source_id=?)',
+        [source, sid],
+      );
+      await db.upd(
+        'DELETE FROM journal_entries WHERE source_type=? AND source_id=?',
+        [source, sid],
+      );
+    }
+
+    Future<void> dropSettlement(DRow s) async {
+      final sid = s['id'] as int;
+      await dropEntries('neg_settle', sid);
+      await db.upd(
+        "DELETE FROM inventory_movements WHERE source_type='neg_settle' AND source_id=?",
+        [sid],
+      );
+      await db.upd(
+        "DELETE FROM cost_adjustments WHERE source_type='neg_settle' AND source_id=?",
+        [sid],
+      );
+      await db.upd(
+        "UPDATE negative_stock_layers SET remaining_negative_qty=remaining_negative_qty+?, remaining_provisional_cost=remaining_provisional_cost+?, status=CASE WHEN remaining_negative_qty+?=original_negative_qty THEN 'open' ELSE 'partial' END WHERE id=?",
+        [s['qty'], s['provisional_cost'], s['qty'], s['layer_id']],
+      );
+      await db.upd('DELETE FROM negative_stock_settlements WHERE id=?', [sid]);
+    }
+
+    // newest first, so a settlement goes before the sale it covered
+    for (final step in plan.steps.reversed) {
+      for (final s in await db.q(
+        'SELECT * FROM negative_stock_settlements WHERE in_source_type=? AND in_source_id=? ORDER BY id DESC',
+        [step.source, step.id],
+      )) {
+        await dropSettlement(s);
+      }
+      if (step.source != 'invoice') continue;
+      for (final r in await db.q(
+        "SELECT * FROM layer_returns WHERE return_invoice_id=? AND status='active'",
+        [step.id],
+      )) {
+        await db.upd(
+          "UPDATE negative_stock_layers SET remaining_negative_qty=remaining_negative_qty+?, remaining_provisional_cost=remaining_provisional_cost+?, status=CASE WHEN remaining_negative_qty+?=original_negative_qty THEN 'open' ELSE 'partial' END WHERE id=?",
+          [r['qty'], r['cost'], r['qty'], r['layer_id']],
+        );
+      }
+      await db.upd('DELETE FROM layer_returns WHERE return_invoice_id=?', [
+        step.id,
+      ]);
+      for (final l in await db.q(
+        'SELECT id FROM negative_stock_layers WHERE source_invoice_id=?',
+        [step.id],
+      )) {
+        for (final s in await db.q(
+          'SELECT * FROM negative_stock_settlements WHERE layer_id=?',
+          [l['id']],
+        )) {
+          await dropSettlement(s);
+        }
+        await db.upd('DELETE FROM layer_returns WHERE layer_id=?', [l['id']]);
+        await db.upd('DELETE FROM negative_stock_layers WHERE id=?', [l['id']]);
+      }
+    }
+    for (final step in plan.steps) {
+      if (step.source == 'invoice') {
+        await dropEntries('invoice', step.id);
+        if (step.id != plan.edited) {
+          await db.upd("UPDATE invoices SET status='draft' WHERE id=?", [
+            step.id,
+          ]);
+        }
+      }
+      if (step.source == 'invoice') {
+        await db.upd(
+          "DELETE FROM inventory_movements WHERE source_type='invoice' AND source_id=?",
+          [step.id],
+        );
+      } else {
+        // an undone movement of the same source stays with its reversal
+        for (final m in step.moves) {
+          await db.upd('DELETE FROM inventory_movements WHERE id=?', [m['id']]);
+        }
+      }
+    }
+    for (final p in plan.products) {
+      await db.upd(
+        'INSERT INTO stock_balances(product_id,qty,value_base) '
+        'SELECT ?,COALESCE(SUM(qty_base),0),COALESCE(SUM(value_base),0) FROM inventory_movements WHERE product_id=? '
+        'ON CONFLICT(product_id) DO UPDATE SET qty=excluded.qty,value_base=excluded.value_base',
+        [p, p],
+      );
+    }
+  }
+
+  /// An opening balance or a custody purchase goes back with what it was
+  /// worth; its ledger entry was never touched.
+  Future<void> putBackReceipt(DRow m) async {
+    await inv.move(
+      productId: m['product_id'] as int,
+      date: m['date'] as String,
+      type: m['type'] as String,
+      qtyBase: m['qty_base'] as int,
+      valueBase: m['value_base'] as int,
+      sourceType: m['source_type'] as String,
+      sourceId: m['source_id'] as int,
+      docNo: m['doc_no'] as String?,
+      notes: m['notes'] as String?,
+    );
+  }
+
+  /// A stock count goes back with the difference it measured, at today's
+  /// average.
+  Future<void> putBack(RepostStep step) async {
+    for (final m in step.moves) {
+      final q = m['qty_base'] as int, pid = m['product_id'] as int;
+      if (q == 0) continue;
+      final value = await inv.move(
+        productId: pid,
+        date: m['date'] as String,
+        type: m['type'] as String,
+        qtyBase: q,
+        valueBase: q > 0
+            ? Fx.mulDiv(await inv.avgCost(pid), q, Fx.qScale)
+            : null,
+        sourceType: step.source,
+        sourceId: step.id,
+        docNo: m['doc_no'] as String?,
+        notes: m['notes'] as String?,
+      );
+      await db.upd(
+        'UPDATE stock_count_items SET diff_value=? WHERE count_id=? AND product_id=?',
+        [q > 0 ? value : -value, step.id, pid],
+      );
+    }
+    await _rebook(step.source, step.id);
+  }
+
+  /// Run after everything is back: a counted material keeps its quantity.
+  /// The books must come out whole, or nothing of the rebuild is kept: each
+  /// shortage matches its open layers and the cost of every sale line adds up
+  /// to the cost account.
+  Future<void> checkSound(Set<int> products) async {
+    final marks = List.filled(products.length, '?').join(',');
+    final odd = await db.scalarInt(
+      'SELECT COUNT(*) FROM stock_balances b WHERE b.product_id IN ($marks) AND '
+      "MAX(0,-b.qty)<>(SELECT COALESCE(SUM(remaining_negative_qty),0) FROM negative_stock_layers l WHERE l.product_id=b.product_id AND l.status IN ('open','partial'))",
+      [...products],
+    );
+    final book = await db.scalarInt(
+      "SELECT COALESCE(SUM(l.debit_base-l.credit_base),0) FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.code='5100'",
+    );
+    final report = (await ProfitService(db).byProduct(
+      from: '2000-01-01',
+      to: '2099-12-31',
+    )).fold<int>(0, (a, r) => a + (r['cost'] as int));
+    if (odd > 0 || book != report) {
+      throw AppException(
+        'لا يمكن تعديل المستند: إعادة احتساب ما بعده لا تعطي دفاتر متطابقة، فلم يتغيّر شيء. استخدم مرتجع شراء.',
+      );
+    }
+  }
+
+  /// [now] is the purchase's id after the edit (another one in a new year).
+  Future<void> checkCounts(Reposting plan, int now) async =>
+      _refuseCountedQuantityChange(
+        now,
+        plan.quantities,
+        await _quantities(now),
+      );
 
   /// Takes purchase [id] and everything resting on it out of the stock ledger,
   /// runs [post] (which posts the edited purchase), then puts the later

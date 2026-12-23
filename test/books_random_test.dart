@@ -98,7 +98,10 @@ Future<void> checkReports() async {
   final profit = b.equity['ربح السنة الحالية'] ?? 0;
   final statement = await incomeStatement(sv, year());
   if (statement.rows.isNotEmpty) {
-    expect(statement.rows.last.last, fmtMoney(profit, 'USD'));
+    expect(
+      statement.rows.firstWhere((r) => r.first == 'صافي الربح (الخسارة)').last,
+      fmtMoney(profit, 'USD'),
+    );
   }
   // returns and cancellations that fall in a later month than their sale
   // belong to that later month, in the report as in the ledger
