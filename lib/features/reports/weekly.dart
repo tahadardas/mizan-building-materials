@@ -181,7 +181,10 @@ Future<RData> weeklyReport(Services sv, RParams p) async {
     spent.add(
       r['date'] as String,
       'س-${r['fiscal_year']}-${r['number']}',
-      [r['kind'], r['description']].where((x) => '${x ?? ''}'.isNotEmpty).join(' — '),
+      [
+        r['kind'],
+        r['description'],
+      ].where((x) => '${x ?? ''}'.isNotEmpty).join(' — '),
       r['currency_code'] as String,
       amount: r['amount'] as int,
     );
@@ -201,7 +204,11 @@ Future<RData> weeklyReport(Services sv, RParams p) async {
     spent.add(
       r['date'] as String,
       'م-${r['fiscal_year']}-${r['number']}',
-      '${kinds[r['kind']] ?? r['kind']} — ${r['machine']}',
+      [
+        '${kinds[r['kind']] ?? r['kind']} — ${r['machine']}',
+        for (final k in ['parts_note', 'workshop'])
+          if ('${r[k] ?? ''}'.isNotEmpty) '${r[k]}',
+      ].join(' — '),
       r['currency_code'] as String,
       amount: r['amount'] as int,
     );

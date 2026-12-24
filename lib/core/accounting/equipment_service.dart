@@ -281,10 +281,22 @@ class EquipmentService {
     int? cashboxId,
     int? contactId,
     String? notes,
+    int labor = 0,
+    int parts = 0,
+    String? partsNote,
+    String? workshop,
+    String? doneBy,
+    String? billNo,
     String? requestKey,
   }) async {
     session().need('equipment.expenses');
     if (amount <= 0) throw AppException('المبلغ يجب أن يكون موجباً');
+    if (labor < 0 || parts < 0) {
+      throw AppException('أجرة اليد وثمن القطع لا يكونان سالبين');
+    }
+    if (labor + parts != 0 && labor + parts != amount) {
+      throw AppException('المبلغ يجب أن يساوي أجرة اليد وثمن القطع');
+    }
     final hash = jsonEncode([
       equipmentId,
       date,
@@ -297,6 +309,12 @@ class EquipmentService {
       cashboxId,
       contactId,
       notes,
+      labor,
+      parts,
+      partsNote,
+      workshop,
+      doneBy,
+      billNo,
     ]);
     return db.transaction(() async {
       final dup = await _sameRequest('equipment_expenses', requestKey, hash);
@@ -316,7 +334,7 @@ class EquipmentService {
       final year = acc.fiscalYear(date);
       final no = await acc.nextNumber('equip_exp', year);
       final id = await db.ins(
-        "INSERT INTO equipment_expenses(number,fiscal_year,equipment_id,date,kind,liters,amount,currency_code,rate,payment,cashbox_id,contact_id,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO equipment_expenses(number,fiscal_year,equipment_id,date,kind,liters,amount,currency_code,rate,payment,cashbox_id,contact_id,notes,created_by,labor,parts,parts_note,workshop,done_by,bill_no) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         [
           no,
           year,
@@ -332,6 +350,12 @@ class EquipmentService {
           contactId,
           notes,
           acc.userId,
+          labor,
+          parts,
+          partsNote,
+          workshop,
+          doneBy,
+          billNo,
         ],
       );
       await acc.post(

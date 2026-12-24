@@ -359,7 +359,17 @@ class AppDatabase extends _$AppDatabase {
         ('resolved_by', 'INTEGER'),
         ('resolved_at', 'TEXT'),
       ],
-      'equipment_expenses': [('request_key', 'TEXT'), ('request_hash', 'TEXT')],
+      'equipment_expenses': [
+        ('request_key', 'TEXT'),
+        ('request_hash', 'TEXT'),
+        // an oil change or repair: what it was made of and who did it
+        ('labor', 'INTEGER NOT NULL DEFAULT 0'),
+        ('parts', 'INTEGER NOT NULL DEFAULT 0'),
+        ('parts_note', 'TEXT'),
+        ('workshop', 'TEXT'),
+        ('done_by', 'TEXT'),
+        ('bill_no', 'TEXT'),
+      ],
       'cost_adjustments': [('account', "TEXT NOT NULL DEFAULT '5100'")],
       'inventory_movements': [
         ('source_item_id', 'INTEGER'),

@@ -20,6 +20,12 @@ const _labels = {
   'voucher_type': 'نوع السند',
   'kind': 'النوع',
   'amount': 'المبلغ',
+  'labor': 'أجرة اليد',
+  'parts': 'ثمن القطع',
+  'parts_note': 'القطع المستبدلة',
+  'workshop': 'المركز / الميكانيكي',
+  'done_by': 'من قام بالصيانة',
+  'bill_no': 'فاتورة المركز',
   'currency_code': 'العملة',
   'rate': 'سعر الصرف',
   'description': 'البيان',
@@ -60,6 +66,8 @@ const _refs = {
 
 const _money = {
   'amount',
+  'labor',
+  'parts',
   'total',
   'paid',
   'remaining',
@@ -83,6 +91,7 @@ Future<List<(String, String)>> _readable(
   for (final e in r.entries) {
     final v = e.value;
     if (v == null || '$v'.isEmpty) continue;
+    if ((e.key == 'labor' || e.key == 'parts') && v == 0) continue;
     if (_refs.containsKey(e.key)) {
       final t = _refs[e.key]!;
       final n = await db.q1('SELECT name FROM ${t.$1} WHERE id=?', [v]);

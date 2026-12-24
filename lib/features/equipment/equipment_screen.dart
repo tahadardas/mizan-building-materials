@@ -116,6 +116,64 @@ class EquipmentScreen extends ConsumerWidget {
         ),
       ),
       (
+        'الصيانة وغيار الزيت',
+        _List(
+          key: const ValueKey('job'),
+          title: 'صيانة جديدة',
+          add: showMaintenanceDialog,
+          cancelType: 'exp',
+          sql:
+              "SELECT x.*, e.name ename, c.name party, b.name box FROM equipment_expenses x JOIN equipment e ON e.id=x.equipment_id LEFT JOIN contacts c ON c.id=x.contact_id LEFT JOIN cashboxes b ON b.id=x.cashbox_id WHERE x.number>0 AND x.kind IN ('oil','maintenance','parts') ORDER BY x.date DESC,x.id DESC",
+          cols: [
+            Col('الرقم', 'number', fmt: docNo),
+            const Col('التاريخ', 'date'),
+            const Col('الآلية', 'ename'),
+            Col(
+              'النوع',
+              'kind',
+              fmt: (r) =>
+                  const {
+                    'oil': 'غيار زيت',
+                    'maintenance': 'صيانة',
+                    'parts': 'قطع غيار',
+                  }[r['kind']] ??
+                  '${r['kind']}',
+            ),
+            const Col('من قام بها', 'done_by'),
+            const Col('المركز / الميكانيكي', 'workshop', flex: 2),
+            const Col('القطع المستبدلة', 'parts_note', flex: 2),
+            const Col(
+              'أجرة اليد',
+              'labor',
+              type: CT.money,
+              curKey: 'currency_code',
+            ),
+            const Col(
+              'ثمن القطع',
+              'parts',
+              type: CT.money,
+              curKey: 'currency_code',
+            ),
+            const Col(
+              'الإجمالي',
+              'amount',
+              type: CT.money,
+              curKey: 'currency_code',
+            ),
+            const Col('العملة', 'currency_code'),
+            Col(
+              'الدفع',
+              'payment',
+              fmt: (r) => r['payment'] == 'cash'
+                  ? '${r['box'] ?? 'نقدي'}'
+                  : 'آجل: ${r['party'] ?? ''}',
+            ),
+            const Col('فاتورة المركز', 'bill_no'),
+            const Col('الحالة', 'status', type: CT.status),
+          ],
+        ),
+      ),
+      (
         'تأجير التركس',
         _List(
           key: const ValueKey('rent'),
@@ -276,7 +334,7 @@ class _LS extends ConsumerState<_List> {
               onOpen: (r) async {
                 final k = switch ((widget.key as ValueKey?)?.value) {
                   'trips' => 'trip',
-                  'exp' => 'equip_exp',
+                  'exp' || 'job' => 'equip_exp',
                   'rent' => 'rental',
                   _ => null,
                 };

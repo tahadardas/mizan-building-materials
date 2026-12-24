@@ -654,7 +654,15 @@ Future<bool> showHoursDialog(BuildContext context, {DRow? row}) async {
   );
 }
 
-Future<bool> showEquipExpenseDialog(BuildContext context, {int? editId}) async {
+/// An oil change or repair: the same document as any machine expense.
+Future<bool> showMaintenanceDialog(BuildContext context) =>
+    showEquipExpenseDialog(context, newKind: 'oil');
+
+Future<bool> showEquipExpenseDialog(
+  BuildContext context, {
+  int? editId,
+  String newKind = 'fuel',
+}) async {
   // the window outlives the screen that asked for it
   context = Windows.i.stable(context);
   final sv = _sv(context);
@@ -680,9 +688,21 @@ Future<bool> showEquipExpenseDialog(BuildContext context, {int? editId}) async {
       liters = TextEditingController(),
       amount = TextEditingController(),
       fx = TextEditingController(text: '1'),
-      notes = TextEditingController();
+      notes = TextEditingController(),
+      labor = TextEditingController(),
+      parts = TextEditingController(),
+      partsNote = TextEditingController(),
+      workshop = TextEditingController(),
+      doneBy = TextEditingController(),
+      billNo = TextEditingController();
+  final workers = (await _opts(
+    sv,
+    'SELECT id v, name l FROM employees WHERE active=1 ORDER BY name',
+  )).map((o) => o.label).toList();
   int? e = eq.firstOrNull?.id as int?, box, c;
-  String kind = 'fuel', cur = base, pay = 'cash';
+  String kind = newKind, cur = base, pay = 'cash';
+  bool isJob() => const ['oil', 'maintenance', 'parts'].contains(kind);
+  int total() => isJob() ? moneyOf(labor) + moneyOf(parts) : moneyOf(amount);
   Future<void> setCur(String v) async {
     cur = v;
     final r = await sv.currency.latestRate(v);
@@ -722,11 +742,27 @@ Future<bool> showEquipExpenseDialog(BuildContext context, {int? editId}) async {
     box = o['cashbox_id'] as int?;
     c = o['contact_id'] as int?;
     notes.text = (o['notes'] as String?) ?? '';
+    String money(int v) =>
+        v == 0 ? '' : Fx.fmt(v, Fx.mScale, trim: true).replaceAll(',', '');
+    var lab = (o['labor'] as int?) ?? 0, prt = (o['parts'] as int?) ?? 0;
+    // recorded before the two were kept apart
+    if (lab == 0 && prt == 0 && isJob()) {
+      kind == 'maintenance'
+          ? lab = o['amount'] as int
+          : prt = o['amount'] as int;
+    }
+    labor.text = money(lab);
+    parts.text = money(prt);
+    partsNote.text = (o['parts_note'] as String?) ?? '';
+    workshop.text = (o['workshop'] as String?) ?? '';
+    doneBy.text = (o['done_by'] as String?) ?? '';
+    billNo.text = (o['bill_no'] as String?) ?? '';
   }
   if (!context.mounted) return false;
+  final what = isJob() ? 'صيانة آلية' : 'مصروف آلية';
   return formDialog(
     context,
-    editId == null ? 'مصروف آلية' : 'تعديل مصروف آلية',
+    editId == null ? what : 'تعديل $what',
     window: true,
     windowKey: editId == null ? null : 'equip_exp:$editId',
     (set) => [
@@ -751,7 +787,7 @@ Future<bool> showEquipExpenseDialog(BuildContext context, {int? editId}) async {
               label: 'النوع',
               options: const [
                 Opt('fuel', 'مازوت'),
-                Opt('oil', 'زيوت'),
+                Opt('oil', 'غيار زيت / زيوت'),
                 Opt('maintenance', 'صيانة'),
                 Opt('parts', 'قطع غيار'),
                 Opt('other', 'أخرى'),
@@ -765,9 +801,67 @@ Future<bool> showEquipExpenseDialog(BuildContext context, {int? editId}) async {
             Expanded(child: TF(liters, 'الليترات', num: true)),
         ],
       ),
+      if (isJob()) ...[
+        Row(
+          children: [
+            Expanded(
+              child: TF(
+                doneBy,
+                'اسم من قام بالصيانة',
+                suffix: workers.isEmpty
+                    ? null
+                    : PopupMenuButton<String>(
+                        tooltip: 'اختيار من العمال',
+                        icon: const Icon(Icons.people_outline),
+                        onSelected: (v) => doneBy.text = v,
+                        itemBuilder: (_) => [
+                          for (final w in workers)
+                            PopupMenuItem(value: w, child: Text(w)),
+                        ],
+                      ),
+              ),
+            ),
+            gap(),
+            Expanded(child: TF(workshop, 'مركز الصيانة أو الميكانيكي')),
+          ],
+        ),
+        TF(partsNote, 'القطع والزيوت المستبدلة', lines: 2),
+        Row(
+          children: [
+            Expanded(
+              child: TF(
+                labor,
+                'أجرة اليد',
+                num: true,
+                onChanged: (_) => set(() {}),
+              ),
+            ),
+            gap(),
+            Expanded(
+              child: TF(
+                parts,
+                'ثمن القطع',
+                num: true,
+                onChanged: (_) => set(() {}),
+              ),
+            ),
+          ],
+        ),
+        TF(billNo, 'رقم فاتورة مركز الصيانة'),
+      ],
       Row(
         children: [
-          Expanded(child: TF(amount, 'المبلغ', num: true)),
+          Expanded(
+            child: isJob()
+                ? InputDecorator(
+                    decoration: const InputDecoration(labelText: 'الإجمالي'),
+                    child: Text(
+                      Fx.fmt(total(), Fx.mScale, trim: true),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  )
+                : TF(amount, 'المبلغ', num: true),
+          ),
           gap(),
           SizedBox(
             width: 100,
@@ -816,13 +910,19 @@ Future<bool> showEquipExpenseDialog(BuildContext context, {int? editId}) async {
           date: date.text,
           kind: kind,
           liters: qtyOf(liters),
-          amount: moneyOf(amount),
+          amount: total(),
           currency: cur,
           rate: cur == base ? Fx.rScale : rateOf(fx),
           payment: pay,
           cashboxId: pay == 'cash' ? box : null,
           contactId: pay == 'credit' ? c : null,
           notes: notes.text.trim(),
+          labor: isJob() ? moneyOf(labor) : 0,
+          parts: isJob() ? moneyOf(parts) : 0,
+          partsNote: isJob() ? partsNote.text.trim() : null,
+          workshop: isJob() ? workshop.text.trim() : null,
+          doneBy: isJob() ? doneBy.text.trim() : null,
+          billNo: isJob() ? billNo.text.trim() : null,
           requestKey: key,
         ),
       );
