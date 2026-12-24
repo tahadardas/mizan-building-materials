@@ -32,6 +32,7 @@ Future<bool?> showInvoiceDialog(
   bool correct = false,
   int? copyId,
   String? date,
+  InvoiceKeep? keep,
 }) async {
   // an existing document is authorised before any of its data is loaded
   for (final existing in [viewId, editId, copyId, originalInvoiceId]) {
@@ -64,9 +65,13 @@ Future<bool?> showInvoiceDialog(
       correct: correct,
       copyId: copyId,
       date: date,
+      keep: keep,
     ),
   );
 }
+
+/// What the next invoice of a "save and new" run starts with.
+typedef InvoiceKeep = ({String currency, String rate, int? box});
 
 class _Line {
   _Line({
@@ -138,11 +143,13 @@ class InvoiceDialog extends ConsumerStatefulWidget {
     this.correct = false,
     this.copyId,
     this.date,
+    this.keep,
   });
   final String docType;
 
   /// Carried over by "save and new".
   final String? date;
+  final InvoiceKeep? keep;
   final int? originalInvoiceId, viewId, editId, copyId;
 
   /// true: editing a POSTED document (cancel + re-post through correctPosted).
@@ -274,7 +281,18 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     final srcId = widget.editId ?? widget.copyId;
     if (srcId != null && !isReturn)
       await _loadForEdit(srcId, copy: widget.editId == null);
-    await _onCur(cur, keepRate: srcId != null);
+    final keep = widget.keep;
+    final kept =
+        srcId == null &&
+        !isReturn &&
+        keep != null &&
+        currencies.any((c) => c['code'] == keep.currency);
+    if (kept) {
+      cur = keep.currency;
+      rate.text = keep.rate;
+      if (boxes.any((b) => b.id == keep.box)) boxId = keep.box;
+    }
+    await _onCur(cur, keepRate: srcId != null || kept);
     if (!isReturn && lines.isEmpty) lines.add(_Line());
     if (widget.correct && widget.editId != null) {
       for (final r in await db.q(
@@ -1242,9 +1260,10 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
       final nav = Navigator.of(context, rootNavigator: true);
       final ctx = Windows.i.stable(nav.context);
       final day = date.text.trim();
+      final InvoiceKeep next = (currency: cur, rate: rate.text, box: boxId);
       nav.pop(true);
       if (ctx.mounted) {
-        await showInvoiceDialog(ctx, widget.docType, date: day);
+        await showInvoiceDialog(ctx, widget.docType, date: day, keep: next);
       }
       return;
     }

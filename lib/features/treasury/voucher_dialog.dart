@@ -27,6 +27,7 @@ Future<bool?> showVoucherDialog(
   int? employeeId,
   int? editId,
   String? date,
+  VoucherKeep? keep,
 }) async {
   if (editId != null) {
     final sv = ProviderScope.containerOf(c).read(servicesProvider);
@@ -64,9 +65,27 @@ Future<bool?> showVoucherDialog(
       employeeId: employeeId,
       editId: editId,
       date: date,
+      keep: keep,
     ),
   );
 }
+
+/// What the next voucher of a "save and new" run starts with.
+typedef VoucherKeep = ({
+  int? box,
+  int? toBox,
+  String rate,
+  String toRate,
+  int? contact,
+  int? employee,
+  int? expenseType,
+  int? equipment,
+  String? partner,
+  String? account,
+  String debtCurrency,
+  int direction,
+  bool prepay,
+});
 
 const voucherTypes = {
   'receipt': 'سند قبض (من زبون)',
@@ -89,12 +108,16 @@ class VoucherDialog extends ConsumerStatefulWidget {
     this.employeeId,
     this.editId,
     this.date,
+    this.keep,
   });
   final String type;
   final int? contactId, employeeId, editId;
 
   /// Carried over by "save and new".
   final String? date;
+
+  /// Everything else it carries: all but the amounts and the statement.
+  final VoucherKeep? keep;
   @override
   ConsumerState<VoucherDialog> createState() => _S();
 }
@@ -314,6 +337,27 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
     templates = await _tpl.list();
     if (boxes.isNotEmpty) boxId = boxes.first['id'] as int;
     await _boxChanged();
+    final keep = widget.keep;
+    if (widget.editId == null && keep != null) {
+      // a box removed meanwhile leaves the default one, with its own rate
+      if (boxes.any((b) => b['id'] == keep.box)) {
+        boxId = keep.box;
+        toBoxId = keep.toBox;
+        await _boxChanged();
+        rate.text = keep.rate;
+        toRate.text = keep.toRate;
+      }
+      contactId = keep.contact;
+      employeeId = keep.employee;
+      expType = keep.expenseType;
+      equipId = keep.equipment;
+      partner = keep.partner;
+      account = keep.account;
+      debtCur = keep.debtCurrency;
+      direction = keep.direction;
+      prepay = keep.prepay;
+      await _hint();
+    }
     if (widget.editId != null) {
       final o = (await db.q1('SELECT * FROM vouchers WHERE id=?', [
         widget.editId,
@@ -534,6 +578,21 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
       final nav = Navigator.of(context, rootNavigator: true);
       final ctx = Windows.i.stable(nav.context);
       final day = date.text.trim();
+      final VoucherKeep next = (
+        box: boxId,
+        toBox: toBoxId,
+        rate: rate.text,
+        toRate: toRate.text,
+        contact: contactId,
+        employee: employeeId,
+        expenseType: expType,
+        equipment: equipId,
+        partner: partner,
+        account: account,
+        debtCurrency: debtCur,
+        direction: direction,
+        prepay: prepay,
+      );
       nav.pop(true);
       if (print && saved != null) {
         final doc = await voucherDoc(sv, saved!);
@@ -541,7 +600,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
         return;
       }
       if (again && ctx.mounted) {
-        await showVoucherDialog(ctx, type, date: day);
+        await showVoucherDialog(ctx, type, date: day, keep: next);
       }
     }
   }

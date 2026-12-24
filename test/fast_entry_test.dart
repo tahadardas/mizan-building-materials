@@ -19,6 +19,7 @@ Future<void> open(
   WidgetTester t,
   Future<Object?> Function(BuildContext) dialog, {
   bool withCustomer = false,
+  Future<void> Function()? seed,
 }) async {
   t.view.physicalSize = const Size(1366, 768);
   t.view.devicePixelRatio = 1.0;
@@ -27,6 +28,7 @@ Future<void> open(
     await setup();
     // stock on hand, so a sale asks for no cost estimate
     await sv.trading.saveAndPost(purchase(sand, m3, '100', '5', contact: supp));
+    await seed?.call();
   });
   final c = ProviderContainer(
     overrides: [servicesProvider.overrideWithValue(sv)],
@@ -156,6 +158,113 @@ void main() {
       '2026-12-30',
     );
     expect(t.widget<TextField>(field('المبلغ')).controller!.text, '');
+    await close(t);
+  });
+
+  testWidgets('save and new keeps the box, the rate and the account', (
+    t,
+  ) async {
+    await open(
+      t,
+      (c) => showVoucherDialog(c, 'receipt'),
+      // a second pound box: the first one of the list is not what was used
+      seed: () => db.ins(
+        "INSERT INTO cashboxes(name,currency_code) VALUES('صندوق المحل','SYP')",
+      ),
+    );
+    await t.tap(find.byType(DropdownButtonFormField<Object?>).at(1));
+    await settle(t);
+    await t.tap(find.textContaining('صندوق المحل').last);
+    await settle(t);
+    await t.enterText(field('سعر الصرف'), '12345');
+    final name =
+        (await rows(
+              t,
+              "SELECT name FROM contacts WHERE id=$cust",
+            )).first['name']
+            as String;
+    await pick(t, field('الزبون'), name);
+    await t.ensureVisible(find.textContaining('دفعة مقدمة على حساب'));
+    await t.tap(find.textContaining('دفعة مقدمة على حساب'));
+    // a pound debt, paid in pounds
+    await t.tap(
+      find.ancestor(
+        of: find.text('عملة الدين المسدّد'),
+        matching: find.byType(DropdownButtonFormField<Object?>),
+      ),
+    );
+    await settle(t);
+    await t.tap(find.text('SYP').last);
+    await settle(t);
+    await t.enterText(field('المبلغ'), '50000');
+    await t.enterText(field('البيان'), 'دفعة أولى');
+    await settle(t);
+    await chord(t, shift: true);
+    // only the amount and the statement are typed again
+    String text(String f) => t.widget<TextField>(field(f)).controller!.text;
+    expect(text('المبلغ'), '');
+    expect(text('البيان'), '');
+    expect(text('سعر الصرف').replaceAll(',', ''), '12345');
+    expect(text('الزبون'), name);
+    await t.enterText(field('المبلغ'), '25000');
+    await t.enterText(field('البيان'), 'دفعة ثانية');
+    await settle(t);
+    await chord(t);
+    final v = await rows(
+      t,
+      "SELECT c.name box, v.rate, v.contact_id FROM vouchers v JOIN cashboxes c ON c.id=v.cashbox_id WHERE v.request_key LIKE 'v-%' ORDER BY v.id",
+    );
+    expect(v, hasLength(2));
+    expect(v.last, v.first);
+    expect(v.last['box'], 'صندوق المحل');
+    await close(t);
+  });
+
+  testWidgets('save and new keeps the currency, rate and box of a sale', (
+    t,
+  ) async {
+    await open(
+      t,
+      (c) => showInvoiceDialog(c, 'sale'),
+      seed: () => db.ins(
+        "INSERT INTO cashboxes(name,currency_code) VALUES('صندوق المحل','SYP')",
+      ),
+    );
+    Future<void> choose(String label, String item) async {
+      await t.tap(
+        find.ancestor(
+          of: find.text(label),
+          matching: find.byType(DropdownButtonFormField<Object?>),
+        ),
+      );
+      await settle(t);
+      await t.tap(find.textContaining(item).last);
+      await settle(t);
+    }
+
+    await choose('العملة', 'SYP');
+    await t.enterText(field('سعر الصرف'), '12345');
+    await choose('الصندوق', 'صندوق المحل');
+    await saleLine(t);
+    await chord(t, shift: true);
+    expect(await rows(t, posted), hasLength(1));
+    expect(
+      t
+          .widget<TextField>(field('سعر الصرف'))
+          .controller!
+          .text
+          .replaceAll(',', ''),
+      '12345',
+    );
+    await saleLine(t);
+    await chord(t);
+    final r = await rows(
+      t,
+      "SELECT i.currency_code, i.rate, c.name box FROM invoices i LEFT JOIN cashboxes c ON c.id=i.cashbox_id WHERE i.doc_type='sale' ORDER BY i.id",
+    );
+    expect(r, hasLength(2));
+    expect(r.last, r.first);
+    expect(r.last['box'], 'صندوق المحل');
     await close(t);
   });
 
