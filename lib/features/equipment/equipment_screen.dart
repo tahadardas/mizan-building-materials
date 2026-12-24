@@ -266,6 +266,7 @@ class _LS extends ConsumerState<_List> {
         gap(),
         Expanded(
           child: PagedBox(
+            upward: true,
             query: ref.read(servicesProvider).db.q,
             sql: widget.sql,
             stamp: stamp,

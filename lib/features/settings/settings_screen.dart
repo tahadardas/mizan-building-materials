@@ -305,6 +305,7 @@ class _CuS extends ConsumerState<_Currencies> {
             ),
             Expanded(
               child: PagedBox(
+                upward: true,
                 query: ref.read(servicesProvider).db.q,
                 sql: 'SELECT * FROM exchange_rates ORDER BY date DESC,id DESC',
                 stamp: stamp,
@@ -602,6 +603,7 @@ class _Audit extends ConsumerWidget {
   const _Audit();
   @override
   Widget build(BuildContext context, WidgetRef ref) => PagedBox(
+    upward: true,
     query: ref.read(servicesProvider).db.q,
     sql:
         'SELECT a.*, u.username FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC',

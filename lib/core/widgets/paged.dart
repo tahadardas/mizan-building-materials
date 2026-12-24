@@ -18,6 +18,7 @@ class PagedBox extends StatefulWidget {
     this.args = const [],
     this.stamp,
     this.pageSize = 200,
+    this.upward = false,
   });
   final Future<List<DRow>> Function(String sql, List<Object?> args) query;
   final String sql;
@@ -26,6 +27,9 @@ class PagedBox extends StatefulWidget {
   /// Change it to reload the current page (after an edit).
   final Object? stamp;
   final int pageSize;
+
+  /// [sql] pages from the newest back; each page reads from oldest to newest.
+  final bool upward;
   final Widget Function(BuildContext, List<DRow>) builder;
 
   @override
@@ -60,7 +64,7 @@ class _PagedBoxState extends State<PagedBox> {
         more = (at + 1) * n < all;
       });
     }
-    return rows;
+    return widget.upward ? rows.reversed.toList() : rows;
   }
 
   @override

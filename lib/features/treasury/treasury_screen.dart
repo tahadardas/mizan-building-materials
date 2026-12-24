@@ -366,7 +366,8 @@ class _VS extends ConsumerState<_Vouchers> {
   Future<List<DRow>> _load() async {
     final rows = await _query();
     more = rows.length > _ps;
-    return more ? rows.sublist(0, _ps) : rows;
+    // pages go from the newest back; a page reads from oldest to newest
+    return (more ? rows.sublist(0, _ps) : rows).reversed.toList();
   }
 
   Future<List<DRow>> _query() => ref.read(servicesProvider).db.q(

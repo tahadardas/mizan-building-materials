@@ -236,7 +236,7 @@ class MonthlyChart extends StatelessWidget {
             if (showProfit) cell('صافي الربح', head: true),
           ],
         ),
-        for (final m in moved.reversed)
+        for (final m in moved)
           TableRow(
             children: [
               cell(m.month, number: true),

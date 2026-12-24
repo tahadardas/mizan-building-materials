@@ -99,7 +99,13 @@ class TreasuryService {
   Future<int> replace(int oldId, VoucherInput v) => db.transaction(() async {
     final old = await db.q1('SELECT * FROM vouchers WHERE id=?', [oldId]);
     if (old == null) throw AppException('السند غير موجود');
-    final id = await acc.editInPlace(
+    final boxes = await acc.cashLows([
+      ?(old['cashbox_id'] as int?),
+      ?(old['to_cashbox_id'] as int?),
+      v.cashboxId,
+      ?v.toCashboxId,
+    ]);
+    final id = await acc.rewriting(() => acc.editInPlace(
       table: 'vouchers',
       source: 'voucher',
       docType: old['voucher_type'] as String,
@@ -111,11 +117,13 @@ class TreasuryService {
         checkCash: false,
       ),
       create: () => create(v),
-    );
+    ));
     await acc.assertCash([
       ?(old['cashbox_id'] as int?),
       ?(old['to_cashbox_id'] as int?),
-    ]);
+      v.cashboxId,
+      ?v.toCashboxId,
+    ], boxes);
     return id;
   });
 
@@ -124,6 +132,10 @@ class TreasuryService {
     final v = await db.q1('SELECT * FROM vouchers WHERE id=?', [id]);
     if (v == null) throw AppException('السند غير موجود');
     session().need('treasury:cancel');
+    final boxes = await acc.cashLows([
+      ?(v['cashbox_id'] as int?),
+      ?(v['to_cashbox_id'] as int?),
+    ]);
     await acc.discard(
       table: 'vouchers',
       source: 'voucher',
@@ -134,7 +146,7 @@ class TreasuryService {
     await acc.assertCash([
       ?(v['cashbox_id'] as int?),
       ?(v['to_cashbox_id'] as int?),
-    ]);
+    ], boxes);
   });
 
   Future<int> create(VoucherInput v) async {
@@ -767,6 +779,7 @@ class TreasuryService {
   ) async {
     session().need('treasury:cancel');
     await db.transaction(() async {
+      final boxes = await acc.cashLows([cashboxId]);
       final has = await db.scalarInt(
         "SELECT COUNT(*) FROM journal_entries WHERE source_type='opening_cash' AND source_id=?",
         [cashboxId],
@@ -774,7 +787,7 @@ class TreasuryService {
       if (has > 0) await removeOpening('opening_cash', cashboxId);
       await openCashbox(cashboxId, amount, rate, date);
       // money already spent from the box must still be covered
-      await acc.assertCash([cashboxId]);
+      await acc.assertCash([cashboxId], boxes);
     });
   }
 

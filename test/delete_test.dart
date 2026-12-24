@@ -163,8 +163,9 @@ void main() {
       expect(await stock(sand), d('20'));
       expect(await bal('1200'), 0);
       final bin = await deletedDocuments(sv);
-      expect(bin.map((r) => r['kind']), ['فاتورة مبيعات', 'مرتجع مبيعات']);
-      expect(bin.first['amount'], '24.00 USD');
+      // oldest first: the return was deleted before its sale
+      expect(bin.map((r) => r['kind']), ['مرتجع مبيعات', 'فاتورة مبيعات']);
+      expect(bin.last['amount'], '24.00 USD');
       await sound();
     });
   });

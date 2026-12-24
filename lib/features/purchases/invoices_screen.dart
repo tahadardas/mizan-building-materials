@@ -53,7 +53,8 @@ class _S extends ConsumerState<InvoicesScreen> {
   Future<List<DRow>> _load() async {
     final rows = await _query();
     more = rows.length > _ps;
-    final shown = more ? rows.sublist(0, _ps) : rows;
+    // pages go from the newest back; a page reads from oldest to newest
+    final shown = (more ? rows.sublist(0, _ps) : rows).reversed.toList();
     return _withLines(shown);
   }
 

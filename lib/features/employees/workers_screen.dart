@@ -426,7 +426,8 @@ class _PS extends ConsumerState<_Payroll> {
           child: PagedBox(
             query: ref.read(servicesProvider).db.q,
             sql:
-                "SELECT p.*, e.name FROM payroll_entries p JOIN employees e ON e.id=p.employee_id WHERE p.number>0 ORDER BY p.id DESC",
+                "SELECT p.*, e.name FROM payroll_entries p JOIN employees e ON e.id=p.employee_id WHERE p.number>0 ORDER BY p.end_date DESC,p.id DESC",
+            upward: true,
             stamp: listStamp,
             builder: (_, rows) => DataGrid(
               copyModule: 'employees',

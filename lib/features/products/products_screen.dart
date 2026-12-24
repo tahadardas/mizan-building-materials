@@ -465,7 +465,7 @@ class _CS extends ConsumerState<_CountScreen> {
         .read(servicesProvider)
         .db
         .q(
-          "SELECT c.id,c.date,c.fiscal_year||'-'||c.number no,COUNT(i.id) n FROM stock_counts c LEFT JOIN stock_count_items i ON i.count_id=c.id WHERE c.number>0 GROUP BY c.id ORDER BY c.date DESC,c.id DESC",
+          "SELECT c.id,c.date,c.fiscal_year||'-'||c.number no,COUNT(i.id) n FROM stock_counts c LEFT JOIN stock_count_items i ON i.count_id=c.id WHERE c.number>0 GROUP BY c.id ORDER BY c.date,c.id",
         );
     var rows = await load();
     if (!mounted) return;

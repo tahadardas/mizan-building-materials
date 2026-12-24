@@ -63,7 +63,7 @@ class _CT extends ConsumerState<CustodyTab> {
     );
     balances = b;
     more = emp == null && m.length > shown;
-    moves = more ? m.sublist(0, shown) : m;
+    moves = (more ? m.sublist(0, shown) : m).reversed.toList();
     return [b, moves];
   }
 
@@ -520,7 +520,7 @@ class _CT extends ConsumerState<CustodyTab> {
       ],
       numeric: const {4},
       rows: [
-        for (final r in moves.reversed.where((x) => x['status'] == 'posted'))
+        for (final r in moves.where((x) => x['status'] == 'posted'))
           [
             '${r['date']}',
             '${r['fiscal_year']}-${r['number']}',

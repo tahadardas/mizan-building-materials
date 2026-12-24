@@ -31,7 +31,7 @@ const _otherTypes = {
 /// Deleted documents, newest first.
 Future<List<DRow>> deletedDocuments(Services sv) async {
   final rows = await sv.db.q(
-    "SELECT a.ts,a.entity,a.old_data,u.username FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id WHERE a.act='delete' AND a.entity IN ('invoice','voucher','trip','rental','equip_exp','payroll','custody','stock_count') ORDER BY a.id DESC",
+    "SELECT a.ts,a.entity,a.old_data,u.username FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id WHERE a.act='delete' AND a.entity IN ('invoice','voucher','trip','rental','equip_exp','payroll','custody','stock_count') ORDER BY a.id",
   );
   final names = {
     for (final r in await sv.db.q('SELECT id,name FROM contacts'))

@@ -113,6 +113,7 @@ class RecostService {
     int? id,
     Set<int> newProducts, [
     String date = '',
+    bool returnsToo = false,
   ]) async {
     var from = '';
     if (id != null) {
@@ -171,6 +172,7 @@ class RecostService {
       final (source, sid) = e.key;
       // a return was priced with the cost the sale or purchase had then
       if (id != null &&
+          !returnsToo &&
           source == 'invoice' &&
           await db.scalarInt(
                 "SELECT COUNT(*) FROM invoices WHERE id=? AND doc_type LIKE '%return'",
@@ -178,7 +180,7 @@ class RecostService {
               ) >
               0) {
         refuse(
-          'توجد بعده مرتجعات (${e.value['n']}). ألغِ المرتجع ثم عدّل الفاتورة وأعد إدخاله.',
+          'توجد بعده مرتجعات (${e.value['n']}). احذف المرتجع ثم عدّل الفاتورة وأعد إدخاله.',
         );
       }
       if (!const [

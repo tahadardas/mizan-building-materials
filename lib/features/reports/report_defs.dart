@@ -184,7 +184,7 @@ Future<RData> _salesByPeriod(
   final keys = agg.keys.toList()
     ..sort((a, b) {
       final pa = a.split('|'), pb = b.split('|');
-      final c = pb[0].compareTo(pa[0]);
+      final c = pa[0].compareTo(pb[0]);
       return c != 0 ? c : pa[1].compareTo(pb[1]);
     });
   final base = await sv.accounting.baseCurrency();
@@ -405,8 +405,8 @@ Future<RData> _salesItems(
     }
   }
   lines.sort((a, b) {
-    final c = b.date.compareTo(a.date);
-    return c != 0 ? c : b.id.compareTo(a.id);
+    final c = a.date.compareTo(b.date);
+    return c != 0 ? c : a.id.compareTo(b.id);
   });
   var gross = 0, disc = 0, qty = 0;
   final curs = <String>{}, units = <String>{};
@@ -724,7 +724,7 @@ final reportDefs = <RDef>[
   }, filters: {'range', 'q'}),
   RDef('stock_counts', 'جرد المخزون', 'تجارية ومخزنية', (sv, p) async {
     final rows = await sv.db.q(
-      "SELECT c.date,c.fiscal_year||'-'||c.number no,pr.name,i.book_qty,i.actual_qty,i.diff_qty,i.diff_value,i.reason FROM stock_count_items i JOIN stock_counts c ON c.id=i.count_id JOIN products pr ON pr.id=i.product_id WHERE c.number>0 AND c.date BETWEEN ? AND ? AND pr.name LIKE ? ORDER BY c.date DESC,c.id DESC",
+      "SELECT c.date,c.fiscal_year||'-'||c.number no,pr.name,i.book_qty,i.actual_qty,i.diff_qty,i.diff_value,i.reason FROM stock_count_items i JOIN stock_counts c ON c.id=i.count_id JOIN products pr ON pr.id=i.product_id WHERE c.number>0 AND c.date BETWEEN ? AND ? AND pr.name LIKE ? ORDER BY c.date,c.id",
       [p.from, p.to, _like(p)],
     );
     return RData(
@@ -1287,7 +1287,7 @@ final reportDefs2 = <RDef>[
     'تشغيلية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT v.id,e.name,v.currency_code cur,v.start_date,v.end_date,sgn.sg*v.earned earned,sgn.sg*v.advance_deducted advance_deducted,sgn.sg*v.net net FROM payroll_entries v JOIN employees e ON e.id=v.employee_id ${_signed('v', 'payroll', 'end_date')} WHERE e.name LIKE ?${_cur(p, 'v.currency_code')} ORDER BY v.end_date DESC",
+        "SELECT v.id,e.name,v.currency_code cur,v.start_date,v.end_date,sgn.sg*v.earned earned,sgn.sg*v.advance_deducted advance_deducted,sgn.sg*v.net net FROM payroll_entries v JOIN employees e ON e.id=v.employee_id ${_signed('v', 'payroll', 'end_date')} WHERE e.name LIKE ?${_cur(p, 'v.currency_code')} ORDER BY v.end_date,v.id",
         [..._signedArgs(p), _like(p)],
       );
       final sums = <String, List<int>>{};
@@ -1356,7 +1356,7 @@ final reportDefs2 = <RDef>[
     'تشغيلية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT r.id,r.date,e.name en,COALESCE(c.name,'نقدي') party,r.site,sgn.sg*r.hours hours,r.notes,r.hour_rate,r.currency_code cur,sgn.sg*r.total total,sgn.sg*r.paid paid FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id ${_signed('r', 'rental', 'date')} WHERE COALESCE(c.name,'نقدي') LIKE ?${_cur(p, 'r.currency_code')} ORDER BY r.date DESC",
+        "SELECT r.id,r.date,e.name en,COALESCE(c.name,'نقدي') party,r.site,sgn.sg*r.hours hours,r.notes,r.hour_rate,r.currency_code cur,sgn.sg*r.total total,sgn.sg*r.paid paid FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id ${_signed('r', 'rental', 'date')} WHERE COALESCE(c.name,'نقدي') LIKE ?${_cur(p, 'r.currency_code')} ORDER BY r.date,r.id",
         [..._signedArgs(p), _like(p)],
       );
       return RData(
@@ -1589,7 +1589,7 @@ Future<RData> _driverTrips(Services sv, RParams p) async {
 
 Future<RData> _trips(Services sv, RParams p, String kind) async {
   final rows = await sv.db.q(
-    "SELECT t.id,t.date,e.name en,t.quarry,pr.name pn,t.trips_count n,t.qty_actual q,t.trip_cost c,t.currency_code cur,t.driver FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products pr ON pr.id=t.product_id WHERE t.stock_state<>'cancelled' AND t.kind=? AND t.date BETWEEN ? AND ? AND (COALESCE(pr.name,'') LIKE ? OR COALESCE(t.quarry,'') LIKE ?) ORDER BY t.date DESC",
+    "SELECT t.id,t.date,e.name en,t.quarry,pr.name pn,t.trips_count n,t.qty_actual q,t.trip_cost c,t.currency_code cur,t.driver FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products pr ON pr.id=t.product_id WHERE t.stock_state<>'cancelled' AND t.kind=? AND t.date BETWEEN ? AND ? AND (COALESCE(pr.name,'') LIKE ? OR COALESCE(t.quarry,'') LIKE ?) ORDER BY t.date,t.id",
     [kind, p.from, p.to, _like(p), _like(p)],
   );
   return RData(

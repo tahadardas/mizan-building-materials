@@ -259,6 +259,10 @@ class TradingService {
         );
       }
       final newProducts = {for (final l in i.items) l.productId};
+      final boxes = await acc.cashLows([
+        ?(h['cashbox_id'] as int?),
+        ?i.cashboxId,
+      ]);
       final sale = h['doc_type'] == 'sale';
       if ((sale || h['doc_type'] == 'purchase') &&
           await recost.needed(id, newProducts, sale ? null : i.date)) {
@@ -273,7 +277,7 @@ class TradingService {
       }
       inv.backdating = sale;
       var nid = id;
-      await _onOldDate(id, sale, () async {
+      Future<void> rewrite() => _onOldDate(id, sale, () async {
         nid = await acc.editInPlace(
           table: 'invoices',
           source: 'invoice',
@@ -308,8 +312,9 @@ class TradingService {
         );
         return nid;
       });
+      await acc.rewriting(rewrite);
       // money already spent from a box must still be covered at the end
-      await acc.assertCash([?(h['cashbox_id'] as int?), ?i.cashboxId]);
+      await acc.assertCash([?(h['cashbox_id'] as int?), ?i.cashboxId], boxes);
       return nid;
     });
   }
@@ -375,6 +380,7 @@ class TradingService {
       if (vch > 0) {
         throw AppException('توجد سندات مرتبطة بهذه الفاتورة؛ احذفها أولاً');
       }
+      final boxes = await acc.cashLows([?(h['cashbox_id'] as int?)]);
       final items = await db.q(
         'SELECT * FROM invoice_items WHERE invoice_id=?',
         [id],
@@ -403,13 +409,13 @@ class TradingService {
               }),
             ),
           );
-          await acc.assertCash([?(h['cashbox_id'] as int?)]);
+          await acc.assertCash([?(h['cashbox_id'] as int?)], boxes);
           return;
         } on AppException {
           // the ordinary rules below say why it cannot go
         }
       }
-      await _onOldDate(id, sale, () async {
+      Future<void> ordinary() => _onOldDate(id, sale, () async {
         await discard(() async {
           try {
             await cancel(
@@ -428,8 +434,69 @@ class TradingService {
         });
         return id;
       });
-      await acc.assertCash([?(h['cashbox_id'] as int?)]);
+      // a return that stock moved after: what followed is posted again without
+      // it, so later sales are costed as if it had never been typed
+      AppException? refused;
+      var done = false;
+      if ((h['doc_type'] as String).endsWith('_return') &&
+          h['status'] == 'posted') {
+        try {
+          await db.transaction(() => _deleteReposting(h, discard));
+          done = true;
+        } on AppException catch (e) {
+          // the ordinary rules may still allow it
+          refused = e;
+        }
+      }
+      if (!done) {
+        try {
+          await db.transaction(ordinary);
+        } on AppException {
+          if (refused != null) throw refused;
+          rethrow;
+        }
+      }
+      await acc.assertCash([?(h['cashbox_id'] as int?)], boxes);
     });
+  }
+
+  Future<void> _deleteReposting(
+    DRow old,
+    Future<void> Function(Future<void> Function() undo) discard,
+  ) async {
+    final id = old['id'] as int;
+    await acc.checkPeriodOpen(old['date'] as String);
+    final plan = await recost.reposting(
+      id,
+      const {},
+      old['date'] as String,
+      true,
+    );
+    final marks = List.filled(plan.products.length, '?').join(',');
+    Future<int> short() => db.scalarInt(
+      'SELECT COUNT(*) FROM stock_balances WHERE qty<0 AND product_id IN ($marks)',
+      [...plan.products],
+    );
+    final was = await short();
+    await _runPlan(
+      plan,
+      removed: () async {
+        // a material counted since keeps the quantities it was counted with
+        await recost.checkCounts(plan, id);
+        await discard(() async {
+          await db.upd("UPDATE invoices SET status='cancelled' WHERE id=?", [
+            id,
+          ]);
+        });
+      },
+    );
+    await recost.checkSound(plan.products);
+    if (await short() > was &&
+        await acc.setting('allow_negative_stock', '0') != '1') {
+      throw AppException(
+        'لا يمكن حذف المرتجع: بضاعته بيعت بعده، وحذفه يجعل الرصيد بالسالب وهو ممنوع من «السياسات».',
+      );
+    }
   }
 
   /// A purchase that later sales were costed on: they are costed again.
@@ -461,23 +528,30 @@ class TradingService {
 
     // stock sold below zero around this purchase: the documents from here on
     // are posted again instead of having their costs moved over
+    final boxes = await acc.cashLows([
+      ?(old['cashbox_id'] as int?),
+      ?i.cashboxId,
+    ]);
     final negative =
         old['doc_type'] == 'purchase' &&
         await acc.setting('allow_negative_stock', '0') == '1';
-    if (old['doc_type'] == 'purchase' &&
-        await recost.restsOnNegative(id, newProducts, i.date)) {
-      result = await _editReposting(old, i, newProducts);
-    } else {
-      try {
-        await db.transaction(moveCosts);
-      } on AppException catch (e) {
-        // a smaller quantity may now leave a later sale below zero
-        if (!negative || !e.message.contains('لا تكفي')) rethrow;
+    await acc.rewriting(() async {
+      if (old['doc_type'] == 'purchase' &&
+          await recost.restsOnNegative(id, newProducts, i.date)) {
         result = await _editReposting(old, i, newProducts);
+      } else {
+        try {
+          await db.transaction(moveCosts);
+        } on AppException catch (e) {
+          // a smaller quantity may now leave a later sale below zero
+          if (!negative || !e.message.contains('لا تكفي')) rethrow;
+          result = await _editReposting(old, i, newProducts);
+        }
       }
-    }
+    });
     // money already spent from a box must still be covered at the end
-    await acc.assertCash([?(old['cashbox_id'] as int?), ?i.cashboxId]);
+    await acc.assertCash([?(old['cashbox_id'] as int?), ?i.cashboxId], boxes);
+
     await acc.audit(
       'update',
       'invoice',
@@ -501,7 +575,7 @@ class TradingService {
   ) async {
     final id = old['id'] as int;
     final plan = await recost.reposting(id, newProducts, i.date);
-    final result = await _runPlan(plan, i);
+    final result = await _runPlan(plan, edit: i);
     await recost.checkCounts(plan, result);
     await recost.checkSound(plan.products);
     return result;
@@ -509,18 +583,25 @@ class TradingService {
 
   /// Posts the documents of [plan] again in order; [edit] is the new content
   /// of the purchase being edited. Returns that purchase's id.
-  Future<int> _runPlan(Reposting plan, [InvoiceInput? edit]) async {
+  /// With [removed] the edited document is taken away instead of replaced.
+  Future<int> _runPlan(
+    Reposting plan, {
+    InvoiceInput? edit,
+    Future<void> Function()? removed,
+  }) async {
     var result = plan.edited ?? 0;
     await recost.takeOut(plan);
+    await removed?.call();
     _reposting = true;
     inv.backdating = true;
     try {
       for (final step in plan.steps) {
         if (step.source == 'invoice' && step.id == plan.edited) {
+          if (edit == null) continue;
           await db.upd("UPDATE invoices SET status='draft' WHERE id=?", [
             step.id,
           ]);
-          result = await updateDraft(step.id, edit!, post: true);
+          result = await updateDraft(step.id, edit, post: true);
         } else if (step.source == 'invoice') {
           final was = (await db.q1(
             'SELECT posted_at FROM invoices WHERE id=?',

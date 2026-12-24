@@ -648,11 +648,11 @@ class AccountingService {
       if (b['currency_code'] != cur[e.key]) {
         throw AppException('عملة الصندوق ${b['name']} لا تطابق عملة العملية');
       }
-      if (!strict) continue;
+      if (!strict || _rewriting) continue;
       final h = await cashAvailable(e.key, cur[e.key]!, date);
       if (e.value > h) {
         throw AppException(
-          'رصيد الصندوق ${b['name']} لا يكفي: المتوفر ${Fx.money(h < 0 ? 0 : h)} ${cur[e.key]} والمطلوب ${Fx.money(e.value)}',
+          'رصيد الصندوق ${b['name']} لا يكفي: المتوفر ${Fx.money(h < 0 ? 0 : h)} ${cur[e.key]} والمطلوب ${Fx.money(e.value)}. يمكنك السماح بذلك من «السياسات».',
         );
       }
     }
@@ -679,22 +679,51 @@ class AccountingService {
     return later == null || asOf < later ? asOf : later;
   }
 
-  /// No cash box may be negative after any entry.
-  Future<void> assertCash(Iterable<int> cashboxIds) async {
+  /// The lowest point each box ever reaches and where it ends; taken before a
+  /// change so that [assertCash] judges the change and not what was there.
+  Future<Map<int, (int, int)>> cashLows(Iterable<int> cashboxIds) async => {
+    for (final id in cashboxIds.toSet())
+      id: await () async {
+        final cur =
+            (await db.q1('SELECT currency_code FROM cashboxes WHERE id=?', [
+                  id,
+                ]))!['currency_code']
+                as String;
+        return (
+          await cashAvailable(id, cur, '0000-00-00'),
+          await cashAvailable(id, cur, '9999-99-99'),
+        );
+      }(),
+  };
+
+  /// While a document is taken out and posted again, its own payment is judged
+  /// once, at the end, by [assertCash].
+  Future<T> rewriting<T>(Future<T> Function() act) async {
+    final was = _rewriting;
+    _rewriting = true;
+    try {
+      return await act();
+    } finally {
+      _rewriting = was;
+    }
+  }
+
+  bool _rewriting = false;
+
+  /// With limits on, a change may not take a box below zero, nor deeper than
+  /// it already was ([before]).
+  Future<void> assertCash(
+    Iterable<int> cashboxIds, [
+    Map<int, (int, int)> before = const {},
+  ]) async {
     if (!await strictLimits()) return;
-    for (final id in cashboxIds.toSet()) {
-      final b = await db.q1(
-        'SELECT name,currency_code FROM cashboxes WHERE id=?',
-        [id],
-      );
-      final low = await cashAvailable(
-        id,
-        b!['currency_code'] as String,
-        '0000-00-00',
-      );
-      if (low < 0) {
+    for (final e in (await cashLows(cashboxIds)).entries) {
+      final (low, end) = e.value;
+      final (wasLow, wasEnd) = before[e.key] ?? (0, 0);
+      if ((low < 0 && low < wasLow) || (end < 0 && end < wasEnd)) {
+        final b = await db.q1('SELECT name FROM cashboxes WHERE id=?', [e.key]);
         throw AppException(
-          'العملية تجعل رصيد الصندوق ${b['name']} سالباً (${Fx.money(low)})؛ استخدم مستند تصحيح في فترة مفتوحة',
+          'العملية تجعل رصيد الصندوق ${b!['name']} سالباً (${Fx.money(low < end ? low : end)}). يمكنك السماح بذلك من «السياسات».',
         );
       }
     }

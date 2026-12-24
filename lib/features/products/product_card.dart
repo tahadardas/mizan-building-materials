@@ -488,10 +488,11 @@ class _S extends ConsumerState<ProductCard>
   );
 
   Widget _moves() => PagedBox(
+    upward: true,
     query: ref.read(servicesProvider).db.q,
     // cost columns are not even read without the right to see them
     sql:
-        "SELECT date,type,qty_base,${ref.read(sessionProvider)!.canSeeCost ? 'unit_cost_base,value_base,' : ''}doc_no,notes FROM inventory_movements WHERE product_id=? AND NOT (source_type='invoice' AND source_id IN (SELECT id FROM invoices WHERE number<0)) ORDER BY id DESC",
+        "SELECT date,type,qty_base,${ref.read(sessionProvider)!.canSeeCost ? 'unit_cost_base,value_base,' : ''}doc_no,notes FROM inventory_movements WHERE product_id=? AND NOT (source_type='invoice' AND source_id IN (SELECT id FROM invoices WHERE number<0)) ORDER BY date DESC,id DESC",
     args: [widget.id],
     builder: (_, rows) {
       final s = ref.read(sessionProvider)!;
@@ -534,6 +535,7 @@ class _S extends ConsumerState<ProductCard>
       t;
 
   Widget _docs() => PagedBox(
+    upward: true,
     query: ref.read(servicesProvider).db.q,
     sql:
         "SELECT v.date,v.doc_type,v.fiscal_year,v.number,v.currency_code cur,v.status,i.qty,i.unit_price,i.line_total,u.name unit,c.name party FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN units u ON u.id=i.unit_id LEFT JOIN contacts c ON c.id=v.contact_id WHERE i.product_id=? AND ((? AND v.doc_type IN ('sale','sale_return')) OR (? AND v.doc_type IN ('purchase','purchase_return'))) ORDER BY v.date DESC, v.id DESC",
