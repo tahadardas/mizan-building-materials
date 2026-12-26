@@ -539,9 +539,9 @@ class _Chart extends ConsumerState<ChartTab> {
                               const Col('التاريخ', 'date', flex: 2),
                               const Col('المستند', 'doc', flex: 2),
                               const Col('البيان', 'text', flex: 5),
-                              const Col('مدين', 'd', flex: 2),
-                              const Col('دائن', 'c', flex: 2),
-                              const Col('الرصيد', 'b', flex: 3),
+                              const Col('مدين', 'd', flex: 2, type: CT.int_),
+                              const Col('دائن', 'c', flex: 2, type: CT.int_),
+                              const Col('الرصيد', 'b', flex: 3, type: CT.int_),
                             ],
                             rows: [
                               for (final l in ledger.$2)
@@ -878,6 +878,8 @@ class _Report extends ConsumerState<ReportTab> {
                         d.headers[i],
                         '$i',
                         flex: d.numeric.contains(i) ? 2 : 4,
+                        // a number column shrinks its figure, never cuts it
+                        type: d.numeric.contains(i) ? CT.int_ : CT.text,
                         fmt: (r) => '${r['$i'] ?? ''}',
                       ),
                   ],

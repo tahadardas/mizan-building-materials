@@ -39,9 +39,9 @@ Future<void> showAccountLedger(
             Col('التاريخ', 'date', flex: 2),
             Col('المستند', 'doc', flex: 2),
             Col('البيان', 'text', flex: 5),
-            Col('له (دائن)', 'c', flex: 2),
-            Col('عليه (مدين)', 'd', flex: 2),
-            Col('الرصيد', 'b', flex: 3),
+            Col('له (دائن)', 'c', flex: 2, type: CT.int_),
+            Col('عليه (مدين)', 'd', flex: 2, type: CT.int_),
+            Col('الرصيد', 'b', flex: 3, type: CT.int_),
           ],
           rows: [
             for (final l in lines)
