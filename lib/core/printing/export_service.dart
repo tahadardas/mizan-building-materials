@@ -1,4 +1,5 @@
-import '../permissions/permissions.dart';
+
+import '../money_ink.dart';import '../permissions/permissions.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -288,6 +289,11 @@ Future<Uint8List> _buildPdf((Uint8List, TableDoc, Letterhead, String) a) async {
   // RTL: first column must appear at the right => reverse physical order.
   List<T> rtl<T>(List<T> l) => l.reversed.toList();
 
+  PdfColor inkOf(String t, int col) {
+    final ink = col < d.headers.length ? moneyInk(d.headers[col], t) : null;
+    return ink == null ? PdfColors.black : PdfColor.fromInt(0xFF000000 | ink);
+  }
+
   pw.Widget cell(String t, int col, {bool bold = false, bool header = false}) =>
       pw.Padding(
         padding: pw.EdgeInsets.symmetric(
@@ -298,7 +304,7 @@ Future<Uint8List> _buildPdf((Uint8List, TableDoc, Letterhead, String) a) async {
             ? _boldText(
                 t,
                 base.copyWith(
-                  color: header ? PdfColors.white : PdfColors.black,
+                  color: header ? PdfColors.white : inkOf(t, col),
                 ),
                 align: header
                     ? pw.WrapAlignment.center
@@ -314,7 +320,7 @@ Future<Uint8List> _buildPdf((Uint8List, TableDoc, Letterhead, String) a) async {
                 align: d.numeric.contains(col)
                     ? pw.TextAlign.left
                     : pw.TextAlign.right,
-                style: base,
+                style: base.copyWith(color: inkOf(t, col)),
               ),
       );
   List<pw.Widget> rowCells(
@@ -613,6 +619,12 @@ Uint8List _buildXlsx((TableDoc, Letterhead) a) {
         ..cellStyle = xl.CellStyle(
           bold: bold,
           fontSize: 11,
+          fontColorHex: switch (c < d.headers.length
+              ? moneyInk(d.headers[c], text)
+              : null) {
+            final int ink => hex('#${ink.toRadixString(16).padLeft(6, '0')}'),
+            null => xl.ExcelColor.black,
+          },
           backgroundColorHex: fill == null ? xl.ExcelColor.none : hex(fill),
           horizontalAlign: d.numeric.contains(c)
               ? xl.HorizontalAlign.Left

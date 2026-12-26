@@ -231,6 +231,11 @@ Future<Uint8List> _buildTemplate(
   final size = t.tableSize;
   final cellStyle = pw.TextStyle(font: font, fontSize: size);
   final rule = color(0xC9D2DD), head_ = color(t.headColor);
+  PdfColor inkOf(String v, int at) {
+    final ink = at < d.headers.length ? moneyInk(d.headers[at], v) : null;
+    return ink == null ? PdfColors.black : color(ink);
+  }
+
   pw.Widget cell(String v, int at, {bool bold = false, bool top = false}) =>
       pw.Padding(
         padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 1.8),
@@ -238,7 +243,7 @@ Future<Uint8List> _buildTemplate(
             ? _boldText(
                 v,
                 cellStyle.copyWith(
-                  color: top ? PdfColors.white : PdfColors.black,
+                  color: top ? PdfColors.white : inkOf(v, at),
                 ),
                 align: top
                     ? pw.WrapAlignment.center
@@ -248,7 +253,7 @@ Future<Uint8List> _buildTemplate(
               )
             : _pdfText(
                 v,
-                style: cellStyle,
+                style: cellStyle.copyWith(color: inkOf(v, at)),
                 direction: d.numeric.contains(at)
                     ? pw.TextDirection.ltr
                     : pw.TextDirection.rtl,

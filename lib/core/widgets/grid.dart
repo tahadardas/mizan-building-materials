@@ -8,6 +8,7 @@ import '../../app/theme.dart';
 import '../../app/view_prefs.dart';
 import '../database/app_database.dart';
 import '../fixed.dart';
+import '../money_ink.dart';
 import 'common.dart';
 import 'grid_dialogs.dart';
 import 'grid_layout.dart';

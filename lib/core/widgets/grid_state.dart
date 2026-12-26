@@ -601,12 +601,15 @@ class _DataGridState extends State<DataGrid> {
   Widget _cell(Col c, DRow r, {bool head = false, bool bold = false}) {
     final t = head ? c.title : c.text(r);
     final extra = viewPrefsOf(context).tableText.toDouble();
+    final ink = head ? null : moneyInk(c.title, t);
     final style = TextStyle(
       fontSize: (head ? 12 : 13) + extra,
       height: head ? 1.25 : null,
       fontWeight: head || bold ? FontWeight.w700 : FontWeight.w400,
       color: head
           ? Colors.white
+          : ink != null
+          ? Color(0xFF000000 | ink)
           : ((c.type == CT.status && r[c.key] == 'cancelled') ||
                     (c.numeric && t.trimLeft().startsWith('-'))
                 ? C.danger
