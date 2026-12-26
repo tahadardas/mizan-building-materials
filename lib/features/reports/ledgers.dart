@@ -89,8 +89,15 @@ Future<RData> generalLedger(Services sv, RParams p) async {
     refs.add(ref);
   }
 
-  for (final n in nodes) {
-    final (opening, lines) = await ledgerOf(sv.db, n.lines, p.from, p.to);
+  final read = await ledgersOf(
+    sv.db,
+    [for (final n in nodes) n.lines],
+    p.from,
+    p.to,
+  );
+  for (var i = 0; i < nodes.length; i++) {
+    final n = nodes[i];
+    final (opening, lines) = read[i];
     if (opening == 0 && lines.isEmpty) continue;
     final title = n.code.contains('-') ? n.name : '${n.code} ${n.name}';
     put(['', title, 'رصيد سابق', '', '', side(opening)], null, true);

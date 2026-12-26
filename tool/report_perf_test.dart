@@ -49,7 +49,23 @@ void main() {
       'trial',
       () => trial.build(sv, RParams(from: '2026-03-01', to: '2026-12-31')),
     );
+    final ledger = reportDefs.followedBy(reportDefs2).firstWhere(
+      (r) => r.id == 'ledger',
+    );
+    await time(
+      'ledger',
+      () => ledger.build(sv, RParams(from: '2026-03-01', to: '2026-12-31')),
+    );
     await time('chart', () => chartOfAccounts(sv.db, '2026-12-31'));
+    for (final (what, sql) in const [
+      ('balance at issue', 'SELECT SUM(l.debit_orig) FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE l.contact_id=1 AND a.code=\'1200\''),
+      ('entry of a document', 'SELECT * FROM journal_entries WHERE source_type=\'invoice\' AND source_id=1'),
+      ('one price', 'SELECT price FROM product_prices WHERE product_id=1 AND unit_id=1 AND currency_code=\'USD\' AND kind=\'retail\''),
+    ]) {
+      final plan = await db.q('EXPLAIN QUERY PLAN $sql');
+      // ignore: avoid_print
+      print('PLAN $what: ${plan.map((r) => r['detail']).join(' | ')}');
+    }
     await db.close();
   });
 }

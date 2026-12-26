@@ -336,6 +336,41 @@ class LedgerLine {
   final int debit, credit, balance;
 }
 
+/// [ledgerOf] for many accounts at once, in two queries however many there
+/// are. The filters must not overlap: a line is counted under the first it fits.
+Future<List<(int, List<LedgerLine>)>> ledgersOf(
+  AppDatabase db,
+  List<Lines> lines,
+  String from,
+  String to,
+) async {
+  if (lines.isEmpty) return [];
+  final which =
+      'CASE ${[for (var i = 0; i < lines.length; i++) 'WHEN ${lines[i].$1} THEN $i'].join(' ')} END';
+  final args = [for (final l in lines) ...l.$2];
+  const joined =
+      'FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id';
+  final balance = List<int>.filled(lines.length, 0);
+  for (final r in await db.q(
+    'SELECT $which k, SUM(l.debit_base-l.credit_base) v $joined WHERE e.date<? GROUP BY k',
+    [...args, from],
+  )) {
+    if (r['k'] != null) balance[r['k'] as int] = r['v'] as int;
+  }
+  final opening = [...balance];
+  final out = [for (var i = 0; i < lines.length; i++) <LedgerLine>[]];
+  for (final r in await db.q(
+    'SELECT $which k,e.date,e.source_type st,e.source_id sid,e.description,a.name acc,l.debit_base d,l.credit_base c $joined WHERE e.date BETWEEN ? AND ? ORDER BY e.date,e.id,l.id',
+    [...args, from, to],
+  )) {
+    final k = r['k'] as int?;
+    if (k == null) continue;
+    final d = r['d'] as int, c = r['c'] as int;
+    out[k].add(LedgerLine(r, d, c, balance[k] += d - c));
+  }
+  return [for (var i = 0; i < lines.length; i++) (opening[i], out[i])];
+}
+
 /// The movements of [lines] between [from] and [to], with the balance carried
 /// in from before [from].
 Future<(int, List<LedgerLine>)> ledgerOf(
