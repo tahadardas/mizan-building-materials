@@ -1,5 +1,6 @@
 // Accounting: chart of accounts with ledgers, partners, the partners' report and
 // the trial balance.
+import '../reports/account_picker.dart';
 import '../../app/actions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -778,6 +779,7 @@ class _Report extends ConsumerState<ReportTab> {
   final from = TextEditingController(text: _yearStart());
   final to = TextEditingController(text: _today());
   RData? data;
+  String account = '';
   var _ask = 0;
 
   RDef get def =>
@@ -798,7 +800,7 @@ class _Report extends ConsumerState<ReportTab> {
     await guard(context, () async {
       final r = await def.build(
         ref.read(servicesProvider),
-        RParams(from: from.text, to: to.text),
+        RParams(from: from.text, to: to.text, account: account),
       );
       if (mounted && mine == _ask) setState(() => data = r);
     });
@@ -843,6 +845,14 @@ class _Report extends ConsumerState<ReportTab> {
           children: [
             SizedBox(width: 180, child: DateF(from, 'من', onChanged: _load)),
             SizedBox(width: 180, child: DateF(to, 'إلى', onChanged: _load)),
+            if (def.filters.contains('account'))
+              AccountPicker(
+                account,
+                onChanged: (v) {
+                  account = v;
+                  _load();
+                },
+              ),
             ExportBar(doc: _doc),
           ],
         ),

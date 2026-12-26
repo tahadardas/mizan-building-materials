@@ -17,7 +17,10 @@ class RParams {
     this.cur = '',
     this.q = '',
     this.productId = 0,
+    this.account = '',
   });
+  /// A node of the chart the report is narrowed to; empty for all of it.
+  String account;
   String from, to, cur, q;
   int productId;
 }
@@ -1321,7 +1324,17 @@ final reportDefs2 = <RDef>[
         }
       }
 
-      for (final root in await chartOfAccounts(sv.db, p.to)) {
+      final tree = await chartOfAccounts(sv.db, p.to);
+      ChartNode? find(List<ChartNode> list) {
+        for (final n in list) {
+          final hit = n.code == p.account ? n : find(n.children);
+          if (hit != null) return hit;
+        }
+        return null;
+      }
+
+      final only = p.account.isEmpty ? null : find(tree);
+      for (final root in only == null ? tree : [only]) {
         await walk(root, 0);
       }
       return RData(
@@ -1338,7 +1351,11 @@ final reportDefs2 = <RDef>[
         out,
         strong: strong,
         numeric: {2, 3, 4, 5, 6, 7},
-        totals: [
+        totals: only != null
+            ? (out.isEmpty
+                  ? null
+                  : ['', 'مجموع «${only.name}»', ...out.first.skip(2)])
+            : [
           '',
           cd == cc ? 'الإجمالي (متوازن)' : 'الإجمالي (غير متوازن!)',
           _m(sum('opening_debit')),
@@ -1352,7 +1369,7 @@ final reportDefs2 = <RDef>[
       );
     },
     needs: 'reports.financial',
-    filters: {'range'},
+    filters: {'range', 'account'},
   ),
   RDef(
     'attendance',

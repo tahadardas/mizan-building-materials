@@ -12,6 +12,7 @@ import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
 import 'doc_opener.dart';
 import 'official_form.dart';
+import 'account_picker.dart';
 import 'report_defs.dart';
 import 'report_tools.dart';
 import 'weekly.dart';
@@ -44,6 +45,8 @@ class _Filters {
   set currency(String v) => kept.set('cur', v);
   int get productId => kept.get('product', 0);
   set productId(int v) => kept.set('product', v);
+  String get account => kept.get('account', '');
+  set account(String v) => kept.set('account', v);
 
   /// The fiscal year of a year-end report: the closed one until July.
   int get year => kept.get(
@@ -58,12 +61,14 @@ class _Filters {
       'البحث «${q.text.trim()}»',
     if (def.filters.contains('cur') && currency.isNotEmpty) 'العملة $currency',
     if (def.filters.contains('product') && productId != 0) 'مادة محددة',
+    if (def.filters.contains('account') && account.isNotEmpty) 'حساب محدد',
   ];
 
   void clear() {
     q.clear();
     currency = '';
     productId = 0;
+    account = '';
   }
 
   void dispose() {
@@ -162,6 +167,7 @@ class _S extends ConsumerState<ReportsScreen> {
       cur: def.filters.contains('cur') ? f.currency : '',
       q: def.filters.contains('q') ? f.q.text : '',
       productId: def.filters.contains('product') ? productId : 0,
+      account: def.filters.contains('account') ? f.account : '',
     );
     kept.set('report', def.id);
     final product = def.filters.contains('product') && productId != 0
@@ -497,6 +503,16 @@ class _S extends ConsumerState<ReportsScreen> {
                                   _run();
                                 },
                               ),
+                            ),
+                            gap(),
+                          ],
+                          if (cur!.filters.contains('account')) ...[
+                            AccountPicker(
+                              _of(cur!).account,
+                              onChanged: (v) {
+                                _of(cur!).account = v;
+                                _run();
+                              },
                             ),
                             gap(),
                           ],

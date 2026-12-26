@@ -67,6 +67,18 @@ void main() {
     expect(names.indexOf('زبائن المدينة') + 1, names.indexOf('زبائن الجملة'));
     expect(data.totals![1], contains('متوازن'));
     expect(data.totals![1], isNot(contains('غير')));
+    // narrowed to one account: it and what is under it, with its own totals
+    final one = await trial.build(
+      sv,
+      RParams(from: '2026-01-01', to: '2026-12-31', account: group),
+    );
+    expect(one.rows.map((r) => r[1].trim()).toList(), [
+      'زبائن المدينة',
+      'زبائن الجملة',
+      names[names.indexOf('زبائن الجملة') + 1],
+    ]);
+    expect(one.totals![1], 'مجموع «زبائن المدينة»');
+    expect(one.totals!.skip(2), one.rows.first.skip(2));
   });
 
   test('what may not be done is refused', () async {
