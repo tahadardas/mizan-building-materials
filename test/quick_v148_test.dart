@@ -1,8 +1,13 @@
 // The focused pack of 1.4.8. Every expected figure is worked out by hand.
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/core/accounting/product_service.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/core/accounting/treasury_service.dart';
+import 'package:mizan/core/backup/backup_service.dart';
+import 'package:mizan/core/database/app_database.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:mizan/core/widgets/grid.dart';
 import 'package:mizan/features/reports/report_defs.dart';
 
@@ -212,5 +217,59 @@ void main() {
     expect(filteredTotals(cols, total, rows)['amount'], '1,000.25');
     rows[1]['currency_code'] = 'SYP';
     expect(filteredTotals(cols, total, rows)['amount'], 'عملات مختلفة');
+  });
+
+  test('10 a V9 file upgrades, backs up and restores with the same books', () async {
+    final dir = await Directory.systemTemp.createTemp('mizan148');
+    final path = '${dir.path}/mizan.db';
+    await loadScenario();
+    await sv.products.savePrices([change(null, d('140000'))]);
+    Future<List<Object?>> books(AppDatabase x) async => [
+      for (final t in const [
+        'products', 'product_prices', 'invoices', 'invoice_items', 'vouchers',
+        'journal_entries', 'journal_lines', 'inventory_movements',
+        'document_issues', 'attachments',
+      ])
+        await x.scalarInt('SELECT COUNT(*) FROM $t'),
+      (await x.q(
+        'SELECT account_id,cashbox_id,contact_id,SUM(debit_base-credit_base) v FROM journal_lines GROUP BY 1,2,3 ORDER BY 1,2,3',
+      )).toString(),
+      (await x.q('SELECT * FROM stock_balances ORDER BY product_id')).toString(),
+    ];
+    final before = await books(db);
+    await db.customStatement("VACUUM INTO '${path.replaceAll("'", "''")}'");
+    // make the copy what 1.4.7 left behind
+    final old = sqlite3.open(path);
+    old.execute('ALTER TABLE invoice_items DROP COLUMN price_source');
+    old.execute('ALTER TABLE invoices DROP COLUMN balance_before');
+    old.execute(
+      "INSERT OR REPLACE INTO app_settings(skey,svalue) VALUES('allow_delete_posted','1')",
+    );
+    old.execute('PRAGMA user_version = 9');
+    old.close();
+    var up = await AppDatabase.open(File(path));
+    expect(await books(up), before);
+    expect(
+      (await up.q1(
+        "SELECT svalue FROM app_settings WHERE skey='allow_delete_posted'",
+      ))!['svalue'],
+      '0',
+    );
+    expect(
+      Directory('${dir.path}/backups')
+          .listSync()
+          .where((f) => f.path.contains('pre-upgrade-v9')),
+      hasLength(1),
+    );
+    final copy = '${dir.path}/copy.db';
+    await up.backupTo(copy);
+    await up.upd('DELETE FROM product_prices');
+    await BackupService.restoreFile(File(path), copy, up.close);
+    up = await AppDatabase.open(File(path));
+    expect(await books(up), before);
+    expect((await up.q1('PRAGMA integrity_check'))!.values.first, 'ok');
+    expect(await up.q('PRAGMA foreign_key_check'), isEmpty);
+    await up.close();
+    await dir.delete(recursive: true);
   });
 }
