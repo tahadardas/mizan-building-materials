@@ -195,6 +195,7 @@ String typeLabel(String t) =>
       'stock_count': 'جرد',
       'voucher': 'سند',
       'invoice': 'فاتورة',
+      'invoice_v': 'نسخة سابقة من فاتورة',
       'custody': 'عهدة موظف',
       'trip': 'نقلة',
       'neg_settle': 'تسوية تكلفة بيع بالسالب',

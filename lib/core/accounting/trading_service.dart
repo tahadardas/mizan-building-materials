@@ -606,14 +606,7 @@ class TradingService {
     // the entry as it stood, kept for the audit log
     final was = await acc.entriesOf('invoice', id);
     Future<void> moveCosts() => recost.around(id, newProducts, () async {
-      await db.upd(
-        "DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type='invoice' AND source_id=?)",
-        [id],
-      );
-      await db.upd(
-        "DELETE FROM journal_entries WHERE source_type='invoice' AND source_id=?",
-        [id],
-      );
+      await acc.supersede('invoice', id);
       await db.upd("UPDATE invoices SET status='draft' WHERE id=?", [id]);
       // a move to another fiscal year gives the document a new number and id
       result = await updateDraft(id, i, post: true);
@@ -683,6 +676,10 @@ class TradingService {
     Future<void> Function()? removed,
   }) async {
     var result = plan.edited ?? 0;
+    // the edited document's own entry is kept, not taken out with the rest
+    if (edit != null && plan.edited != null) {
+      await acc.supersede('invoice', plan.edited!);
+    }
     await recost.takeOut(plan);
     await removed?.call();
     _reposting = true;

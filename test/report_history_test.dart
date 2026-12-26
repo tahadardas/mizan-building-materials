@@ -55,15 +55,20 @@ void main() {
     await sv.trading.saveAndPost(sale('2026-02-02'));
     final s = await sv.trading.saveAndPost(sale('2026-03-20'));
     await sv.trading.cancel(s, 'x');
-    final a = await agingFor(
+    Future<dynamic> aging(String day) async => agingFor(
       db,
       await sv.accounting.accountId('1200'),
       cust,
       'USD',
-      '2026-03-31',
+      day,
     );
+    // before the cancellation both were owed; after it only the older one,
+    // still as old as it is
+    expect((await aging('2026-03-31')).total, d('1000'));
+    final now = DateTime.now().toIso8601String().substring(0, 10);
+    final a = await aging(now);
     expect(a.total, d('500'));
-    expect(a.d30, d('500'));
+    expect(a.d30, 0);
   });
 
   test('the audit center is quiet on sound books', () async {

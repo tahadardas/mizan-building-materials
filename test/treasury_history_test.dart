@@ -32,11 +32,17 @@ void main() {
   setUp(setupDeleting);
   tearDown(() => db.close());
 
-  test('a cancellation is dated on its document', () async {
+  test('a cancellation is dated today, a correction on its document', () async {
     await owing();
     final v = await receipt('2026-02-03', '50');
     await sv.treasury.cancel(v, 'x');
-    expect(await reversedOn(v), '2026-02-03');
+    expect(
+      await reversedOn(v),
+      DateTime.now().toIso8601String().substring(0, 10),
+    );
+    final w = await receipt('2026-02-03', '50');
+    await sv.treasury.cancel(w, 'x', reverseDate: '2026-02-03');
+    expect(await reversedOn(w), '2026-02-03');
   });
 
   test('a debt is not settled twice by back-dating', () async {
@@ -111,10 +117,15 @@ void main() {
     final v = await receipt('2026-02-03', '50');
     await sv.treasury.closeCashbox('2026-02-05', usdBox, await cash(usdBox));
     await expectLater(receipt('2026-02-04', '10'), refused);
-    await expectLater(sv.treasury.cancel(v, 'x'), refused);
+    // back-dating into the counted day is refused; cancelling today is not
+    await expectLater(
+      sv.treasury.cancel(v, 'x', reverseDate: '2026-02-03'),
+      refused,
+    );
     await expectLater(sv.treasury.delete(v), refused);
     await receipt('2026-02-06', '10');
     await sv.accounting.setSetting('allow_closed_day', '1');
     await receipt('2026-02-04', '10');
+    await sv.treasury.cancel(v, 'x');
   });
 }

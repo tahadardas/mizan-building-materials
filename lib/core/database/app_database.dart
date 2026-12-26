@@ -255,6 +255,10 @@ class AppDatabase extends _$AppDatabase {
         // the invoice was issued; old rows stay without either.
         if (from < 10) {
           await _ensureColumns();
+          // deleting posted documents is no longer a choice the program offers
+          await customStatement(
+            "UPDATE app_settings SET svalue='0' WHERE skey='allow_delete_posted'",
+          );
         }
       });
     },

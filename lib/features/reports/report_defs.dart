@@ -115,6 +115,7 @@ Future<List<DRow>> _docs(
   RParams p,
   String type, {
   String extraWhere = '',
+  int grain = 10, // 10: by day, 7: by month
 }) async {
   final rows = await sv.db.q(
     """SELECT v.*, c.name cname,
@@ -133,11 +134,11 @@ Future<List<DRow>> _docs(
         (r['date'] as String).compareTo(p.to) <= 0;
     final revIn =
         rev != null && rev.compareTo(p.from) >= 0 && rev.compareTo(p.to) <= 0;
-    // each leg stands in the month it is dated; a document reversed in its
-    // own month nets to nothing and is left out
+    // each leg stands on the day (or month) it is dated; a document reversed
+    // within the same one nets to nothing and is left out
     final sameMonth =
         rev != null &&
-        rev.substring(0, 7) == (r['date'] as String).substring(0, 7);
+        rev.substring(0, grain) == (r['date'] as String).substring(0, grain);
     if (inRange && !(revIn && sameMonth)) {
       out.add({...r, 'sign': sign});
     }
@@ -176,7 +177,7 @@ Future<RData> _salesByPeriod(
   String type,
   int len,
 ) async {
-  final docs = await _docs(sv, p, type);
+  final docs = await _docs(sv, p, type, grain: len);
   final agg = <String, Map<String, int>>{};
   for (final r in docs) {
     final sg = r['sign'] as int;

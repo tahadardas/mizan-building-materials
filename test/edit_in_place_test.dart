@@ -1,5 +1,5 @@
-// Editing a posted document changes it: same number, no "cancelled" copy and
-// no reversing entry left anywhere.
+// Editing a posted document changes it under the same number, and what it
+// said before stays in the journal, taken back by a reversing entry.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/core/accounting/treasury_service.dart';
@@ -14,16 +14,21 @@ Future<int> bal(String code) async => n(
   "SELECT COALESCE(SUM(l.debit_base-l.credit_base),0) FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.code='$code'",
 );
 
-Future<void> clean(String source, int old) async {
-  expect(
-    await n(
-      "SELECT COUNT(*) FROM journal_entries WHERE source_type='$source' AND source_id=$old",
-    ),
-    0,
-  );
+/// What was posted before the edit is still in the journal, each replaced entry
+/// beside one that takes all of it back.
+Future<void> kept() async {
   expect(
     await n("SELECT COUNT(*) FROM journal_entries WHERE kind='reversal'"),
-    0,
+    greaterThan(0),
+  );
+  expect(
+    await db.q(
+      'SELECT e.source_type,e.source_id,l.account_id,SUM(l.debit_base-l.credit_base) v '
+      'FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id '
+      "WHERE EXISTS(SELECT 1 FROM journal_entries r WHERE r.source_type=e.source_type AND r.source_id=e.source_id AND r.kind='reversal') "
+      'GROUP BY 1,2,3 HAVING v<>0',
+    ),
+    isEmpty,
   );
 }
 
@@ -45,7 +50,7 @@ void main() {
     contact: cust,
   );
 
-  test('a sale keeps its number and leaves no reversal', () async {
+  test('a sale keeps its number and keeps the entry it replaces', () async {
     await sv.trading.saveAndPost(purchase(sand, m3, '20', '5', paid: '100'));
     final a = await sv.trading.saveAndPost(sand10('12'));
     final before = await doc('invoices', a);
@@ -59,7 +64,7 @@ void main() {
       ),
       1,
     );
-    await clean('invoice', a);
+    await kept();
     expect(await bal('1200'), d('26'));
     expect(await stock(sand), d('18'));
     // the next one does not skip a number
@@ -167,7 +172,9 @@ void main() {
     expect(edited, first);
     expect((await doc('invoices', first))['total'], d('120'));
     expect(await books(), right);
-    expect(await n('SELECT COUNT(*) FROM journal_entries'), entries);
+    // the replaced entry stays, with the one that takes it back
+    expect(await n('SELECT COUNT(*) FROM journal_entries'), entries + 2);
+    await kept();
     await sound();
   });
 
@@ -238,7 +245,7 @@ void main() {
     rate: r1,
   );
 
-  test('a voucher keeps its number and leaves no reversal', () async {
+  test('a voucher keeps its number and keeps the entry it replaces', () async {
     final a = await sv.treasury.create(expense('100', '2026-02-03'));
     final before = await doc('vouchers', a);
     final cash = await bal('1010');
@@ -247,7 +254,7 @@ void main() {
     expect(after['number'], before['number']);
     expect(await bal('1010'), cash + d('10'));
     expect(await n('SELECT COUNT(*) FROM vouchers WHERE number<0'), 1);
-    await clean('voucher', a);
+    await kept();
     await sound();
   });
 
@@ -261,7 +268,7 @@ void main() {
     expect(await doc('vouchers', a), before);
   });
 
-  test('a rental keeps its number and leaves no reversal', () async {
+  test('a rental keeps its number and keeps the entry it replaces', () async {
     final ex = await id("SELECT id FROM equipment WHERE name='التركس'");
     Future<int> rent(int hours) => sv.equipment.addRental(
       equipmentId: ex,
@@ -277,7 +284,7 @@ void main() {
     final b = await sv.equipment.replaceDoc('rental', a, () => rent(4));
     expect((await doc('equipment_rentals', b))['number'], before['number']);
     expect(await bal('1200'), d('80'));
-    await clean('rental', a);
+    await kept();
     await sound();
   });
 }

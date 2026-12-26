@@ -137,11 +137,49 @@ class AccountingService {
   /// The number an edited document keeps, waiting for its new content.
   final _keep = <(String, int), int>{};
 
+  /// Keeps the entry of a document that is about to be posted again under the
+  /// same id: it moves to "<source>_v", beside an entry that takes it back on
+  /// the same day, so nothing posted is erased and no balance changes.
+  Future<void> supersede(String source, int id) async {
+    final orig = await db.q1(
+      "SELECT * FROM journal_entries WHERE source_type=? AND source_id=? AND kind='orig'",
+      [source, id],
+    );
+    if (orig == null) return;
+    final eid = orig['id'] as int;
+    final undone = await db.q1(
+      "SELECT 1 FROM journal_entries WHERE source_type=? AND source_id=? AND kind='reversal'",
+      [source, id],
+    );
+    await db.upd(
+      'UPDATE journal_entries SET source_type=?,source_id=? WHERE source_type=? AND source_id=?',
+      ['${source}_v', eid, source, id],
+    );
+    if (undone != null) return;
+    final date = orig['date'] as String;
+    final mirror = await db.ins(
+      "INSERT INTO journal_entries(entry_no,date,source_type,source_id,kind,description,created_by,ts) VALUES(?,?,?,?,'reversal',?,?,?)",
+      [
+        await nextNumber('entry', fiscalYear(date)),
+        date,
+        '${source}_v',
+        eid,
+        'تصحيح: ${orig['description'] ?? ''}',
+        userId,
+        DateTime.now().toIso8601String(),
+      ],
+    );
+    await db.upd(
+      'INSERT INTO journal_lines(entry_id,account_id,debit_base,credit_base,currency_code,debit_orig,credit_orig,rate,contact_id,cashbox_id,employee_id,equipment_id,memo) '
+      'SELECT ?,account_id,credit_base,debit_base,currency_code,credit_orig,debit_orig,rate,contact_id,cashbox_id,employee_id,equipment_id,memo FROM journal_lines WHERE entry_id=?',
+      [mirror, eid],
+    );
+  }
+
   /// Edits a posted document as itself: [cancelOld] undoes it (with all its
-  /// guards), both its entry and the undoing one are then removed, and
-  /// [create] posts the new content under the old number. What was there
-  /// before stays in the audit log only; the old row is left under a negative
-  /// number, which every list skips.
+  /// guards) and [create] posts the new content under the old number. The old
+  /// row stays cancelled, with its entry and the one undoing it, under a
+  /// negative number which every list skips.
   Future<T> editInPlace<T>({
     required String table,
     required String source,
@@ -156,14 +194,6 @@ class AccountingService {
     await checkPeriodOpen((old['date'] ?? old['end_date']) as String);
     final was = await entriesOf(source, id);
     await cancelOld();
-    await db.upd(
-      'DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type=? AND source_id=?)',
-      [source, id],
-    );
-    await db.upd(
-      'DELETE FROM journal_entries WHERE source_type=? AND source_id=?',
-      [source, id],
-    );
     await db.upd('UPDATE $table SET number=? WHERE id=?', [-id, id]);
     _keep[(docType, old['fiscal_year'] as int)] = old['number'] as int;
     try {
@@ -174,6 +204,16 @@ class AccountingService {
           old['created_by'],
           old['created_at'],
           result,
+        ]);
+      }
+      if (result is int && table == 'invoices') {
+        await db.upd('UPDATE invoices SET corrects_id=? WHERE id=?', [
+          id,
+          result,
+        ]);
+        await db.upd('UPDATE invoices SET corrected_by_id=? WHERE id=?', [
+          result,
+          id,
         ]);
       }
       await audit('update', source, id, oldData: {...old, 'entries': was});
@@ -200,7 +240,7 @@ class AccountingService {
     if (old['status'] != 'draft' &&
         await setting('allow_delete_posted', '0') != '1') {
       throw AppException(
-        'المستند المرحّل لا يُحذف حفاظاً على التاريخ المحاسبي. استعمل «إلغاء»: يبقى محفوظاً مع قيده العكسي. (يمكن للمدير تغيير ذلك من الإعدادات ← السياسات)',
+        'المستند المرحّل لا يُحذف حفاظاً على التاريخ المحاسبي. استعمل «إلغاء»: يبقى محفوظاً مع قيده العكسي. ',
       );
     }
     final was = await entriesOf(source, id);
@@ -438,8 +478,9 @@ class AccountingService {
     }
   }
 
-  /// The date a cancellation is booked on: that of the document itself, so no
-  /// day in between shows it as real; today once that period is closed.
+  /// A cancellation is dated the day it is made, so earlier reports keep what
+  /// was true then; never earlier than the document itself. Dating a correction
+  /// on the original day is asked for explicitly by the caller.
   Future<String> reversalDate(String source, int id) async {
     final r = await db.q1(
       "SELECT COALESCE((SELECT date FROM journal_entries WHERE source_type=? AND source_id=? AND kind='orig'),"
@@ -447,11 +488,8 @@ class AccountingService {
       [source, id, source, id],
     );
     final date = r?['d'] as String?;
-    final closed = await setting('closed_through');
-    if (date == null || (closed.isNotEmpty && date.compareTo(closed) <= 0)) {
-      return DateTime.now().toIso8601String().substring(0, 10);
-    }
-    return date;
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    return date != null && date.compareTo(today) > 0 ? date : today;
   }
 
   /// Set while a closing books or takes back its own adjustment.

@@ -114,4 +114,24 @@ void main() {
     expect(netPriceBelow(price, total, 0, cost), isFalse);
     expect(netPriceBelow(price, total, discount, cost), isTrue);
   });
+
+  test('04 a cancellation today leaves the past as it was', () async {
+    await sv.trading.saveAndPost(purchase(gravel, m3, '10', '5', contact: supp));
+    final id = await sv.trading.saveAndPost(
+      sale([
+        ItemInput(productId: gravel, unitId: m3, qty: d('2'), unitPrice: d('9')),
+      ], contact: cust),
+    );
+    Future<int> debt(String until) => db.scalarInt(
+      'SELECT COALESCE(SUM(l.debit_base-l.credit_base),0) FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.contact_id=? AND e.date<=?',
+      [cust, until],
+    );
+    final day = (await db.q1('SELECT date FROM invoices WHERE id=?', [id]))!['date'] as String;
+    await sv.trading.cancel(id, 'خطأ');
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    expect(await debt(day), d('18'));
+    expect(await debt(today), 0);
+    await expectLater(sv.trading.cancel(id, 'مرة ثانية'), throwsA(anything));
+    await expectLater(sv.trading.delete(id), throwsA(anything));
+  });
 }

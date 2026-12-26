@@ -251,30 +251,59 @@ class _S extends ConsumerState<InvoicesScreen> {
   Future<void> _cancel(DRow r) async {
     final sv = ref.read(servicesProvider);
     final reason = TextEditingController();
+    final docDate = r['date'] as String;
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    final mayBackdate =
+        ref.read(sessionProvider)!.can('settings:edit') &&
+        docDate.compareTo(today) < 0;
+    var backdate = false;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('إلغاء المستند'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'سيتم عكس الأثر المحاسبي والمخزني بقيود موثقة ولا يُحذف المستند.',
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          title: const Text('إلغاء المستند'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'المستند ${docNo(r)} بتاريخ $docDate\n'
+                'تاريخ الإلغاء: ${backdate ? docDate : today}',
+              ),
+              gap(),
+              const Text(
+                'يُعكس أثره على الحسابات والصندوق وذمة الطرف والمخزون بقيود موثقة، ويبقى المستند محفوظاً.',
+              ),
+              if (mayBackdate)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: backdate,
+                  onChanged: (v) => set(() => backdate = v ?? false),
+                  title: const Text('تصحيح بتاريخ المستند الأصلي'),
+                ),
+              if (backdate)
+                const Text(
+                  'تنبيه: ستتغير تقارير الفترة السابقة، كأن المستند لم يكن.',
+                  style: TextStyle(color: C.danger),
+                ),
+              gap(),
+              TF(reason, 'سبب الإلغاء'),
+            ],
+          ),
+          actions: [
+            TextButton(
+              style: Act.close.quiet,
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('رجوع'),
             ),
-            gap(),
-            TF(reason, 'سبب الإلغاء'),
+            FilledButton(
+              style: Act.delete.filled,
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('تأكيد الإلغاء'),
+            ),
           ],
         ),
-        actions: [
-          TextButton(style: Act.close.quiet, 
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('رجوع'),
-          ),
-          FilledButton(style: Act.delete.filled, 
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('تأكيد الإلغاء'),
-          ),
-        ],
       ),
     );
     if (ok != true || !mounted) return;
@@ -283,6 +312,7 @@ class _S extends ConsumerState<InvoicesScreen> {
       () => sv.trading.cancel(
         r['id'] as int,
         reason.text.trim().isEmpty ? 'بدون سبب' : reason.text.trim(),
+        reverseDate: backdate ? docDate : null,
       ),
       ok: 'تم الإلغاء',
     )) {
