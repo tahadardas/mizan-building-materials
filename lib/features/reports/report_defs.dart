@@ -1695,7 +1695,7 @@ final reportDefs2 = <RDef>[
         "SELECT e.name,COALESCE(SUM(CASE WHEN a.code IN ('4300','4900','5390') THEN l.credit_base-l.debit_base END),0) rev,COALESCE(SUM(CASE WHEN a.code NOT IN ('4300','4900','5390') THEN l.debit_base-l.credit_base END),0) exp "
         "FROM journal_lines l JOIN accounts a ON a.id=l.account_id JOIN journal_entries j ON j.id=l.entry_id LEFT JOIN invoices i ON j.source_type='invoice' AND i.id=j.source_id "
         "JOIN equipment e ON e.id=COALESCE(l.equipment_id, i.freight_equipment_id) "
-        "WHERE (substr(a.code,1,4) IN ('4300','5300','5350') OR a.code IN ('4900','5390') OR (a.code='5200' AND i.doc_type='purchase')) AND j.date BETWEEN ? AND ? AND has(e.name,?) GROUP BY e.id ORDER BY e.name",
+        "WHERE (substr(a.code,1,4) IN ('4300','5300','5350') OR a.code IN ('4900','5390') OR (a.code='5200' AND i.doc_type='purchase') OR (a.type='expense' AND l.equipment_id IS NOT NULL)) AND j.date BETWEEN ? AND ? AND has(e.name,?) GROUP BY e.id ORDER BY e.name",
         [p.from, p.to, _like(p)],
       );
       return RData(

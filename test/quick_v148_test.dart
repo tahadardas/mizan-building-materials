@@ -2,8 +2,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/core/accounting/product_service.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
+import 'package:mizan/core/accounting/treasury_service.dart';
+import 'package:mizan/features/reports/report_defs.dart';
 
 import 'core_test.dart' hide main;
+import 'load_scenario.dart';
 
 Future<int?> priceOf(int product, int unit, String cur, String kind) async =>
     (await db.q1(
@@ -133,5 +136,64 @@ void main() {
     expect(await debt(today), 0);
     await expectLater(sv.trading.cancel(id, 'مرة ثانية'), throwsA(anything));
     await expectLater(sv.trading.delete(id), throwsA(anything));
+  });
+
+  /// A report's rows as text, its totals last.
+  Future<List<String>> report(String id) async {
+    final def = reportDefs.followedBy(reportDefs2).firstWhere((r) => r.id == id);
+    final r = await def.build(
+      sv,
+      RParams(from: '2026-01-01', to: '2026-12-31'),
+    );
+    return [
+      for (final row in r.rows) row.join('|'),
+      if (r.totals != null) r.totals!.join('|'),
+    ];
+  }
+
+  test('06 every figure of the load, worked out by hand', () async {
+    await loadScenario();
+    await sv.treasury.create(
+      VoucherInput(
+        type: 'receipt',
+        date: '2026-02-03',
+        cashboxId: sypBox,
+        amount: d('1750000'),
+        rate: rate,
+        contactId: cust,
+        debtCurrency: 'SYP',
+        debtAmount: d('1750000'),
+      ),
+    );
+    Future<void> has(String id, String line) async =>
+        expect(await report(id), contains(contains(line)), reason: id);
+    // bought 2,000,000 and hauled for 956,000: 2,956,000 = 295.60 dollars;
+    // sold for 3,750,000 = 375.00; profit 794,000 = 79.40
+    await has('sales_daily', '25||3,750,000|0|3,750,000|SYP');
+    await has('sales_monthly', '2026-02|SYP|1|3,750,000|2,000,000|1,750,000|375.00');
+    await has('purch_monthly', '2026-02|SYP|1|2,000,000|0|2,000,000|200.00');
+    await has('product_profit', 'البحص|25|375.00|295.60|79.40|21.2');
+    await has('product_moves', 'المجموع|متر مكعب|25|25|0');
+    await has('suppliers_bal', 'مورد|SYP||2,000,000');
+    expect(await report('customers_bal'), isEmpty);
+    // boxes: 10,000,000 - 806,000 + 2,000,000 + 1,750,000
+    await has('cash_moves', '1,750,000|0|12,944,000');
+    await has('cash_in_out', 'صندوق الليرة|SYP|سند|11,750,000|806,000');
+    await has('pnl', 'مجمل الربح||79.40');
+    // the truck: charged 956,000, spent 806,000 of diesel and 150,000 of pay
+    await has('equip_profit', 'تريلا المركز|95.60|95.60|0.00');
+    await has('cash_flow', 'المقبوضات من الزبائن|375.00');
+    await has('cash_flow', 'صافي النقد من الأنشطة التشغيلية|294.40');
+    // assets 11,294.40 = owed 215.00 + capital 11,000 + profit 79.40
+    await has('balance_sheet', 'مجموع الموجودات||11,294.40');
+    await has('balance_sheet', '11,294.40');
+    await has('journal', 'الإجمالي|12,236.80|12,236.80');
+    await has('ledger', 'مجموع الحركة|12,236.80|12,236.80');
+    await has('trial', 'الإجمالي (متوازن)|0.00|0.00|12,236.80|12,236.80|11,685.60|11,685.60');
+    await has('driver_trips', '1||150,000|150,000');
+    // changing the price list later moves nothing of the past
+    final before = await report('product_profit');
+    await sv.products.savePrices([change(null, d('999999'))]);
+    expect(await report('product_profit'), before);
   });
 }
