@@ -349,7 +349,7 @@ extension _GridTools on _DataGridState {
               decoration: InputDecoration(
                 hintText: 'بحث داخل الجدول',
                 prefixIcon: const Icon(Icons.search, size: 18),
-                suffixIcon: IconButton(color: Act.close.ink, 
+                suffixIcon: IconButton(color: Act.close.ink,
                   icon: const Icon(Icons.close, size: 16),
                   tooltip: 'إغلاق البحث',
                   onPressed: () {
@@ -523,7 +523,7 @@ extension _GridTools on _DataGridState {
             onSubmitted: (t) => Navigator.pop(d, t),
           ),
           actions: [
-            FilledButton(style: Act.save.filled, 
+            FilledButton(style: Act.save.filled,
               onPressed: () => Navigator.pop(d, input.text),
               child: const Text('حفظ'),
             ),

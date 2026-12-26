@@ -195,11 +195,11 @@ class _Chart extends ConsumerState<ChartTab> {
           child: TF(name, 'اسم الحساب', autofocus: true),
         ),
         actions: [
-          TextButton(style: Act.close.quiet, 
+          TextButton(style: Act.close.quiet,
             onPressed: () => Navigator.pop(c),
             child: const Text('إلغاء'),
           ),
-          FilledButton(style: Act.save.filled, 
+          FilledButton(style: Act.save.filled,
             onPressed: () => Navigator.pop(c, name.text),
             child: const Text('حفظ'),
           ),
@@ -394,7 +394,7 @@ class _Chart extends ConsumerState<ChartTab> {
               onPressed: () => _move(node),
             ),
           if (may && parentFor(code, group: group) != null)
-            OutlinedButton.icon(style: Act.add.quiet, 
+            OutlinedButton.icon(style: Act.add.quiet,
               icon: const Icon(Icons.add, size: 18),
               label: const Text('إضافة حساب فرعي'),
               onPressed: () async {
@@ -405,7 +405,7 @@ class _Chart extends ConsumerState<ChartTab> {
               },
             ),
           if (may && renames)
-            OutlinedButton.icon(style: Act.edit.quiet, 
+            OutlinedButton.icon(style: Act.edit.quiet,
               icon: const Icon(Icons.edit, size: 18),
               label: const Text('تعديل الاسم'),
               onPressed: () async {
@@ -433,7 +433,7 @@ class _Chart extends ConsumerState<ChartTab> {
                 ),
                 child: Text(node.stopped ? 'إعادة تفعيل' : 'إيقاف'),
               ),
-            OutlinedButton.icon(style: Act.delete.quiet, 
+            OutlinedButton.icon(style: Act.delete.quiet,
               icon: const Icon(Icons.delete_outline, size: 18),
               label: const Text('حذف'),
               onPressed: () async {
@@ -655,7 +655,7 @@ class _Partners extends ConsumerState<PartnersTab> {
           'الشركاء ونسبهم من الأرباح',
           actions: [
             if (may)
-              FilledButton.icon(style: Act.add.filled, 
+              FilledButton.icon(style: Act.add.filled,
                 icon: const Icon(Icons.person_add_alt, size: 20),
                 label: const Text('شريك جديد'),
                 onPressed: () => _edit(),
@@ -796,7 +796,7 @@ class _Dialog extends ConsumerState<PartnerDialog> {
       ),
     ),
     actions: [
-      TextButton(style: Act.close.quiet, 
+      TextButton(style: Act.close.quiet,
         onPressed: () => Navigator.pop(context, false),
         child: const Text('إلغاء'),
       ),
