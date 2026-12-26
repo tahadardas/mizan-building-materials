@@ -301,4 +301,27 @@ void main() {
     expect(await rows(t, saved), hasLength(1));
     await close(t);
   });
+
+  testWidgets('F4 brings the field above down, machine included', (t) async {
+    await open(t, showBatchVoucherDialog);
+    Finder input(String key) => find.descendant(
+      of: find.byKey(ValueKey(key)),
+      matching: find.byType(TextField),
+    );
+    await t.enterText(input('batch-amount-0'), '25');
+    await t.enterText(input('batch-desc-0'), 'زيت');
+    await settle(t);
+    for (final field in ['amount', 'desc']) {
+      await t.tap(input('batch-$field-1'));
+      await settle(t);
+      await t.sendKeyEvent(LogicalKeyboardKey.f4);
+      await settle(t);
+    }
+    String text(String key) =>
+        t.widget<TextField>(input(key)).controller!.text;
+    expect(text('batch-amount-1'), '25');
+    expect(text('batch-desc-1'), 'زيت');
+    expect(input('batch-equipment-0'), findsOneWidget);
+    await close(t);
+  });
 }

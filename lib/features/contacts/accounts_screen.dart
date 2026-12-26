@@ -652,6 +652,15 @@ class _SV extends ConsumerState<StatementView> {
     'other': 'حركة أخرى',
   };
 
+  /// Sales are red, purchases green and vouchers orange, so the statement
+  /// reads at a glance. A rental is a sale of the machine's work.
+  static Color? _inkOf(Object? kind) => switch (kind) {
+    'sale' || 'sale_return' || 'rental' => const Color(0xFFB91C1C),
+    'purchase' || 'purchase_return' => const Color(0xFF15803D),
+    'receipt' || 'payment' => const Color(0xFFC2410C),
+    _ => null,
+  };
+
   static String _sideOf(int v) => v == 0 ? '' : (v > 0 ? 'عليه' : 'له');
 
   static const _heads = [
@@ -1002,6 +1011,7 @@ class _SV extends ConsumerState<StatementView> {
             ruled: true,
             copyModule: 'contacts',
             rowColor: (r) => r['ref'] == '' ? C.stripe : null,
+            textColor: (r) => _inkOf(r['kind']),
             onOpen: (r) async {
               final rf = '${r['ref'] ?? ''}';
               if (rf.isEmpty || rf.endsWith(':0')) return;

@@ -121,6 +121,7 @@ class DataGrid extends StatefulWidget {
     this.footer,
     this.dense = false,
     this.rowColor,
+    this.textColor,
     this.ruled = false,
     this.controller,
     this.copyModule,
@@ -132,6 +133,9 @@ class DataGrid extends StatefulWidget {
   /// that record's fields so that opening it opens the record.
   final Widget Function(DRow r)? detail;
   final Color? Function(DRow r)? rowColor;
+
+  /// The colour of a row's writing, when it says what kind of record it is.
+  final Color? Function(DRow r)? textColor;
 
   /// Lines between the columns, as in a ledger. A row marked `_strong` is a
   /// previous-balance or total line.

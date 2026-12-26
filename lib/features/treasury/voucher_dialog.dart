@@ -359,7 +359,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
     others = [
       const Opt('', 'فروقات الصندوق (تسوية)'),
       for (final a in await db.q(
-        "SELECT code,name FROM accounts WHERE is_system=0 AND type<>'expense' AND code NOT LIKE '33%' ORDER BY code",
+        "SELECT code,name FROM accounts WHERE is_system=0 AND type<>'expense' AND code NOT LIKE '33%' AND code NOT GLOB '[1-5]9[0-9][0-9]' ORDER BY code",
       ))
         Opt('${a['code']}', '${a['code']}  ${a['name']}'),
     ];

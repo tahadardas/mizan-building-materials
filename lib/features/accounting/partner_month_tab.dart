@@ -13,6 +13,7 @@ import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 import '../treasury/voucher_dialog.dart';
+import 'account_ledger.dart';
 import 'entry_dialog.dart';
 
 class PartnerMonthTab extends ConsumerStatefulWidget {
@@ -201,7 +202,7 @@ class _Month extends ConsumerState<PartnerMonthTab> {
                       'ربحه من الشهر',
                       'المعتمد',
                       'دُفع له منذ أول الشهر',
-                      'الباقي له',
+                      'رصيده الآن (كل الأشهر)',
                       '',
                     ])
                       _cell(t, bold: true),
@@ -219,7 +220,23 @@ class _Month extends ConsumerState<PartnerMonthTab> {
                             : 'لم يُعتمد',
                       ),
                       _cell(_money(paid(d.partner.code))),
-                      _cell(_money(m.owed[d.partner.code] ?? 0), bold: true),
+                      // the whole of their current account: a click shows it
+                      InkWell(
+                        onTap: () => showAccountLedger(
+                          context,
+                          ref.read(servicesProvider),
+                          d.partner.code,
+                          'جاري الشريك ${d.partner.name}',
+                          base,
+                        ),
+                        child: Tooltip(
+                          message: 'كشف حركة حسابه',
+                          child: _cell(
+                            _money(m.owed[d.partner.code] ?? 0),
+                            bold: true,
+                          ),
+                        ),
+                      ),
                       Padding(
                         padding: const EdgeInsets.all(4),
                         child: OutlinedButton(
@@ -404,7 +421,7 @@ class _Pay extends ConsumerState<_PayDialog> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('الباقي له: ${fmtMoney(widget.owed, widget.base)}'),
+          Text('رصيده الآن: ${fmtMoney(widget.owed, widget.base)}'),
           gap(),
           DD(
             label: 'من صندوق',

@@ -1,3 +1,4 @@
+import '../../core/accounting/chart_service.dart';
 import '../../core/accounting/audit_center.dart';
 import '../../core/accounting/aging.dart';
 import '../../core/excavation.dart';
@@ -5,6 +6,7 @@ import '../../core/fixed.dart';
 import '../../core/services.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/grid_model.dart' show fold;
+import 'cash_flow.dart';
 import 'statements.dart';
 import 'weekly.dart';
 
@@ -1256,6 +1258,14 @@ final reportDefs2 = <RDef>[
     filters: {'range', 'fiscal'},
   ),
   RDef(
+    'cash_flow',
+    'قائمة التدفقات النقدية',
+    'القوائم الختامية',
+    cashFlowStatement,
+    needs: 'profit.view',
+    filters: {'range', 'fiscal'},
+  ),
+  RDef(
     'balance_sheet',
     'الميزانية العمومية',
     'القوائم الختامية',
@@ -1279,6 +1289,41 @@ final reportDefs2 = <RDef>[
       final rows = await sv.accounting.trialBalance(from: p.from, to: p.to);
       int sum(String k) => rows.fold<int>(0, (a, r) => a + (r[k] as int));
       final cd = sum('closing_debit'), cc = sum('closing_credit');
+      // the accounts as a tree: each above what it is made of
+      final out = <List<String>>[];
+      final strong = <int>{};
+      Future<void> walk(ChartNode n, int depth) async {
+        final (where, args) = n.lines;
+        final f = (await sv.db.q1(
+          'SELECT COALESCE(SUM(CASE WHEN e.date<? THEN l.debit_base-l.credit_base ELSE 0 END),0) o,'
+          'COALESCE(SUM(CASE WHEN e.date>=? THEN l.debit_base ELSE 0 END),0) d,'
+          'COALESCE(SUM(CASE WHEN e.date>=? THEN l.credit_base ELSE 0 END),0) c '
+          'FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE ($where) AND e.date<=?',
+          [p.from, p.from, p.from, ...args, p.to],
+        ))!;
+        final open = f['o'] as int, dr = f['d'] as int, cr = f['c'] as int;
+        // nothing on it, nothing under it either
+        if (open == 0 && dr == 0 && cr == 0) return;
+        final close = open + dr - cr;
+        if (n.children.isNotEmpty) strong.add(out.length);
+        out.add([
+          n.code.contains('-') ? '' : n.code,
+          '${'      ' * depth}${n.name}',
+          _m(open > 0 ? open : 0),
+          _m(open < 0 ? -open : 0),
+          _m(dr),
+          _m(cr),
+          _m(close > 0 ? close : 0),
+          _m(close < 0 ? -close : 0),
+        ]);
+        for (final c in n.children) {
+          await walk(c, depth + 1);
+        }
+      }
+
+      for (final root in await chartOfAccounts(sv.db, p.to)) {
+        await walk(root, 0);
+      }
       return RData(
         [
           'الرمز',
@@ -1290,19 +1335,8 @@ final reportDefs2 = <RDef>[
           'ختامي مدين',
           'ختامي دائن',
         ],
-        [
-          for (final r in rows)
-            [
-              '${r['code']}',
-              '${r['name']}',
-              _m(r['opening_debit']),
-              _m(r['opening_credit']),
-              _m(r['debit']),
-              _m(r['credit']),
-              _m(r['closing_debit']),
-              _m(r['closing_credit']),
-            ],
-        ],
+        out,
+        strong: strong,
         numeric: {2, 3, 4, 5, 6, 7},
         totals: [
           '',

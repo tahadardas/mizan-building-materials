@@ -22,7 +22,7 @@ Future<bool?> showBatchVoucherDialog(BuildContext c) => Windows.i.open<bool>(
 );
 
 class _Row {
-  int? target;
+  int? target, equipment;
   final amount = TextEditingController();
   final desc = TextEditingController();
   final focus = FocusNode();
@@ -50,7 +50,7 @@ class _BS extends ConsumerState<BatchVoucherDialog>
   final note = TextEditingController();
   final key = 'b-${DateTime.now().microsecondsSinceEpoch}';
   List<DRow> boxes = [];
-  List<Opt> contacts = [], expTypes = [];
+  List<Opt> contacts = [], expTypes = [], machines = [];
   int? boxId;
   String base = 'USD';
   final rows = <_Row>[_Row(), _Row(), _Row()];
@@ -122,6 +122,9 @@ class _BS extends ConsumerState<BatchVoucherDialog>
     expTypes = (await sv.db.q(
       'SELECT id,name FROM expense_types WHERE active=1 ORDER BY id',
     )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
+    machines = (await sv.db.q(
+      'SELECT id,name FROM equipment WHERE active=1 ORDER BY id',
+    )).map((r) => Opt(r['id']!, '${r['name']}')).toList();
     if (boxes.isNotEmpty) boxId = boxes.first['id'] as int;
     await _rate();
     if (!mounted) return;
@@ -159,7 +162,8 @@ class _BS extends ConsumerState<BatchVoucherDialog>
     rate.text,
     note.text,
     boxId,
-    for (final r in rows) '${r.target}:${r.amount.text}:${r.desc.text}',
+    for (final r in rows)
+      '${r.target}:${r.equipment}:${r.amount.text}:${r.desc.text}',
   ].join('|');
 
   Future<void> _save() async {
@@ -169,7 +173,7 @@ class _BS extends ConsumerState<BatchVoucherDialog>
     final ok = await guard(context, () async {
       final used = [
         for (final r in rows)
-          if (moneyOf(r.amount) > 0 || r.target != null) r,
+          if (moneyOf(r.amount) > 0 || r.target != null || r.equipment != null) r,
       ];
       if (used.isEmpty) throw AppException('أدخل سطراً واحداً على الأقل');
       final rt = Fx.tryParse(rate.text, Fx.rScale) ?? 0;
@@ -194,6 +198,7 @@ class _BS extends ConsumerState<BatchVoucherDialog>
             rate: rt,
             contactId: type == 'expense' ? null : r.target,
             expenseTypeId: type == 'expense' ? r.target : null,
+            equipmentId: type == 'expense' ? r.equipment : null,
             description: d.isEmpty ? null : d,
             requestKey: '$key-$i',
           ),
@@ -209,6 +214,31 @@ class _BS extends ConsumerState<BatchVoucherDialog>
     }
   }
 
+  /// F4 in a field brings down what the line above holds in it. Handled even
+  /// on the first line, so it never opens the payment voucher from here.
+  Widget _down(int i, void Function(_Row above, _Row row) copy, Widget field) =>
+      Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: (_, e) {
+          if (e.logicalKey != LogicalKeyboardKey.f4) {
+            return KeyEventResult.ignored;
+          }
+          if (e is KeyDownEvent && i > 0) {
+            setState(() => copy(rows[i - 1], rows[i]));
+          }
+          return KeyEventResult.handled;
+        },
+        child: field,
+      );
+
+  static void _copyText(TextEditingController from, TextEditingController to) {
+    to.value = TextEditingValue(
+      text: from.text,
+      selection: TextSelection.collapsed(offset: from.text.length),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return guarded(
@@ -219,7 +249,7 @@ class _BS extends ConsumerState<BatchVoucherDialog>
         },
         child: Dialog(
           child: SizedBox(
-            width: 860,
+            width: 960,
             height: 600,
             child: loading
                 ? const Center(child: CircularProgressIndicator())
@@ -251,6 +281,7 @@ class _BS extends ConsumerState<BatchVoucherDialog>
                                   type = v as String;
                                   for (final r in rows) {
                                     r.target = null;
+                                    r.equipment = null;
                                   }
                                 }),
                               ),
@@ -312,6 +343,16 @@ class _BS extends ConsumerState<BatchVoucherDialog>
                                   style: const TextStyle(color: Colors.white),
                                 ),
                               ),
+                              if (type == 'expense') ...[
+                                gap(),
+                                const Expanded(
+                                  flex: 3,
+                                  child: Text(
+                                    'الآلية (اختياري)',
+                                    style: TextStyle(color: Colors.white),
+                                  ),
+                                ),
+                              ],
                               gap(),
                               Expanded(
                                 flex: 2,
@@ -350,36 +391,68 @@ class _BS extends ConsumerState<BatchVoucherDialog>
                                     Expanded(
                                       flex: 3,
                                       key: ValueKey('batch-account-$i'),
-                                      child: Picker(
-                                        label: '',
-                                        options: targets,
-                                        value: r.target,
-                                        focusNode: r.focus,
-                                        autofocus: i == 0 && rows.length == 3,
-                                        onChanged: (o) => setState(
-                                          () => r.target = o?.id as int?,
+                                      child: _down(
+                                        i,
+                                        (a, b) => b.target = a.target,
+                                        Picker(
+                                          label: '',
+                                          options: targets,
+                                          value: r.target,
+                                          focusNode: r.focus,
+                                          autofocus: i == 0 && rows.length == 3,
+                                          onChanged: (o) => setState(
+                                            () => r.target = o?.id as int?,
+                                          ),
                                         ),
                                       ),
                                     ),
+                                    if (type == 'expense') ...[
+                                      gap(),
+                                      Expanded(
+                                        flex: 3,
+                                        key: ValueKey('batch-equipment-$i'),
+                                        child: _down(
+                                          i,
+                                          (a, b) => b.equipment = a.equipment,
+                                          Picker(
+                                            label: '',
+                                            options: machines,
+                                            value: r.equipment,
+                                            onChanged: (o) => setState(
+                                              () =>
+                                                  r.equipment = o?.id as int?,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                     gap(),
                                     Expanded(
                                       flex: 2,
                                       key: ValueKey('batch-amount-$i'),
-                                      child: TF(
-                                        r.amount,
-                                        '',
-                                        num: true,
-                                        onChanged: (_) => setState(() {}),
+                                      child: _down(
+                                        i,
+                                        (a, b) => _copyText(a.amount, b.amount),
+                                        TF(
+                                          r.amount,
+                                          '',
+                                          num: true,
+                                          onChanged: (_) => setState(() {}),
+                                        ),
                                       ),
                                     ),
                                     gap(),
                                     Expanded(
                                       flex: 4,
                                       key: ValueKey('batch-desc-$i'),
-                                      child: TF(
-                                        r.desc,
-                                        '',
-                                        onSubmit: () => _nextRow(i),
+                                      child: _down(
+                                        i,
+                                        (a, b) => _copyText(a.desc, b.desc),
+                                        TF(
+                                          r.desc,
+                                          '',
+                                          onSubmit: () => _nextRow(i),
+                                        ),
                                       ),
                                     ),
                                     SizedBox(
@@ -404,6 +477,11 @@ class _BS extends ConsumerState<BatchVoucherDialog>
                               onPressed: _addRow,
                               icon: const Icon(Icons.add),
                               label: const Text('سطر جديد'),
+                            ),
+                            gap(),
+                            const Text(
+                              'F4: نسخ من السطر الأعلى',
+                              style: TextStyle(color: C.muted, fontSize: 12),
                             ),
                             gap(),
                             Expanded(

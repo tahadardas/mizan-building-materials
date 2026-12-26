@@ -103,7 +103,9 @@ void main() {
 
   test('the accounts the documents keep are closed to hand entries', () async {
     await expectLater(sv.accounts.add('1200', 'x'), throwsA(anything));
-    await expectLater(sv.accounts.rename('4100', 'x'), throwsA(anything));
+    // only the name is the user's: the program posts by code
+    await sv.accounts.rename('4100', 'إيراد المبيعات');
+    await expectLater(sv.accounts.remove('4100'), throwsA(anything));
     for (final code in ['1200', '1100', '5400']) {
       await expectLater(
         sv.treasury.create(voucher('adjustment', d('1'), account: code)),

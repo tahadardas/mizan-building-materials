@@ -151,6 +151,11 @@ class _Chart extends ConsumerState<ChartTab> {
                 style: const TextStyle(color: C.muted, fontSize: 12),
               ),
             ),
+            if (isGroup(n.code))
+              const Padding(
+                padding: EdgeInsetsDirectional.only(end: 4),
+                child: Icon(Icons.folder_outlined, size: 16, color: C.muted),
+              ),
             Expanded(
               child: Text(
                 n.name,
@@ -201,6 +206,103 @@ class _Chart extends ConsumerState<ChartTab> {
     );
   }
 
+  /// Every aggregate account of the tree with its name.
+  List<ChartNode> _groups() {
+    final out = <ChartNode>[];
+    void walk(ChartNode n) {
+      if (isGroup(n.code)) out.add(n);
+      n.children.forEach(walk);
+    }
+
+    roots.forEach(walk);
+    return out;
+  }
+
+  Future<void> _move(ChartNode node) async {
+    final sv = ref.read(servicesProvider);
+    final targets = [
+      for (final g in _groups())
+        if (g.code[0] == node.code[0] && g.code != node.code) g,
+    ];
+    // '' is back where the program keeps it
+    final to = await showDialog<String>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        title: Text('نقل «${node.name}» تحت'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(c, ''),
+            child: const Text('موضعه الأصلي'),
+          ),
+          for (final g in targets)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(c, g.code),
+              child: Text('${g.code} • ${g.name}'),
+            ),
+          if (targets.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('أنشئ أولاً حساباً تجميعياً في هذا الصنف'),
+            ),
+        ],
+      ),
+    );
+    if (to == null) return;
+    if (to.isNotEmpty) open.add(to);
+    await _change(
+      () => sv.accounts.move(node.code, to.isEmpty ? null : to),
+      'نُقل الحساب',
+    );
+  }
+
+  /// Puts a customer's or a supplier's account under an aggregate account.
+  Future<void> _link(ChartNode group) async {
+    final sv = ref.read(servicesProvider);
+    final customers = group.code.startsWith('1');
+    final rows = await sv.db.q(
+      'SELECT id,code,name FROM contacts WHERE active=1 AND ${customers ? 'is_customer' : 'is_supplier'}=1 ORDER BY name',
+    );
+    if (!mounted) return;
+    int? picked_;
+    final id = await showDialog<int>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(
+          '${customers ? 'ربط زبون' : 'ربط مورد'} بالحساب «${group.name}»',
+        ),
+        content: SizedBox(
+          width: 420,
+          child: Picker(
+            label: customers ? 'الزبون' : 'المورد',
+            options: [
+              for (final r in rows)
+                Opt(r['id'] as int, '${r['name']}  (${r['code']})'),
+            ],
+            value: null,
+            onChanged: (o) => picked_ = o?.id as int?,
+          ),
+        ),
+        actions: [
+          TextButton(
+            style: Act.close.quiet,
+            onPressed: () => Navigator.pop(c),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, picked_),
+            child: const Text('ربط'),
+          ),
+        ],
+      ),
+    );
+    if (id == null) return;
+    open.add(group.code);
+    await _change(
+      () => sv.accounts.move('${customers ? '1200' : '2100'}-$id', group.code),
+      'رُبط الحساب',
+    );
+  }
+
   /// The card of the picked account: where it closes and what may be done.
   Widget _card(ChartNode node) {
     final sv = ref.read(servicesProvider);
@@ -208,6 +310,9 @@ class _Chart extends ConsumerState<ChartTab> {
     final may = ref.read(sessionProvider)?.can('settings:edit') ?? false;
     final own =
         !code.contains('-') && !code.startsWith('33') && node.system == false;
+    final group = isGroup(code);
+    final renames =
+        !code.contains('-') && !code.startsWith('33') && code.length >= 4;
     final note = switch (code.split('-').first) {
       '1010' => 'الصناديق تضاف من إعداداتها في قسم الصندوق',
       '1200' || '2100' => 'الحسابات الفرعية تضاف من «الزبائن والموردون»',
@@ -227,6 +332,35 @@ class _Chart extends ConsumerState<ChartTab> {
             ),
             style: const TextStyle(color: C.muted, fontSize: 12),
           ),
+          if (may && (code.length == 1 || group))
+            OutlinedButton.icon(
+              style: Act.add.quiet,
+              icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+              label: const Text('حساب تجميعي جديد'),
+              onPressed: () async {
+                final name = await _ask1('حساب تجميعي تحت «${node.name}»');
+                if (name == null) return;
+                open.add(code);
+                await _change(
+                  () => sv.accounts.addGroup(code, name),
+                  'أضيف الحساب',
+                );
+              },
+            ),
+          if (may && group && (code[0] == '1' || code[0] == '2'))
+            OutlinedButton.icon(
+              style: Act.add.quiet,
+              icon: const Icon(Icons.link, size: 18),
+              label: Text(code[0] == '1' ? 'ربط زبون' : 'ربط مورد'),
+              onPressed: () => _link(node),
+            ),
+          if (may && code.length >= 4)
+            OutlinedButton.icon(
+              style: Act.edit.quiet,
+              icon: const Icon(Icons.drive_file_move_outline, size: 18),
+              label: const Text('نقل تحت…'),
+              onPressed: () => _move(node),
+            ),
           if (may && parentFor(code) != null)
             OutlinedButton.icon(style: Act.add.quiet, 
               icon: const Icon(Icons.add, size: 18),
@@ -238,7 +372,7 @@ class _Chart extends ConsumerState<ChartTab> {
                 await _change(() => sv.accounts.add(code, name), 'أضيف الحساب');
               },
             ),
-          if (may && own) ...[
+          if (may && renames)
             OutlinedButton.icon(style: Act.edit.quiet, 
               icon: const Icon(Icons.edit, size: 18),
               label: const Text('تعديل الاسم'),
@@ -251,6 +385,7 @@ class _Chart extends ConsumerState<ChartTab> {
                 );
               },
             ),
+          if (may && own) ...[
             if (node.expenseType)
               OutlinedButton(
                 onPressed: () => _change(

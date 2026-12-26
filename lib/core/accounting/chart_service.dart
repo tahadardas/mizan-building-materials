@@ -7,10 +7,28 @@ import '../database/app_database.dart';
 /// Lines a node stands for: a WHERE fragment over journal_lines l / accounts a.
 typedef Lines = (String, List<Object?>);
 
+/// Where the user put accounts under their own aggregate accounts, by node
+/// code (an account, or 'account-party'). It changes what is shown and added
+/// up, never an entry.
+const treeSetting = 'account_tree';
+
+/// An aggregate account: it groups others and receives no entry of its own.
+bool isGroup(String code) => RegExp(r'^[1-5]9\d\d$').hasMatch(code);
+
+Future<Map<String, String>> accountTree(AppDatabase db) async {
+  final r = await db.q1('SELECT svalue FROM app_settings WHERE skey=?', [
+    treeSetting,
+  ]);
+  final text = r?['svalue'] as String?;
+  return text == null || text.isEmpty
+      ? {}
+      : (jsonDecode(text) as Map).cast<String, String>();
+}
+
 class ChartNode {
   ChartNode(this.code, this.name, this.lines);
   final String code, name;
-  final Lines lines;
+  Lines lines;
   final children = <ChartNode>[];
   int debit = 0, credit = 0;
 
@@ -143,7 +161,97 @@ Future<List<ChartNode>> chartOfAccounts(AppDatabase db, String asOf) async {
         ..credit += n.credit;
     }
   }
+  await _place(db, roots.values.toList(), await accountTree(db));
   return [...roots.values];
+}
+
+/// Moves what the user placed under an aggregate account, taking its figures
+/// and its lines away from where it was.
+Future<void> _place(
+  AppDatabase db,
+  List<ChartNode> roots,
+  Map<String, String> tree,
+) async {
+  if (tree.isEmpty) return;
+  // the nodes and the one above each
+  final byCode = <String, ChartNode>{};
+  final above = <ChartNode, ChartNode>{};
+  void index(ChartNode n) {
+    byCode[n.code] = n;
+    for (final c in n.children) {
+      above[c] = n;
+      index(c);
+    }
+  }
+
+  roots.forEach(index);
+  // a party placed before anything was recorded on their account
+  for (final key in tree.keys) {
+    if (byCode.containsKey(key) || !key.contains('-')) continue;
+    final [code, id] = key.split('-');
+    final detail = _details[code];
+    if (detail == null) continue;
+    final (column, table) = detail;
+    final r = await db.q1('SELECT name FROM $table WHERE id=?', [
+      int.parse(id),
+    ]);
+    if (r == null) continue;
+    byCode[key] = ChartNode(key, '${r['name']}', (
+      'a.code=? AND l.$column=?',
+      [code, int.parse(id)],
+    ));
+  }
+  void shift(ChartNode? from, int debit, int credit) {
+    for (var n = from; n != null; n = above[n]) {
+      n
+        ..debit += debit
+        ..credit += credit;
+    }
+  }
+
+  for (final entry in tree.entries) {
+    final node = byCode[entry.key], group = byCode[entry.value];
+    if (node == null || group == null || !isGroup(group.code)) continue;
+    // never under itself
+    var loop = false;
+    for (ChartNode? n = group; n != null; n = above[n]) {
+      loop = loop || n == node;
+    }
+    if (loop) continue;
+    final old = above[node];
+    if (old != null) {
+      shift(old, -node.debit, -node.credit);
+      old.children.remove(node);
+      // the account it left no longer counts its lines
+      for (var n = old; above[n] != null; n = above[n]!) {
+        if (isGroup(n.code) || n.code == '33') continue;
+        final (where, args) = n.lines;
+        final (mine, mineArgs) = node.lines;
+        n.lines = (
+          '($where) AND NOT COALESCE(($mine),0)',
+          [...args, ...mineArgs],
+        );
+      }
+    }
+    group.children.add(node);
+    above[node] = group;
+    shift(group, node.debit, node.credit);
+  }
+  // an aggregate account is exactly what lies under it
+  Lines gather(ChartNode n) {
+    final parts = [for (final c in n.children) gather(c)];
+    if (isGroup(n.code)) {
+      n.lines = parts.isEmpty
+          ? ('0', [])
+          : (
+              '(${parts.map((p) => '(${p.$1})').join(' OR ')})',
+              [for (final p in parts) ...p.$2],
+            );
+    }
+    return n.lines;
+  }
+
+  roots.forEach(gather);
 }
 
 class LedgerLine {

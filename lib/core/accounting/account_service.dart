@@ -6,6 +6,7 @@ import 'dart:convert';
 import '../database/app_database.dart';
 import '../permissions/permissions.dart';
 import 'accounting_service.dart';
+import 'chart_service.dart';
 
 /// Where a sub-account may be added by hand. The rest are kept by the
 /// documents themselves (stock, parties, wages) and must stay whole.
@@ -27,6 +28,14 @@ String closingAccount(String code) {
 /// The expense account new sub-accounts of [code] go under, or the class of a
 /// general account; null when nothing may be added there.
 String? parentFor(String code) {
+  // under an aggregate account: a new account of its class
+  if (isGroup(code)) {
+    return code.startsWith('3')
+        ? null
+        : code.startsWith('5')
+        ? '5400'
+        : code[0];
+  }
   if (code == '5') return '5400';
   if (openClasses.containsKey(code)) return code;
   if (code.contains('-') || code.length < 4) return null;
@@ -112,8 +121,73 @@ class AccountService {
           jsonEncode({...await _types(), '$id': code}),
         );
       }
+      if (isGroup(under)) await _setPlace(code, under);
       await acc.audit('add', 'account', code, newData: {'name': n});
       return code;
+    });
+  }
+
+  static const _types5 = {
+    '1': 'asset',
+    '2': 'liability',
+    '3': 'equity',
+    '4': 'revenue',
+    '5': 'expense',
+  };
+
+  Future<void> _setPlace(String key, String? group) async {
+    final tree = await accountTree(db);
+    group == null ? tree.remove(key) : tree[key] = group;
+    await acc.setSetting(treeSetting, jsonEncode(tree));
+  }
+
+  /// A new aggregate account under a class or another aggregate account.
+  Future<String> addGroup(String under, String name) async {
+    session().need('settings:edit');
+    if (!_types5.containsKey(under) && !isGroup(under)) {
+      throw AppException('الحساب التجميعي يوضع تحت صنف أو حساب تجميعي');
+    }
+    final cls = under[0];
+    return db.transaction(() async {
+      final n = await _clean(name);
+      final code = await _next('${cls}9', 2);
+      await db.ins(
+        'INSERT INTO accounts(code,name,type,is_system) VALUES(?,?,?,0)',
+        [code, n, _types5[cls]],
+      );
+      if (isGroup(under)) await _setPlace(code, under);
+      await acc.audit('add', 'account', code, newData: {'name': n});
+      return code;
+    });
+  }
+
+  /// Shows [key] (an account, or 'account-party') under [group], or back
+  /// where it was when null. Nothing posted is touched.
+  Future<void> move(String key, String? group) async {
+    session().need('settings:edit');
+    final code = key.split('-').first;
+    if (code.length < 4) throw AppException('لا ينقل هذا البند');
+    if (await db.q1('SELECT 1 FROM accounts WHERE code=?', [code]) == null) {
+      throw AppException('حساب غير موجود');
+    }
+    await db.transaction(() async {
+      if (group != null) {
+        if (!isGroup(group) ||
+            await db.q1('SELECT 1 FROM accounts WHERE code=?', [group]) ==
+                null) {
+          throw AppException('اختر حساباً تجميعياً');
+        }
+        if (group[0] != code[0]) {
+          throw AppException('لا ينقل الحساب إلى صنف آخر');
+        }
+        final tree = await accountTree(db);
+        final seen = <String>{};
+        for (String? g = group; g != null && seen.add(g); g = tree[g]) {
+          if (g == key) throw AppException('لا يوضع الحساب تحت نفسه');
+        }
+      }
+      await _setPlace(key, group);
+      await acc.audit('edit', 'account', key, newData: {'under': group});
     });
   }
 
@@ -135,7 +209,14 @@ class AccountService {
   }
 
   Future<void> rename(String code, String name) async {
-    await _need(code);
+    // the program posts by code, so its own accounts may be called anything
+    session().need('settings:edit');
+    if (await db.q1('SELECT 1 FROM accounts WHERE code=?', [code]) == null) {
+      throw AppException('حساب غير موجود');
+    }
+    if (code.startsWith('33')) {
+      throw AppException('اسم الشريك يعدّل من تبويب «الشركاء»');
+    }
     await db.transaction(() async {
       final n = await _clean(name, except: code);
       await db.upd('UPDATE accounts SET name=? WHERE code=?', [n, code]);
@@ -178,7 +259,8 @@ class AccountService {
         'SELECT 1 FROM accounts WHERE code LIKE ? AND code<>?',
         ['$code%', code],
       );
-      if (used != null || below != null) {
+      final held = (await accountTree(db)).containsValue(code);
+      if (used != null || below != null || held) {
         throw AppException('لا يحذف حساب عليه حركات أو تحته حسابات');
       }
       final types = await _types();
@@ -202,6 +284,7 @@ class AccountService {
       }
       await acc.setSetting('levy_types', jsonEncode(types));
       await db.upd('DELETE FROM accounts WHERE code=?', [code]);
+      await _setPlace(code, null);
       acc.forgetAccount(code);
       await acc.audit('delete', 'account', code);
     });

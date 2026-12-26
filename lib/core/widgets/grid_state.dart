@@ -610,7 +610,7 @@ class _DataGridState extends State<DataGrid> {
           : ((c.type == CT.status && r[c.key] == 'cancelled') ||
                     (c.numeric && t.trimLeft().startsWith('-'))
                 ? C.danger
-                : C.text),
+                : widget.textColor?.call(r) ?? C.text),
     );
     Widget w = Text(
       head || c.numeric ? t : bidi(t),
