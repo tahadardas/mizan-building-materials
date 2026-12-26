@@ -220,10 +220,7 @@ class TradingService {
         'SELECT number,fiscal_year FROM invoices WHERE id=?',
         [id],
       );
-      await db.upd(
-        'UPDATE equipment_trips SET purchase_invoice_id=NULL WHERE purchase_invoice_id=?',
-        [id],
-      );
+      await _releaseTrips(id);
       await db.upd('DELETE FROM trip_allocations WHERE invoice_id=?', [id]);
       await db.upd('DELETE FROM invoice_items WHERE invoice_id=?', [id]);
       await db.upd('DELETE FROM invoices WHERE id=?', [id]);
@@ -248,7 +245,11 @@ class TradingService {
     if (h['doc_type'] != i.docType)
       throw AppException('لا يمكن تغيير نوع المستند');
     if (reason.trim().isEmpty) throw AppException('اكتب سبب التصحيح');
-    return db.transaction(() async {
+    final products = {
+      for (final l in i.items) l.productId,
+      ...await _productsOf(id),
+    };
+    Future<int> correct() => _keepingHistory(products, () async {
       final vch = await db.scalarInt(
         "SELECT COUNT(*) FROM vouchers WHERE invoice_id=? AND status='posted'",
         [id],
@@ -276,6 +277,8 @@ class TradingService {
         }
       }
       inv.backdating = sale;
+      _factors = await _factorsOf(id);
+      if (sale) inv.asOf = await inv.costsBefore(id, i.date);
       var nid = id;
       Future<void> rewrite() => _onOldDate(id, sale, () async {
         nid = await acc.editInPlace(
@@ -317,7 +320,65 @@ class TradingService {
       await acc.assertCash([?(h['cashbox_id'] as int?), ?i.cashboxId], boxes);
       return nid;
     });
+    return db.transaction(() async {
+      final truck = await _loggedTruck(id);
+      final nid = await correct();
+      if (truck != null) {
+        await _dropTrips(id);
+        await _writeTrips(nid, truck);
+      }
+      return nid;
+    });
   }
+
+  /// The unit factors of the document being rewritten.
+  Map<(int, int), int> _factors = const {};
+
+  Future<Map<(int, int), int>> _factorsOf(int invoiceId) async => {
+    for (final r in await db.q(
+      'SELECT product_id p, unit_id u, factor f FROM invoice_items WHERE invoice_id=?',
+      [invoiceId],
+    ))
+      (r['p'] as int, r['u'] as int): r['f'] as int,
+  };
+
+  Future<List<int>> _productsOf(int invoiceId) async => [
+    for (final r in await db.q(
+      'SELECT DISTINCT product_id p FROM invoice_items WHERE invoice_id=?',
+      [invoiceId],
+    ))
+      r['p'] as int,
+  ];
+
+  /// Runs [act] in one transaction and refuses it when, without permission to
+  /// sell below zero, it leaves a material short on some past day.
+  Future<T> _keepingHistory<T>(
+    Iterable<int> products,
+    Future<T> Function() act,
+  ) => db.transaction(() async {
+    final strict = await acc.setting('allow_negative_stock', '0') != '1';
+    final before = strict ? await inv.lows(products) : const <int, int>{};
+    final T result;
+    try {
+      result = await act();
+    } finally {
+      inv.asOf = const {};
+      _factors = const {};
+    }
+    if (strict) {
+      for (final e in (await inv.lows(products)).entries) {
+        if (e.value < 0 && e.value < before[e.key]!) {
+          final p = await db.q1('SELECT name FROM products WHERE id=?', [
+            e.key,
+          ]);
+          throw AppException(
+            'العملية تجعل مخزون ${p?['name']} سالباً في تاريخ سابق (${Fx.qty(e.value)}): لم تكن الكمية قد وصلت يومها.',
+          );
+        }
+      }
+    }
+    return result;
+  });
 
   Future<void> postDraft(int id) async {
     final r = await db.q1('SELECT doc_type FROM invoices WHERE id=?', [id]);
@@ -372,7 +433,7 @@ class TradingService {
     if (h == null) throw AppException('الفاتورة غير موجودة');
     _req('${_mod(h['doc_type'] as String)}:cancel');
     final sale = h['doc_type'] == 'sale';
-    await db.transaction(() async {
+    await _keepingHistory(await _productsOf(id), () async {
       final vch = await db.scalarInt(
         "SELECT COUNT(*) FROM vouchers WHERE invoice_id=? AND status='posted'",
         [id],
@@ -410,6 +471,7 @@ class TradingService {
             ),
           );
           await acc.assertCash([?(h['cashbox_id'] as int?)], boxes);
+          await _dropTrips(id);
           return;
         } on AppException {
           // the ordinary rules below say why it cannot go
@@ -457,6 +519,7 @@ class TradingService {
         }
       }
       await acc.assertCash([?(h['cashbox_id'] as int?)], boxes);
+      await _dropTrips(id);
     });
   }
 
@@ -815,7 +878,11 @@ class TradingService {
       } else {
         if (p['active'] != 1) throw AppException('المادة ${p['name']} موقوفة');
         final u = await inv.unitInfo(it.productId, it.unitId);
-        if (!u.active) throw AppException('الوحدة موقوفة للمادة ${p['name']}');
+        // a document being rewritten keeps the unit as it was written
+        final kept = _factors[(it.productId, it.unitId)];
+        if (!u.active && kept == null) {
+          throw AppException('الوحدة موقوفة للمادة ${p['name']}');
+        }
         if (i.docType == 'purchase' && !u.canBuy) {
           throw AppException('الوحدة غير متاحة للشراء للمادة ${p['name']}');
         }
@@ -832,8 +899,8 @@ class TradingService {
         lines.add((
           it: it,
           unit: it.unitId,
-          factor: u.factor,
-          qb: InventoryService.convert(it.qty, u.factor),
+          factor: kept ?? u.factor,
+          qb: InventoryService.convert(it.qty, kept ?? u.factor),
           lt: lt,
           price: it.unitPrice,
           disc: 0,
@@ -968,7 +1035,7 @@ class TradingService {
         i.cashboxId,
         i.originalInvoiceId,
         i.freightMode,
-        i.freightAmount,
+        await _standardFreight(i),
         i.freightCarrierId,
         i.freightPaid,
         i.freightEquipmentId,
@@ -1019,6 +1086,156 @@ class TradingService {
   /// Links ONLY the trips the user selected to this purchase invoice and stores
   /// how much of each one it bills. The own-transport charge is verified here
   /// from those quantities, never trusted from the screen.
+  /// The trips invoice [id] let go of point at another invoice that still
+  /// takes part of them, when there is one.
+  Future<void> _releaseTrips(int id) => db.upd(
+    'UPDATE equipment_trips SET purchase_invoice_id=(SELECT a.invoice_id FROM trip_allocations a JOIN invoices v ON v.id=a.invoice_id '
+    "WHERE a.trip_id=equipment_trips.id AND v.status='posted' AND v.id<>? ORDER BY a.id DESC LIMIT 1) WHERE purchase_invoice_id=?",
+    [id, id],
+  );
+
+  /// Writes the loads of a posted purchase or sale to the trips log of truck
+  /// [equipmentId], one for each material. A record only: the invoice already
+  /// moved the goods and the money. Asking twice writes nothing more.
+  Future<void> recordTrip(int invoiceId, int equipmentId) async {
+    _req('equipment.trips');
+    await db.transaction(() async {
+      final h = await db.q1('SELECT * FROM invoices WHERE id=?', [invoiceId]);
+      final type = h?['doc_type'];
+      if (h == null ||
+          h['status'] != 'posted' ||
+          (type != 'purchase' && type != 'sale')) {
+        throw AppException(
+          'تُرحَّل إلى النقلات فواتير الشراء والبيع المرحَّلة',
+        );
+      }
+      final there = await db.q1(
+        "SELECT 1 FROM equipment_trips WHERE request_key=? AND stock_state<>'cancelled'",
+        ['invoice:$invoiceId'],
+      );
+      if (there != null) return;
+      if ((await tripsOf(invoiceId)).isNotEmpty) {
+        throw AppException('الفاتورة مرتبطة بنقلات مسجَّلة مسبقاً');
+      }
+      await _writeTrips(invoiceId, equipmentId);
+      await acc.audit('create', 'equipment_trip', invoiceId);
+    });
+  }
+
+  Future<void> _writeTrips(int invoiceId, int equipmentId) async {
+    final h = (await db.q1(
+      'SELECT v.*, c.name party, e.name dname FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id LEFT JOIN employees e ON e.id=v.driver_id WHERE v.id=?',
+      [invoiceId],
+    ))!;
+    final purchase = h['doc_type'] == 'purchase';
+    final rows = await db.q(
+      'SELECT product_id p, SUM(qty_base) q FROM invoice_items WHERE invoice_id=? GROUP BY product_id ORDER BY MIN(id)',
+      [invoiceId],
+    );
+    // the driver's count of loads is for the whole invoice
+    final paid = (h['driver_trips'] as int?) ?? 0;
+    for (final r in rows) {
+      await db.ins(
+        'INSERT INTO equipment_trips(equipment_id,date,kind,quarry,product_id,trips_count,qty_actual,driver,purchase_invoice_id,sale_invoice_id,notes,created_by,request_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [
+          equipmentId,
+          h['date'],
+          purchase ? 'inbound' : 'outbound',
+          purchase ? h['party'] : null,
+          r['p'],
+          rows.length == 1 && paid > 0 ? paid : 1,
+          r['q'],
+          h['dname'],
+          purchase ? invoiceId : null,
+          purchase ? null : invoiceId,
+          'من فاتورة ${purchase ? 'شراء' : 'بيع'} ${h['fiscal_year']}-${h['number']}',
+          acc.userId,
+          'invoice:$invoiceId',
+        ],
+      );
+    }
+  }
+
+  /// The truck whose log invoice [id] was written to, if it was.
+  Future<int?> _loggedTruck(int id) async =>
+      (await db.q1(
+            "SELECT equipment_id e FROM equipment_trips WHERE request_key=? AND stock_state<>'cancelled'",
+            ['invoice:$id'],
+          ))?['e']
+          as int?;
+
+  Future<void> _dropTrips(int id) => db.upd(
+    "UPDATE equipment_trips SET stock_state='cancelled' WHERE request_key=?",
+    ['invoice:$id'],
+  );
+
+  /// The trips purchase [id] takes, whichever invoice the trip points at.
+  Future<Set<int>> tripsOf(int id) async => {
+    for (final r in await db.q(
+      'SELECT trip_id t FROM trip_allocations WHERE invoice_id=? UNION '
+      "SELECT id FROM equipment_trips t WHERE purchase_invoice_id=? AND COALESCE(t.request_key,'') NOT LIKE 'invoice:%' AND NOT EXISTS(SELECT 1 FROM trip_allocations a WHERE a.trip_id=t.id)",
+      [id, id],
+    ))
+      r['t'] as int,
+  };
+
+  /// Received trips of the materials of [i] that are waiting for a bill and
+  /// that it does not take: its goods would enter the stock a second time.
+  Future<List<int>> unselectedTrips(InvoiceInput i) async {
+    if (i.docType != 'purchase') return [];
+    final taken = {for (final a in i.allocations) a.tripId};
+    final products = {for (final l in i.items) l.productId};
+    return [
+      for (final r in await db.q(
+        "SELECT t.id, t.product_id p FROM equipment_trips t JOIN goods_receipts g ON g.trip_id=t.id WHERE t.stock_state='received' "
+        "AND g.status<>'invoiced' AND g.status<>'cancelled' AND g.qty_invoiced<g.qty_received AND t.date<=? ORDER BY t.id",
+        [i.date],
+      ))
+        if (!taken.contains(r['id']) && products.contains(r['p']))
+          r['id'] as int,
+    ];
+  }
+
+  /// What does not add up about the own truck on a purchase. Said, not
+  /// refused: the person entering it may know better.
+  Future<List<String>> tripWarnings(InvoiceInput i) async {
+    if (i.docType != 'purchase' || i.freightMode != 'own') return [];
+    final ids = {for (final a in i.allocations) a.tripId};
+    if (ids.isEmpty) {
+      return ['النقل بآلياتك مسجَّل دون أي نقلة.'];
+    }
+    if (i.driverId == null) return [];
+    final done = await db.scalarInt(
+      'SELECT COALESCE(SUM(trips_count),0) FROM equipment_trips WHERE id IN (${ids.join(',')})',
+    );
+    return [
+      if (done != i.driverTrips)
+        'أجرة السائق عن ${i.driverTrips} نقلة، والمسجَّل في النقلات المختارة $done.',
+    ];
+  }
+
+  /// The set cost of the own truck's trips, when the purchase names no freight.
+  Future<int> _standardFreight(InvoiceInput i) async {
+    if (i.docType != 'purchase' ||
+        i.freightMode != 'own' ||
+        i.freightAmount != 0 ||
+        i.allocations.isNotEmpty ||
+        i.driverTrips < 1 ||
+        !await _freightIsCost(i.date)) {
+      return i.freightAmount;
+    }
+    final perTrip = int.tryParse(await acc.setting('own_trip_cost')) ?? 0;
+    final base = perTrip * i.driverTrips;
+    return i.rate == Fx.rScale ? base : Fx.mulDiv(base, Fx.rScale, i.rate);
+  }
+
+  /// From the cut-over date the own truck's charge takes cost into stock
+  /// instead of being counted as revenue.
+  Future<bool> _freightIsCost(String date) async {
+    final from = await acc.setting('own_freight_cost_from');
+    return from.isNotEmpty && date.compareTo(from) >= 0;
+  }
+
   Future<void> _reserveTrips(int invoiceId, InvoiceInput i) async {
     // base quantity of each product still available for allocation
     final left = <int, int>{
@@ -1233,7 +1450,13 @@ class TradingService {
           memo: 'أجرة نقل',
         ),
       if (mode == 'own' && f > 0)
-        JLine.cr('4900', f, currency: cur, rate: rate, memo: 'تحميل نقل داخلي'),
+        JLine.cr(
+          await _freightIsCost(date) ? '5390' : '4900',
+          f,
+          currency: cur,
+          rate: rate,
+          memo: 'تحميل نقل داخلي',
+        ),
     ];
     var creditBase = 0;
     for (final l in lines) {
@@ -1665,6 +1888,26 @@ class TradingService {
     final cr =
         (paid > 0 ? Fx.toBase(paid, rate) : 0) +
         (remaining > 0 ? Fx.toBase(remaining, rate) : 0);
+    // money goes back only as far as money came in
+    if (paid > 0 && o['contact_id'] != null) {
+      final refunded = await db.scalarInt(
+        "SELECT COALESCE(SUM(paid),0) FROM invoices WHERE original_invoice_id=? AND status='posted' AND id<>?",
+        [o['id'], id],
+      );
+      final owed = await db.scalarInt(
+        'SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) FROM journal_lines l JOIN accounts a ON a.id=l.account_id '
+        "WHERE a.code='1200' AND l.contact_id=? AND l.currency_code=?",
+        [o['contact_id'], cur],
+      );
+      final atCounter = (o['paid'] as int) - refunded;
+      final overOwed = total - (owed > 0 ? owed : 0);
+      if (paid > atCounter && paid > overOwed) {
+        final most = atCounter > overOwed ? atCounter : overOwed;
+        throw AppException(
+          'لا يمكن رد ${Fx.money(paid)} $cur نقداً: الزبون لم يدفع هذا المبلغ. أقصى ما يُرد ${Fx.money(most > 0 ? most : 0)}، والباقي يُخصم من دينه.',
+        );
+      }
+    }
     await db.upd('UPDATE invoices SET contact_id=? WHERE id=?', [
       o['contact_id'],
       id,
@@ -1846,6 +2089,7 @@ class TradingService {
     await db.transaction(() async {
       final st = h['status'];
       if (st == 'cancelled') throw AppException('المستند ملغى مسبقاً');
+      if (!forCorrection) await _dropTrips(id);
       final sound = st == 'posted'
           ? await neg.consistentProducts(id)
           : const <int, String>{};
@@ -1858,8 +2102,7 @@ class TradingService {
           throw AppException(
             'لا يمكن إلغاء فاتورة لها مرتجعات مرحلة. ألغِ المرتجعات أولاً',
           );
-        final today =
-            reverseDate ?? DateTime.now().toIso8601String().substring(0, 10);
+        final today = reverseDate ?? await acc.reversalDate('invoice', id);
         // pre-GRNI invoices replaced the cost of received trips; undoing them
         // would put goods back at zero cost with nothing owed to anyone.
         final legacy = await db.scalarInt(
@@ -1894,7 +2137,7 @@ class TradingService {
         // same accounting date as the journal/stock reversal above
         await goods.reverseBillings(
           id,
-          reverseDate ?? DateTime.now().toIso8601String().substring(0, 10),
+          reverseDate ?? await acc.reversalDate('invoice', id),
         );
         // e.g. a return that closed a negative sale, after new stock arrived:
         // undoing it would leave a negative sale open beside positive stock
@@ -1907,10 +2150,7 @@ class TradingService {
           }
         }
       }
-      await db.upd(
-        'UPDATE equipment_trips SET purchase_invoice_id=NULL WHERE purchase_invoice_id=?',
-        [id],
-      );
+      await _releaseTrips(id);
       await db.upd(
         "UPDATE invoices SET status='cancelled', cancelled_at=?, notes=COALESCE(notes,'')||? WHERE id=?",
         [DateTime.now().toIso8601String(), ' [إلغاء: $reason]', id],

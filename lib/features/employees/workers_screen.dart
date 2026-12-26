@@ -161,7 +161,7 @@ class _PS extends ConsumerState<_Payroll> {
     ref
         .read(servicesProvider)
         .db
-        .q('SELECT id,name FROM employees WHERE active=1 ORDER BY name')
+        .q("SELECT id,name FROM employees e WHERE active=1 OR EXISTS(SELECT 1 FROM attendance a WHERE a.employee_id=e.id AND a.date>COALESCE((SELECT MAX(p.end_date) FROM payroll_entries p WHERE p.employee_id=e.id AND p.status<>'cancelled'),'')) ORDER BY name")
         .then((r) {
           if (mounted)
             setState(
@@ -411,6 +411,17 @@ class _PS extends ConsumerState<_Payroll> {
                                 employeeId: emp,
                               ),
                               child: const Text('سلفة'),
+                            ),
+                          ),
+                          gap(),
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () => showVoucherDialog(
+                                context,
+                                'advance_return',
+                                employeeId: emp,
+                              ),
+                              child: const Text('استرداد سلفة'),
                             ),
                           ),
                         ],

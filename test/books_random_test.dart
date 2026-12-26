@@ -4,6 +4,7 @@
 // refused step must have left nothing behind.
 import 'dart:math';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mizan/core/accounting/audit_center.dart';
 import 'package:mizan/core/accounting/accounting_service.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/core/accounting/treasury_service.dart';
@@ -33,6 +34,11 @@ Future<List<String>> problems() async {
   final out = <String>[];
   for (final c in await sv.integrity.run()) {
     if (!c.ok) out.add('${c.title}: ${c.details.join('; ')}');
+  }
+  for (final c in await sv.audit.run('0001-01-01', '9999-12-31')) {
+    if (c.status == AuditStatus.error || c.status == AuditStatus.critical) {
+      out.add('${c.title}: ${c.items.map((i) => i.what).join('; ')}');
+    }
   }
   final b = await balancesAt(sv, '2099-12-31');
   if (b.totalAssets != b.totalClaims) {

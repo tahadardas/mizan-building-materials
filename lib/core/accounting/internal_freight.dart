@@ -19,13 +19,21 @@ class _Charge {
 /// currency. It follows the moving average: a sale takes its share with it.
 Future<int> unrealizedFreight(AppDatabase db, String asOf) async {
   // a correction or a cancellation removes the freight as of its own date
+  // from the cut-over date the charge is cost, not revenue: nothing to take out
+  final from =
+      (await db.q1(
+            "SELECT svalue v FROM app_settings WHERE skey='own_freight_cost_from'",
+          ))?['v']
+          as String? ??
+      '';
   final items = await db.q(
     'SELECT ii.id, ii.product_id p, ii.qty_base q, ii.alloc_freight f, i.date, '
     'i.currency_code cur, i.rate FROM invoice_items ii JOIN invoices i ON i.id=ii.invoice_id '
     "WHERE i.doc_type='purchase' AND i.freight_mode='own' AND ii.alloc_freight>0 AND i.date<=? "
+    "AND (?='' OR i.date<?) "
     "AND (i.status='posted' OR (i.status='cancelled' AND EXISTS(SELECT 1 FROM journal_entries e "
     "WHERE e.source_type='invoice' AND e.source_id=i.id AND e.kind='reversal' AND e.date>?)))",
-    [asOf, asOf],
+    [asOf, from, from, asOf],
   );
   if (items.isEmpty) return 0;
   final charges = {

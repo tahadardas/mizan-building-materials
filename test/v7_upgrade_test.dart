@@ -4,7 +4,7 @@ import 'package:mizan/core/database/app_database.dart';
 
 void main() {
   for (final from in [3, 6]) {
-    test('a V$from database upgrades to V7 keeping its data', () async {
+    test('a V$from database upgrades to V8 keeping its data', () async {
       final dir = await Directory.systemTemp.createTemp('mzv7');
       final f = File('${dir.path}/m.db');
       var d = await AppDatabase.open(f);
@@ -31,7 +31,7 @@ void main() {
         (await d.q1("SELECT name FROM products WHERE code='PX'"))!['name'],
         'رمل قديم',
       );
-      expect((await d.q1('PRAGMA user_version'))!.values.first, 7);
+      expect((await d.q1('PRAGMA user_version'))!.values.first, 8);
       await d.q('SELECT account FROM cost_adjustments');
       await d.q('SELECT request_key,request_hash FROM equipment_trips');
       await d.q('SELECT request_key,request_hash FROM equipment_expenses');

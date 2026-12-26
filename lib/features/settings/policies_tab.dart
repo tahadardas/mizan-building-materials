@@ -5,6 +5,7 @@ import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/accounting/accounting_service.dart';
 import '../../core/accounting/policies.dart';
+import '../../core/fixed.dart';
 import '../../core/permissions/permissions.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
@@ -18,7 +19,9 @@ class PoliciesTab extends ConsumerStatefulWidget {
 
 class _PoliciesTabState extends ConsumerState<PoliciesTab> {
   final values = <String, String>{};
-  final discount = TextEditingController();
+  final discount = TextEditingController(),
+      tripCost = TextEditingController(),
+      tripCostFrom = TextEditingController();
   bool equalLevies = true, loaded = false;
 
   @override
@@ -34,6 +37,11 @@ class _PoliciesTabState extends ConsumerState<PoliciesTab> {
     }
     discount.text = values[Policy.maxDiscount]!;
     equalLevies = await sv.partners.equalLevies();
+    tripCostFrom.text = await sv.accounting.setting('own_freight_cost_from');
+    final cost = int.tryParse(await sv.accounting.setting('own_trip_cost'));
+    if (cost != null && cost > 0) {
+      tripCost.text = Fx.fmt(cost, Fx.mScale, trim: true).replaceAll(',', '');
+    }
     if (mounted) setState(() => loaded = true);
   }
 
@@ -45,9 +53,24 @@ class _PoliciesTabState extends ConsumerState<PoliciesTab> {
       throw AppException('أقصى خصم: رقم من 0 إلى 100');
     }
     values[Policy.maxDiscount] = '$max';
+    final from = tripCostFrom.text.trim();
+    if (from.isNotEmpty && DateTime.tryParse(from) == null) {
+      throw AppException('تاريخ بدء تحميل النقل غير صالح');
+    }
     final changed = <String, String>{};
     for (final e in values.entries) {
       if (await sv.accounting.policy(e.key) != e.value) {
+        changed[e.key] = e.value;
+      }
+    }
+    final own = {
+      'own_freight_cost_from': from,
+      'own_trip_cost': tripCost.text.trim().isEmpty
+          ? ''
+          : '${Fx.parse(tripCost.text.trim(), Fx.mScale)}',
+    };
+    for (final e in own.entries) {
+      if (await sv.accounting.setting(e.key) != e.value) {
         changed[e.key] = e.value;
       }
     }
@@ -115,6 +138,18 @@ class _PoliciesTabState extends ConsumerState<PoliciesTab> {
                   'يُسعَّر الجزء غير المتوفر بآخر كلفة معروفة، ويظهر الرصيد بالسالب حتى يصل شراء. يحتاج البائع أيضاً صلاحية البيع بالسالب.',
                 ),
               ]),
+              _group('نقل الآليات الخاصة', [
+                TF(
+                  tripCostFrom,
+                  'من تاريخ: أجرة النقل كلفة على المادة لا إيراد (YYYY-MM-DD)',
+                ),
+                gap(),
+                TF(tripCost, 'كلفة النقلة المعتمدة بالعملة المحاسبية', num: true),
+                const Text(
+                  'فارغ: كما كان. المستندات قبل هذا التاريخ لا تتغير. تُملأ الأجرة من كلفة النقلة حين تترك فارغة.',
+                  style: TextStyle(color: C.muted, fontSize: 12),
+                ),
+              ]),
               _group('البيع', [
                 _switch(
                   Policy.creditSales,
@@ -144,6 +179,11 @@ class _PoliciesTabState extends ConsumerState<PoliciesTab> {
                   Policy.strictLimits,
                   'منع تجاوز رصيد الصندوق أو الدين',
                   'مغلق: تُسجَّل الدفعة ولو لم يكفِ الصندوق، ويُقبل سند أكبر من الدين.',
+                ),
+                _switch(
+                  Policy.closedDay,
+                  'السماح بالتعديل على يوم أُغلق صندوقه',
+                  'مغلق: لا تدخل ولا تخرج أموال من صندوق بتاريخ يوم جُرد وأُغلق.',
                 ),
               ]),
               _group('العمال', [

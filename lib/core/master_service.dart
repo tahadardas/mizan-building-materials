@@ -101,6 +101,18 @@ class MasterService {
           [...cols.map((c) => values[c]), id],
         );
         rid = id;
+        // the wage already used in pay sheets stays for earlier periods
+        final was = old?['wage'] as int?;
+        if (table == 'employees' &&
+            values.containsKey('wage') &&
+            was != null &&
+            was > 0 &&
+            values['wage'] != was) {
+          await db.ins(
+            "INSERT INTO wage_history(employee_id,until,wage) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM payroll_entries WHERE employee_id=? AND status<>'cancelled')",
+            [id, DateTime.now().toIso8601String().substring(0, 10), was, id],
+          );
+        }
       }
       await acc.audit(
         id == null ? 'create' : 'update',

@@ -15,7 +15,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e, {this.file});
   final File? file;
 
-  static const currentVersion = 7;
+  static const currentVersion = 8;
 
   static Future<AppDatabase> open(File f) async {
     await f.parent.create(recursive: true);
@@ -40,6 +40,13 @@ class AppDatabase extends _$AppDatabase {
     if (ic.isEmpty || ic.first.data.values.first != 'ok') {
       out.add('integrity_check: ${ic.firstOrNull?.data.values.first}');
     }
+    // a table left behind by an upgrade that stopped half way
+    final left = await customSelect(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '%!_old' ESCAPE '!'",
+    ).get();
+    for (final r in left) {
+      out.add('ترقية سابقة لم تكتمل: الجدول ${r.data['name']}');
+    }
     final fk = await customSelect('PRAGMA foreign_key_check').get();
     for (final r in fk.take(10)) {
       out.add(
@@ -59,6 +66,12 @@ class AppDatabase extends _$AppDatabase {
       await seedFoundation(this);
     },
     onUpgrade: (m, from, to) async {
+      // a file from a newer program is left exactly as it is
+      if (from > currentVersion) {
+        throw StateError(
+          'قاعدة البيانات من إصدار أحدث (V$from). حدّث البرنامج؛ لم يُغيَّر شيء.',
+        );
+      }
       // Safety copy before any upgrade (consistent snapshot, WAL-safe).
       if (file != null) {
         final dir = Directory(p.join(file!.parent.path, 'backups'));
@@ -69,124 +82,136 @@ class AppDatabase extends _$AppDatabase {
         );
         await customStatement("VACUUM INTO '${out.replaceAll("'", "''")}'");
       }
-      if (from < 2) {
-        await customStatement(
-          "CREATE TABLE IF NOT EXISTS custody_txns (id INTEGER PRIMARY KEY AUTOINCREMENT, number INTEGER NOT NULL, fiscal_year INTEGER NOT NULL, date TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('issue','expense','return','reimburse')), employee_id INTEGER NOT NULL REFERENCES employees(id), cashbox_id INTEGER REFERENCES cashboxes(id), currency_code TEXT NOT NULL REFERENCES currencies(code), amount INTEGER NOT NULL CHECK(amount > 0), rate INTEGER NOT NULL DEFAULT 10000000000 CHECK(rate > 0), expense_type_id INTEGER REFERENCES expense_types(id), equipment_id INTEGER, status TEXT NOT NULL DEFAULT 'posted' CHECK(status IN ('posted','cancelled')), description TEXT, created_by INTEGER, created_at TEXT NOT NULL, cancelled_at TEXT, UNIQUE(fiscal_year, number))",
-        );
-        await customStatement(
-          'CREATE INDEX IF NOT EXISTS idx_custody_emp ON custody_txns(employee_id, date)',
-        );
-        await customStatement(
-          "INSERT OR IGNORE INTO accounts(code,name,type,is_system) VALUES('1310','عهد الموظفين','asset',1)",
-        );
-      }
-      if (from < 3) {
-        Future<void> addCol(String t, String c, String def) async {
-          final cols = await customSelect('PRAGMA table_info($t)').get();
-          if (!cols.any((r) => r.data['name'] == c)) {
-            await customStatement('ALTER TABLE $t ADD COLUMN $c $def');
-          }
-        }
-
-        await addCol('users', 'failed_attempts', 'INTEGER NOT NULL DEFAULT 0');
-        await addCol('users', 'locked_until', 'TEXT');
-        await addCol(
-          'product_units',
-          'factor_confirmed',
-          'INTEGER NOT NULL DEFAULT 0',
-        );
-        await addCol('product_units', 'active', 'INTEGER NOT NULL DEFAULT 1');
-        await addCol(
-          'invoice_items',
-          'alloc_discount',
-          'INTEGER NOT NULL DEFAULT 0',
-        );
-        await addCol(
-          'invoice_items',
-          'cost_value',
-          'INTEGER NOT NULL DEFAULT 0',
-        );
-        await addCol('invoices', 'request_hash', 'TEXT');
-        await addCol('invoices', 'corrects_id', 'INTEGER');
-        await addCol('invoices', 'corrected_by_id', 'INTEGER');
-        await addCol('cash_closings', 'reason', 'TEXT');
-        await addCol('cash_closings', 'adjustment_voucher_id', 'INTEGER');
-        await addCol('equipment_rentals', 'request_key', 'TEXT');
-        await addCol('equipment_rentals', 'request_hash', 'TEXT');
-        await addCol('custody_txns', 'request_key', 'TEXT');
-        await addCol('custody_txns', 'request_hash', 'TEXT');
-        await addCol('vouchers', 'request_hash', 'TEXT');
-        await addCol(
-          'contacts',
-          'currency_code',
-          'TEXT REFERENCES currencies(code)',
-        );
-        await addCol(
-          'equipment_trips',
-          'stock_state',
-          "TEXT NOT NULL DEFAULT 'none'",
-        );
-        await addCol('employees', 'off_days', "TEXT NOT NULL DEFAULT '5'");
-        await customStatement(
-          'CREATE UNIQUE INDEX IF NOT EXISTS idx_rent_reqkey ON equipment_rentals(request_key) WHERE request_key IS NOT NULL',
-        );
-        await customStatement(
-          'CREATE UNIQUE INDEX IF NOT EXISTS idx_custody_reqkey ON custody_txns(request_key) WHERE request_key IS NOT NULL',
-        );
-        // Only the base unit (factor 1) is auto-confirmed; every other factor
-        // needs the manager's approval before it is used in new documents.
-        await customStatement(
-          'UPDATE product_units SET factor_confirmed=1 WHERE factor=100000000',
-        );
-        // Granular treasury / custody permissions: managers get all, others the minimum.
-        const gran = [
-          'treasury.receipt',
-          'treasury.payment',
-          'treasury.expense',
-          'treasury.advance',
-          'treasury.wage',
-          'treasury.transfer',
-          'treasury.exchange',
-          'treasury.adjustment',
-          'treasury.close',
-          'treasury.capital',
-          'treasury.drawing',
-          'custody.issue',
-          'custody.settle',
-        ];
-        for (final g in gran) {
+      // all of the upgrade or none of it
+      await transaction(() async {
+        if (from < 2) {
           await customStatement(
-            "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT id,'$g' FROM roles WHERE name='المدير'",
+            "CREATE TABLE IF NOT EXISTS custody_txns (id INTEGER PRIMARY KEY AUTOINCREMENT, number INTEGER NOT NULL, fiscal_year INTEGER NOT NULL, date TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('issue','expense','return','reimburse')), employee_id INTEGER NOT NULL REFERENCES employees(id), cashbox_id INTEGER REFERENCES cashboxes(id), currency_code TEXT NOT NULL REFERENCES currencies(code), amount INTEGER NOT NULL CHECK(amount > 0), rate INTEGER NOT NULL DEFAULT 10000000000 CHECK(rate > 0), expense_type_id INTEGER REFERENCES expense_types(id), equipment_id INTEGER, status TEXT NOT NULL DEFAULT 'posted' CHECK(status IN ('posted','cancelled')), description TEXT, created_by INTEGER, created_at TEXT NOT NULL, cancelled_at TEXT, UNIQUE(fiscal_year, number))",
           );
-          if (g != 'treasury.capital' && g != 'treasury.drawing') {
-            await customStatement(
-              "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT id,'$g' FROM roles WHERE name='المحاسب'",
-            );
-          }
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_custody_emp ON custody_txns(employee_id, date)',
+          );
+          await customStatement(
+            "INSERT OR IGNORE INTO accounts(code,name,type,is_system) VALUES('1310','عهد الموظفين','asset',1)",
+          );
         }
-        await customStatement(
-          "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT role_id,'treasury.receipt' FROM role_permissions WHERE permission='treasury:add'",
-        );
-        await customStatement(
-          "DELETE FROM role_permissions WHERE permission='treasury:add' AND role_id IN (SELECT id FROM roles WHERE name='البائع')",
-        );
-      }
-      if (from < 4) {
-        await _migrateV4();
-      }
-      if (from < 5) {
-        await _migrateV5();
-      }
-      if (from < 6) {
-        await _migrateV6();
-      }
-      if (from < 7) {
-        await _migrateV7();
-      }
+        if (from < 3) {
+          Future<void> addCol(String t, String c, String def) async {
+            final cols = await customSelect('PRAGMA table_info($t)').get();
+            if (!cols.any((r) => r.data['name'] == c)) {
+              await customStatement('ALTER TABLE $t ADD COLUMN $c $def');
+            }
+          }
+
+          await addCol(
+            'users',
+            'failed_attempts',
+            'INTEGER NOT NULL DEFAULT 0',
+          );
+          await addCol('users', 'locked_until', 'TEXT');
+          await addCol(
+            'product_units',
+            'factor_confirmed',
+            'INTEGER NOT NULL DEFAULT 0',
+          );
+          await addCol('product_units', 'active', 'INTEGER NOT NULL DEFAULT 1');
+          await addCol(
+            'invoice_items',
+            'alloc_discount',
+            'INTEGER NOT NULL DEFAULT 0',
+          );
+          await addCol(
+            'invoice_items',
+            'cost_value',
+            'INTEGER NOT NULL DEFAULT 0',
+          );
+          await addCol('invoices', 'request_hash', 'TEXT');
+          await addCol('invoices', 'corrects_id', 'INTEGER');
+          await addCol('invoices', 'corrected_by_id', 'INTEGER');
+          await addCol('cash_closings', 'reason', 'TEXT');
+          await addCol('cash_closings', 'adjustment_voucher_id', 'INTEGER');
+          await addCol('equipment_rentals', 'request_key', 'TEXT');
+          await addCol('equipment_rentals', 'request_hash', 'TEXT');
+          await addCol('custody_txns', 'request_key', 'TEXT');
+          await addCol('custody_txns', 'request_hash', 'TEXT');
+          await addCol('vouchers', 'request_hash', 'TEXT');
+          await addCol(
+            'contacts',
+            'currency_code',
+            'TEXT REFERENCES currencies(code)',
+          );
+          await addCol(
+            'equipment_trips',
+            'stock_state',
+            "TEXT NOT NULL DEFAULT 'none'",
+          );
+          await addCol('employees', 'off_days', "TEXT NOT NULL DEFAULT '5'");
+          await customStatement(
+            'CREATE UNIQUE INDEX IF NOT EXISTS idx_rent_reqkey ON equipment_rentals(request_key) WHERE request_key IS NOT NULL',
+          );
+          await customStatement(
+            'CREATE UNIQUE INDEX IF NOT EXISTS idx_custody_reqkey ON custody_txns(request_key) WHERE request_key IS NOT NULL',
+          );
+          // Only the base unit (factor 1) is auto-confirmed; every other factor
+          // needs the manager's approval before it is used in new documents.
+          await customStatement(
+            'UPDATE product_units SET factor_confirmed=1 WHERE factor=100000000',
+          );
+          // Granular treasury / custody permissions: managers get all, others the minimum.
+          const gran = [
+            'treasury.receipt',
+            'treasury.payment',
+            'treasury.expense',
+            'treasury.advance',
+            'treasury.wage',
+            'treasury.transfer',
+            'treasury.exchange',
+            'treasury.adjustment',
+            'treasury.close',
+            'treasury.capital',
+            'treasury.drawing',
+            'custody.issue',
+            'custody.settle',
+          ];
+          for (final g in gran) {
+            await customStatement(
+              "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT id,'$g' FROM roles WHERE name='المدير'",
+            );
+            if (g != 'treasury.capital' && g != 'treasury.drawing') {
+              await customStatement(
+                "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT id,'$g' FROM roles WHERE name='المحاسب'",
+              );
+            }
+          }
+          await customStatement(
+            "INSERT OR IGNORE INTO role_permissions(role_id,permission) SELECT role_id,'treasury.receipt' FROM role_permissions WHERE permission='treasury:add'",
+          );
+          await customStatement(
+            "DELETE FROM role_permissions WHERE permission='treasury:add' AND role_id IN (SELECT id FROM roles WHERE name='البائع')",
+          );
+        }
+        if (from < 4) {
+          await _migrateV4();
+        }
+        if (from < 5) {
+          await _migrateV5();
+        }
+        if (from < 6) {
+          await _migrateV6();
+        }
+        if (from < 7) {
+          await _migrateV7();
+        }
+        // V8 adds what _ensureColumns makes: wage history, the transport cost
+        // account and the indexes of the party ledgers
+        if (from < 8) {
+          await _ensureColumns();
+        }
+      });
     },
     beforeOpen: (d) async {
       await _ensureColumns();
-      await _ensureLevies();
+      await transaction(_ensureLevies);
       await customStatement('PRAGMA foreign_keys = ON');
     },
   );
@@ -304,6 +329,14 @@ class AppDatabase extends _$AppDatabase {
   /// Self-healing for columns added after a user's database was created
   /// (idempotent; runs on every open, never touches data).
   Future<void> _ensureColumns() async {
+    // own transport charged into stock, against the truck's expenses
+    await customStatement(
+      "INSERT INTO accounts(code,name,type) SELECT '5390','أجرة نقل داخلي محمّلة على المخزون','expense' WHERE EXISTS(SELECT 1 FROM accounts) AND NOT EXISTS(SELECT 1 FROM accounts WHERE code='5390')",
+    );
+    // wages a worker had before a change, for periods that ended before it
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS wage_history (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, until TEXT NOT NULL, wage INTEGER NOT NULL)',
+    );
     await customStatement(
       'CREATE TABLE IF NOT EXISTS equipment_assets (id INTEGER PRIMARY KEY AUTOINCREMENT, equipment_id INTEGER NOT NULL REFERENCES equipment(id), cost INTEGER NOT NULL, salvage INTEGER NOT NULL DEFAULT 0, months INTEGER NOT NULL CHECK(months > 0), start TEXT NOT NULL, in_books INTEGER NOT NULL DEFAULT 1, active INTEGER NOT NULL DEFAULT 1)',
     );
@@ -359,6 +392,7 @@ class AppDatabase extends _$AppDatabase {
         ('resolved_by', 'INTEGER'),
         ('resolved_at', 'TEXT'),
       ],
+      'equipment_rentals': [('discount', 'INTEGER NOT NULL DEFAULT 0')],
       'equipment_expenses': [
         ('request_key', 'TEXT'),
         ('request_hash', 'TEXT'),
@@ -389,6 +423,20 @@ class AppDatabase extends _$AppDatabase {
           );
         }
       }
+    }
+    // after the columns: an old file gets some of the indexed ones just above
+    for (final ix in const [
+      // every lookup of a document's entry goes through this one
+      ('idx_je_source', 'journal_entries(source_type, source_id)'),
+      ('idx_ii_original', 'invoice_items(original_item_id)'),
+      ('idx_im_reverses', 'inventory_movements(reverses_id)'),
+      ('idx_jl_cashbox', 'journal_lines(account_id, cashbox_id)'),
+      ('idx_jl_employee', 'journal_lines(account_id, employee_id)'),
+      ('idx_jl_equipment', 'journal_lines(equipment_id)'),
+      ('idx_vouchers_contact', 'vouchers(contact_id)'),
+      ('idx_vouchers_employee', 'vouchers(employee_id)'),
+    ]) {
+      await customStatement('CREATE INDEX IF NOT EXISTS ${ix.$1} ON ${ix.$2}');
     }
     await customStatement(
       'UPDATE employees SET pay_mode=pay_system WHERE pay_mode IS NULL',

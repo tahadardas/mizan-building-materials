@@ -1,3 +1,4 @@
+import '../../core/accounting/audit_center.dart';
 import '../../core/accounting/aging.dart';
 import '../../core/excavation.dart';
 import '../../core/fixed.dart';
@@ -111,7 +112,7 @@ Future<List<DRow>> _docs(
     """SELECT v.*, c.name cname,
          (SELECT MIN(r.date) FROM journal_entries r WHERE r.source_type='invoice' AND r.source_id=v.id AND r.kind='reversal') rev_date
        FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id
-       WHERE v.doc_type IN (?,?) AND v.status IN ('posted','cancelled') AND v.number>0${_cur(p, 'v.currency_code')}$extraWhere
+       WHERE v.doc_type IN (?,?) AND v.status IN ('posted','cancelled') AND v.number>0 AND EXISTS(SELECT 1 FROM journal_entries o WHERE o.source_type='invoice' AND o.source_id=v.id AND o.kind='orig')${_cur(p, 'v.currency_code')}$extraWhere
          AND ((v.date BETWEEN ? AND ?) OR (v.date < ? AND EXISTS(SELECT 1 FROM journal_entries r WHERE r.source_type='invoice' AND r.source_id=v.id AND r.kind='reversal' AND r.date BETWEEN ? AND ?)))""",
     [type, '${type}_return', p.from, p.to, p.from, p.from, p.to],
   );
@@ -124,14 +125,16 @@ Future<List<DRow>> _docs(
         (r['date'] as String).compareTo(p.to) <= 0;
     final revIn =
         rev != null && rev.compareTo(p.from) >= 0 && rev.compareTo(p.to) <= 0;
-    // in range and not reversed by `to`  -> +doc ; before range, reversed in
-    // range -> -doc ; in range and reversed in range -> nets to zero (skipped)
-    if (inRange && rev == null) {
+    // each leg stands in the month it is dated; a document reversed in its
+    // own month nets to nothing and is left out
+    final sameMonth =
+        rev != null &&
+        rev.substring(0, 7) == (r['date'] as String).substring(0, 7);
+    if (inRange && !(revIn && sameMonth)) {
       out.add({...r, 'sign': sign});
-    } else if (inRange && rev != null && rev.compareTo(p.to) > 0) {
-      out.add({...r, 'sign': sign});
-    } else if (!inRange && revIn) {
-      out.add({...r, 'sign': -sign});
+    }
+    if (revIn && !(inRange && sameMonth)) {
+      out.add({...r, 'date': rev, 'sign': -sign});
     }
   }
   return out;
@@ -495,6 +498,66 @@ Future<RData> _salesItems(
   );
 }
 
+/// Each debt not paid off yet as of the end date, the oldest paid first.
+Future<RData> _openReport(Services sv, RParams p, bool recv) async {
+  final accId = await sv.accounting.accountId(recv ? '1200' : '2100');
+  final parties = await sv.db.q(
+    "SELECT c.id,c.name,l.currency_code cur FROM journal_lines l JOIN contacts c ON c.id=l.contact_id WHERE l.account_id=? AND c.name LIKE ?${_cur(p, 'l.currency_code')} GROUP BY c.id,l.currency_code ORDER BY c.name",
+    [accId, _like(p)],
+  );
+  final rows = <List<String>>[];
+  final refs = <String?>[];
+  final sums = <String, int>{};
+  for (final r in parties) {
+    final cur = '${r['cur']}';
+    for (final it in await openItems(
+      sv.db,
+      accId,
+      r['id'] as int,
+      cur,
+      p.to,
+      receivable: recv,
+    )) {
+      final doc = it.source == 'invoice'
+          ? await sv.db.q1(
+              "SELECT fiscal_year||'-'||number n FROM invoices WHERE id=?",
+              [it.sourceId],
+            )
+          : null;
+      sums[cur] = (sums[cur] ?? 0) + it.left;
+      rows.add([
+        '${r['name']}',
+        doc == null ? 'رصيد أو قيد سابق' : 'فاتورة ${doc['n']}',
+        it.date,
+        cur,
+        _m(it.amount, cur),
+        _m(it.amount - it.left, cur),
+        _m(it.left, cur),
+      ]);
+      refs.add('${it.source}:${it.sourceId}');
+    }
+  }
+  return RData(
+    [
+      recv ? 'الزبون' : 'المورد',
+      'المستند',
+      'التاريخ',
+      'العملة',
+      'المبلغ',
+      'المسدد منه',
+      'المتبقي',
+    ],
+    rows,
+    refs: refs,
+    numeric: {4, 5, 6},
+    subtotals: [
+      for (final e in sums.entries)
+        ['المجموع', '', '', e.key, '', '', _m(e.value, e.key)],
+    ],
+    note: 'التسديدات والمرتجعات تُطرح من الأقدم فالأحدث.',
+  );
+}
+
 Future<RData> _agingReport(Services sv, RParams p, bool recv) async {
   final accId = await sv.accounting.accountId(recv ? '1200' : '2100');
   final parties = await sv.db.q(
@@ -589,6 +652,22 @@ final reportDefs = <RDef>[
     (sv, p) =>
         _byItem(sv, p, 'purchase', "COALESCE(c.name,'بدون مورد')", 'المورد'),
     needs: 'cost.view',
+  ),
+  RDef(
+    'open_customers',
+    'المتبقي على فواتير الزبائن',
+    'مالية',
+    (sv, p) => _openReport(sv, p, true),
+    needs: 'reports:view',
+    filters: {'range', 'cur', 'q'},
+  ),
+  RDef(
+    'open_suppliers',
+    'المتبقي على فواتير الموردين',
+    'مالية',
+    (sv, p) => _openReport(sv, p, false),
+    needs: 'reports:view',
+    filters: {'range', 'cur', 'q'},
   ),
   RDef(
     'aging_customers',
@@ -827,8 +906,8 @@ final reportDefs = <RDef>[
               _m(r['rev']),
               _m(r['cost']),
               _m(r['profit']),
-              (r['rev'] as int) == 0
-                  ? '0'
+              (r['rev'] as int) <= 0
+                  ? '—'
                   : Fx.fmt(
                       Fx.mulDiv(
                         (r['rev'] as int) - (r['cost'] as int),
@@ -1474,12 +1553,25 @@ final reportDefs2 = <RDef>[
     filters: {'range', 'cur', 'q'},
   ),
   RDef(
+    'audit_center',
+    'مركز التدقيق والمطابقة المحاسبية',
+    'تدقيق',
+    _auditCenter,
+    needs: 'reports.financial',
+    filters: {'range', 'q'},
+  ),
+  RDef(
     'equip_profit',
     'ربحية الآليات',
     'تشغيلية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT e.name,COALESCE(SUM(CASE WHEN a.code='4300' THEN l.credit_base-l.debit_base END),0) rev,COALESCE(SUM(CASE WHEN substr(a.code,1,4)='5300' THEN l.debit_base-l.credit_base END),0) exp FROM equipment e JOIN journal_lines l ON l.equipment_id=e.id JOIN accounts a ON a.id=l.account_id JOIN journal_entries j ON j.id=l.entry_id WHERE substr(a.code,1,4) IN ('4300','5300') AND j.date BETWEEN ? AND ? AND e.name LIKE ? GROUP BY e.id ORDER BY e.name",
+        // the freight and the driver's pay of a purchase belong to the truck
+        // that brought it, whether or not the line says so
+        "SELECT e.name,COALESCE(SUM(CASE WHEN a.code IN ('4300','4900','5390') THEN l.credit_base-l.debit_base END),0) rev,COALESCE(SUM(CASE WHEN a.code NOT IN ('4300','4900','5390') THEN l.debit_base-l.credit_base END),0) exp "
+        "FROM journal_lines l JOIN accounts a ON a.id=l.account_id JOIN journal_entries j ON j.id=l.entry_id LEFT JOIN invoices i ON j.source_type='invoice' AND i.id=j.source_id "
+        "JOIN equipment e ON e.id=COALESCE(l.equipment_id, i.freight_equipment_id) "
+        "WHERE (substr(a.code,1,4) IN ('4300','5300','5350') OR a.code IN ('4900','5390') OR (a.code='5200' AND i.doc_type='purchase')) AND j.date BETWEEN ? AND ? AND e.name LIKE ? GROUP BY e.id ORDER BY e.name",
         [p.from, p.to, _like(p)],
       );
       return RData(
@@ -1508,6 +1600,73 @@ final reportDefs2 = <RDef>[
     filters: {'range', 'q'},
   ),
 ];
+
+/// Every check, then what it found; the search box narrows by status or type.
+Future<RData> _auditCenter(Services sv, RParams p) async {
+  final base = await sv.accounting.baseCurrency();
+  final rows = <List<String>>[];
+  final refs = <String?>[];
+  final checks = await sv.audit.run(p.from, p.to);
+  // the findings that matter first
+  const order = [
+    AuditStatus.critical,
+    AuditStatus.error,
+    AuditStatus.warning,
+    AuditStatus.pass,
+    AuditStatus.notApplicable,
+  ];
+  checks.sort(
+    (a, b) => order.indexOf(a.status).compareTo(order.indexOf(b.status)),
+  );
+  final want = p.q.trim();
+  String money(int? v, String cur) =>
+      v == null ? '' : fmtMoney(v, cur.isEmpty ? base : cur);
+  for (final c in checks) {
+    if (want.isNotEmpty &&
+        !'${c.status.label} ${c.kind} ${c.title}'.contains(want)) {
+      continue;
+    }
+    final head = [c.status.label, c.kind, c.title, '${c.items.length}'];
+    if (c.items.isEmpty) {
+      rows.add([...head, '', '', '', '', '', '', '']);
+      refs.add(null);
+    }
+    for (final i in c.items) {
+      rows.add([
+        ...head,
+        i.what,
+        i.date,
+        money(i.expected, i.currency),
+        money(i.actual, i.currency),
+        money(i.difference, i.currency),
+        c.explanation,
+        c.action,
+      ]);
+      refs.add(i.ref);
+    }
+  }
+  int count(AuditStatus s) => checks.where((c) => c.status == s).length;
+  final now = DateTime.now().toIso8601String();
+  return RData(
+    [
+      'الحالة',
+      'النوع',
+      'الفحص',
+      'العدد',
+      'المستند / الحساب / المادة',
+      'التاريخ',
+      'المتوقع',
+      'الفعلي',
+      'الفرق',
+      'الشرح',
+      'الإجراء المقترح',
+    ],
+    rows,
+    refs: refs,
+    note:
+        'آخر فحص: ${now.substring(0, 10)} ${now.substring(11, 16)} — حرج ${count(AuditStatus.critical)}، خطأ ${count(AuditStatus.error)}، تنبيه ${count(AuditStatus.warning)}، سليم ${count(AuditStatus.pass)}. الفحص لا يغيّر أي بيانات.',
+  );
+}
 
 /// Trips each driver brought on purchase invoices, what they earned in the
 /// period and what is still owed to them today.

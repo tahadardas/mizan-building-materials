@@ -479,7 +479,9 @@ void main() {
         sv,
         RParams(from: '2026-02-01', to: '2026-03-31'),
       );
-      expect(all.rows, isEmpty);
+      // over both months each keeps its own leg and the total is nothing
+      expect(all.rows.length, 2);
+      expect(all.totals!.last, fmtMoney(0, null));
       expect(await acct('4100'), 0);
     },
   );
@@ -511,7 +513,9 @@ void main() {
       currency: 'USD',
       rate: r1,
     );
-    await sv.equipment.cancelRental(r, 'x'); // reversal dated today
+    // its period is closed, so the reversal is dated today
+    await sv.accounting.setSetting('closed_through', '2026-02-28');
+    await sv.equipment.cancelRental(r, 'x');
     final def = [
       ...reportDefs,
       ...reportDefs2,

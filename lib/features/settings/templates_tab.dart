@@ -225,12 +225,14 @@ class _TemplatesTabState extends ConsumerState<TemplatesTab> {
         replacing: old?['name'] as String?,
       );
     }, ok: 'تم حفظ النمط');
+    ref.read(tickProvider.notifier).bump();
     await _load();
   }
 
   Future<void> _delete(String name, bool invoice) async {
     if (!await confirm(context, 'حذف النمط «$name»؟', yes: 'حذف')) return;
     await (invoice ? _inv : _vch).remove(name);
+    ref.read(tickProvider.notifier).bump();
     await _load();
   }
 

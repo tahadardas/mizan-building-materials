@@ -92,7 +92,7 @@ class _S extends ConsumerState<ProductCard>
       notes.text = (p!['notes'] as String?) ?? '';
       active = p!['active'] == 1;
       final us = await db.q(
-        'SELECT * FROM product_units WHERE product_id=? ORDER BY id',
+        'SELECT * FROM product_units WHERE product_id=? AND active=1 ORDER BY id',
         [widget.id],
       );
       final pr = await db.q('SELECT * FROM product_prices WHERE product_id=?', [

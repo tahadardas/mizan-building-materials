@@ -78,6 +78,11 @@ void main() {
     await settle(t);
     expect(find.textContaining('للسائق: 40'), findsOneWidget);
     await chord(t);
+    await settle(t);
+    // no trip was recorded for this load: said, and saved on request
+    expect(find.textContaining('دون أي نقلة'), findsOneWidget);
+    await t.tap(find.widgetWithText(FilledButton, 'احفظ'));
+    await settle(t);
     final owed = await t.runAsync(
       () => id(
         "SELECT COALESCE(SUM(l.credit_orig),0) FROM journal_lines l JOIN employees e ON e.id=l.employee_id WHERE e.name='أبو أحمد'",

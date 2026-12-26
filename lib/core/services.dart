@@ -1,4 +1,5 @@
 import 'attachments.dart';
+import 'accounting/audit_center.dart';
 import 'accounting/cheques.dart';
 import 'accounting/delivery.dart';
 import 'accounting/depreciation.dart';
@@ -39,6 +40,7 @@ class Services {
     inventory.receipts = goods;
     profit = ProfitService(db);
     integrity = IntegrityService(db, accounting, inventory);
+    audit = AuditCenter(db, integrity, inventory);
     trading = TradingService(
       db,
       accounting,
@@ -108,6 +110,7 @@ class Services {
   late final NegativeStockService negative;
   late final GoodsReceiptService goods;
   late final IntegrityService integrity;
+  late final AuditCenter audit;
   late final ProfitService profit;
   late final TradingService trading;
   late final PartnerService partners;

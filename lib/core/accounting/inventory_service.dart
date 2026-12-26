@@ -62,6 +62,53 @@ class InventoryService {
     );
   }
 
+  /// Unit costs to charge instead of today's average while a sale is edited:
+  /// what each material cost on the day of the sale. Set around the rewrite.
+  Map<int, int> asOf = const {};
+
+  static const _live =
+      "m.type<>'reversal' AND NOT EXISTS(SELECT 1 FROM inventory_movements r WHERE r.reverses_id=m.id)";
+
+  /// The unit cost of each material as it stood where [invoiceId] drew it,
+  /// or at the end of [date] when the edit moves the sale to another day.
+  Future<Map<int, int>> costsBefore(int invoiceId, String date) async {
+    final out = <int, int>{};
+    for (final own in await db.q(
+      "SELECT product_id p, MIN(id) first, MIN(date) d FROM inventory_movements WHERE source_type='invoice' AND source_id=? GROUP BY product_id",
+      [invoiceId],
+    )) {
+      final same = own['d'] == date;
+      final r = await db.q1(
+        'SELECT COALESCE(SUM(qty_base),0) q, COALESCE(SUM(value_base),0) v FROM inventory_movements m '
+        "WHERE product_id=? AND $_live AND NOT (source_type='invoice' AND source_id=?) "
+        'AND (date<? OR (date=? AND (? OR id<?)))',
+        [own['p'], invoiceId, date, date, same ? 0 : 1, own['first']],
+      );
+      final q = r!['q'] as int, v = r['v'] as int;
+      if (q > 0 && v > 0) {
+        out[own['p'] as int] = Fx.mulDiv(v, Fx.qScale, q);
+      }
+    }
+    return out;
+  }
+
+  /// The lowest quantity each material ever stood at, at the end of a day.
+  Future<Map<int, int>> lows(Iterable<int> products) async {
+    final out = <int, int>{};
+    for (final id in products) {
+      var running = 0, low = 0;
+      for (final r in await db.q(
+        'SELECT SUM(qty_base) q FROM inventory_movements m WHERE product_id=? AND $_live GROUP BY date ORDER BY date',
+        [id],
+      )) {
+        running += r['q'] as int;
+        if (running < low) low = running;
+      }
+      out[id] = low;
+    }
+    return out;
+  }
+
   Future<int> avgCost(int productId) async {
     final b = await balance(productId);
     if (b.qty > 0) return Fx.mulDiv(b.value, Fx.qScale, b.qty);
@@ -135,7 +182,12 @@ class InventoryService {
       } else if (b.qty > 0 && out >= b.qty) {
         value = b.value; // clears residual rounding
       } else {
-        value = Fx.mulDiv(await avgCost(productId), out, Fx.qScale);
+        final then = backdating ? asOf[productId] : null;
+        value = Fx.mulDiv(then ?? await avgCost(productId), out, Fx.qScale);
+        // a unit cost rounded up must not take more than the stock is worth
+        if (b.qty > 0 && b.value >= 0 && value > b.value) {
+          value = Fx.mulDiv(b.value, out, b.qty);
+        }
       }
     }
     final newQty = b.qty + qtyBase;
@@ -560,7 +612,7 @@ class InventoryService {
     for (final m in ms) {
       if (!skipLaterCheck && (m['qty_base'] as int) > 0) {
         final later = await db.scalarInt(
-          "SELECT COUNT(*) FROM inventory_movements WHERE product_id=? AND id>? AND qty_base<0 AND type<>'reversal'",
+          "SELECT COUNT(*) FROM inventory_movements m WHERE product_id=? AND id>? AND qty_base<0 AND $_live",
           [m['product_id'], m['id']],
         );
         if (later > 0) {
@@ -708,9 +760,40 @@ class InventoryService {
             'لا يمكن حذف الجرد: غطّى كميات مباعة بالسالب وسُوّيت تكلفتها. صحّحه بجرد جديد.',
           );
         }
+        final later = await db.scalarInt(
+          'SELECT COUNT(*) FROM stock_count_items i JOIN stock_counts s ON s.id=i.count_id '
+          "WHERE s.status='posted' AND s.id<>? AND (s.date>? OR (s.date=? AND s.id>?)) "
+          'AND i.product_id IN (SELECT product_id FROM stock_count_items WHERE count_id=?)',
+          [id, c['date'], c['date'], id, id],
+        );
+        if (later > 0) {
+          throw AppException(
+            'لا يمكن حذف هذا الجرد: بعده جرد أحدث للمادة نفسها يعتمد عليه. احذف الأحدث أولاً.',
+          );
+        }
         await reverseSource('stock_count', id, c['date'] as String);
       },
     );
+  }
+
+  /// What a surplus is worth: the average, else the provisional cost of the
+  /// sales it covers. Never silently nothing.
+  Future<int> _surplusCost(int productId) async {
+    var cost = await avgCost(productId);
+    if (cost <= 0) {
+      final r = await db.q1(
+        "SELECT provisional_unit_cost c FROM negative_stock_layers WHERE product_id=? AND status IN ('open','partial') AND provisional_unit_cost>0 ORDER BY id DESC LIMIT 1",
+        [productId],
+      );
+      cost = (r?['c'] as int?) ?? 0;
+    }
+    if (cost <= 0) {
+      final p = await db.q1('SELECT name FROM products WHERE id=?', [
+        productId,
+      ]);
+      throw NeedEstimatedCost(productId, '${p?['name']}');
+    }
+    return cost;
   }
 
   // ---- stock count (جرد) ----
@@ -719,6 +802,8 @@ class InventoryService {
     String date,
     Map<int, ({int actual, String reason})> items, {
     String? notes,
+    // unit cost of a surplus of a material with no cost to go by
+    Map<int, int> costs = const {},
   }) async {
     acc.session().need('inventory:add');
     return db.transaction(() async {
@@ -739,7 +824,11 @@ class InventoryService {
         var diffValue = 0;
         if (diff != 0) {
           if (diff > 0) {
-            diffValue = Fx.mulDiv(await avgCost(e.key), diff, Fx.qScale);
+            diffValue = Fx.mulDiv(
+              costs[e.key] ?? await _surplusCost(e.key),
+              diff,
+              Fx.qScale,
+            );
             final note = b.qty < 0
                 ? 'رصيد دفتري سالب: راجع مشتريات/نقلات غير مسجلة. ${e.value.reason}'
                 : e.value.reason;

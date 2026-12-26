@@ -313,9 +313,7 @@ Future<Balances> balancesAt(Services sv, String asOf) async {
   );
   // own-truck charges still in stock are neither profit nor stock value
   final held = await unrealizedFreight(sv.db, asOf);
-  final heldBefore = held == 0
-      ? 0
-      : held - await deferredFreight(sv.db, year, asOf);
+  final heldBefore = held - await deferredFreight(sv.db, year, asOf);
   if (held != 0) {
     final stock = await sv.db.q1("SELECT name FROM accounts WHERE code='1100'");
     add(out.assets, '${stock!['name']}', -held);

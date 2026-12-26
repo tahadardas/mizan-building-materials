@@ -404,6 +404,54 @@ class AccountingService {
     }
   }
 
+  /// The date a cancellation is booked on: that of the document itself, so no
+  /// day in between shows it as real; today once that period is closed.
+  Future<String> reversalDate(String source, int id) async {
+    final r = await db.q1(
+      "SELECT COALESCE((SELECT date FROM journal_entries WHERE source_type=? AND source_id=? AND kind='orig'),"
+      '(SELECT MIN(date) FROM inventory_movements WHERE source_type=? AND source_id=?)) d',
+      [source, id, source, id],
+    );
+    final date = r?['d'] as String?;
+    final closed = await setting('closed_through');
+    if (date == null || (closed.isNotEmpty && date.compareTo(closed) <= 0)) {
+      return DateTime.now().toIso8601String().substring(0, 10);
+    }
+    return date;
+  }
+
+  /// Set while a closing books or takes back its own adjustment.
+  bool closingWork = false;
+
+  /// The last day [cashboxId] was counted and closed, unless the policy lets
+  /// such days be changed.
+  Future<String?> closedDay(int cashboxId) async {
+    if (closingWork || await setting('allow_closed_day', '0') == '1') {
+      return null;
+    }
+    final r = await db.q1(
+      "SELECT MAX(date) d FROM cash_closings WHERE cashbox_id=? AND status='active'",
+      [cashboxId],
+    );
+    return r?['d'] as String?;
+  }
+
+  Future<void> _guardClosedDay(Iterable<int> boxes, String date) async {
+    for (final id in boxes.toSet()) {
+      final closed = await closedDay(id);
+      if (closed != null && date.compareTo(closed) <= 0) {
+        await _closedDayRefusal(id, closed);
+      }
+    }
+  }
+
+  Future<Never> _closedDayRefusal(int cashboxId, String closed) async {
+    final b = await db.q1('SELECT name FROM cashboxes WHERE id=?', [cashboxId]);
+    throw AppException(
+      'الصندوق ${b!['name']} مغلق حتى $closed. ألغِ الإغلاق، أو سجّل بتاريخ بعده، أو اسمح بذلك من «السياسات».',
+    );
+  }
+
   Future<void> audit(
     String action,
     String entity,
@@ -526,12 +574,20 @@ class AccountingService {
         'تم ترحيل هذا المستند محاسبياً مسبقاً ($sourceType/$sourceId)',
       );
     await _guardForeignBackdate(lines, date);
+    // an edit is judged by what it leaves in the box, in assertCash
+    if (!_rewriting) {
+      await _guardClosedDay([
+        for (final l in lines)
+          if (l.code == '1010' && l.cashboxId != null) l.cashboxId!,
+      ], date);
+    }
     await _guardCashOut(lines, date);
     var dr = 0, cr = 0;
     final rows = <(JLine, int)>[];
     // Foreign cash leaves the box at its CARRYING value; the difference to the
     // value of the other side of the entry is an exchange gain/loss (5500).
     final baseCur = await baseCurrency();
+    final netting = await _netting(lines, baseCur);
     final pend = <int, (int, int)>{}; // cashbox -> (orig, base) already leaving
     final carried = <JLine, int>{};
     var fxDiff = 0;
@@ -558,7 +614,7 @@ class AccountingService {
       pend[l.cashboxId!] = (pd.$1 + l.amount, pd.$2 + b);
       fxDiff += b - _toBase(l.amount, l.rate);
     }
-    final ordered = [...lines];
+    final ordered = [...lines, ...netting];
     if (fxDiff != 0) {
       ordered.add(
         fxDiff > 0
@@ -612,6 +668,81 @@ class AccountingService {
       );
     }
     return eid;
+  }
+
+  /// A new debt that eats a credit balance (an overpayment or a payment in
+  /// advance) closes that part at the rate the money was taken at; what the two
+  /// rates differ by is an exchange difference, booked in the same entry.
+  Future<List<JLine>> _netting(List<JLine> lines, String base) async {
+    const debitNormal = {'1200': true, '2100': false, '2200': false};
+    final out = <JLine>[];
+    final seen = <(String, int, String)>{};
+    for (final l in lines) {
+      final side = debitNormal[l.code];
+      final who = l.code == '2200' ? l.employeeId : l.contactId;
+      if (side == null || who == null || l.currency == base) continue;
+      if (l.isDebit != side || !seen.add((l.code, who, l.currency))) continue;
+      var added = 0, addedBase = 0;
+      for (final x in lines) {
+        if (x.code != l.code || x.currency != l.currency) continue;
+        if ((x.code == '2200' ? x.employeeId : x.contactId) != who) continue;
+        final sign = x.isDebit == side ? 1 : -1;
+        added += sign * x.amount;
+        addedBase += sign * (x.baseOverride ?? _toBase(x.amount, x.rate));
+      }
+      final col = l.code == '2200' ? 'employee_id' : 'contact_id';
+      final r = await db.q1(
+        'SELECT COALESCE(SUM(debit_orig-credit_orig),0) o, COALESCE(SUM(debit_base-credit_base),0) b FROM journal_lines WHERE account_id=? AND $col=? AND currency_code=?',
+        [await accountId(l.code), who, l.currency],
+      );
+      // seen from the side the account normally stands on
+      final held = (side ? 1 : -1) * (r!['o'] as int);
+      final heldBase = (side ? 1 : -1) * (r['b'] as int);
+      if (held >= 0 || added <= 0) continue;
+      final left = held + added;
+      final leftBase = left == 0
+          ? 0
+          : left < 0
+          ? Fx.mulDiv(heldBase, left, held)
+          : Fx.mulDiv(addedBase, left, added);
+      final diff = leftBase - (heldBase + addedBase);
+      if (diff == 0) continue;
+      final onDebit = (diff > 0) == side;
+      JLine line(
+        String code,
+        bool debit,
+        String cur, {
+        int? contactId,
+        int? employeeId,
+      }) => debit
+          ? JLine.dr(
+              code,
+              0,
+              currency: cur,
+              baseOverride: diff.abs(),
+              contactId: contactId,
+              employeeId: employeeId,
+            )
+          : JLine.cr(
+              code,
+              0,
+              currency: cur,
+              baseOverride: diff.abs(),
+              contactId: contactId,
+              employeeId: employeeId,
+            );
+      out.add(
+        line(
+          l.code,
+          onDebit,
+          l.currency,
+          contactId: l.contactId,
+          employeeId: l.employeeId,
+        ),
+      );
+      out.add(line('5500', !onDebit, base));
+    }
+    return out;
   }
 
   /// Negative STOCK is a business decision, negative CASH is not: money that is
@@ -681,7 +812,7 @@ class AccountingService {
 
   /// The lowest point each box ever reaches and where it ends; taken before a
   /// change so that [assertCash] judges the change and not what was there.
-  Future<Map<int, (int, int)>> cashLows(Iterable<int> cashboxIds) async => {
+  Future<Map<int, (int, int, int?)>> cashLows(Iterable<int> cashboxIds) async => {
     for (final id in cashboxIds.toSet())
       id: await () async {
         final cur =
@@ -689,9 +820,11 @@ class AccountingService {
                   id,
                 ]))!['currency_code']
                 as String;
+        final closed = await closedDay(id);
         return (
           await cashAvailable(id, cur, '0000-00-00'),
           await cashAvailable(id, cur, '9999-99-99'),
+          closed == null ? null : await cashboxBalance(id, asOf: closed),
         );
       }(),
   };
@@ -709,17 +842,25 @@ class AccountingService {
   }
 
   bool _rewriting = false;
+  bool get isRewriting => _rewriting;
 
   /// With limits on, a change may not take a box below zero, nor deeper than
   /// it already was ([before]).
   Future<void> assertCash(
     Iterable<int> cashboxIds, [
-    Map<int, (int, int)> before = const {},
+    Map<int, (int, int, int?)> before = const {},
   ]) async {
+    final now = await cashLows(cashboxIds);
+    for (final e in now.entries) {
+      final was = before[e.key]?.$3;
+      if (was != null && e.value.$3 != was) {
+        await _closedDayRefusal(e.key, (await closedDay(e.key))!);
+      }
+    }
     if (!await strictLimits()) return;
-    for (final e in (await cashLows(cashboxIds)).entries) {
-      final (low, end) = e.value;
-      final (wasLow, wasEnd) = before[e.key] ?? (0, 0);
+    for (final e in now.entries) {
+      final (low, end, _) = e.value;
+      final (wasLow, wasEnd, _) = before[e.key] ?? (0, 0, null);
       if ((low < 0 && low < wasLow) || (end < 0 && end < wasEnd)) {
         final b = await db.q1('SELECT name FROM cashboxes WHERE id=?', [e.key]);
         throw AppException(
@@ -808,6 +949,15 @@ class AccountingService {
     );
     if (done != null) throw AppException('المستند معكوس مسبقاً');
     await _guardReversal(e['id'] as int, date, checkCash);
+    if (!_rewriting) {
+      await _guardClosedDay([
+        for (final r in await db.q(
+          'SELECT DISTINCT cashbox_id c FROM journal_lines WHERE entry_id=? AND account_id=? AND cashbox_id IS NOT NULL',
+          [e['id'], await accountId('1010')],
+        ))
+          r['c'] as int,
+      ], date);
+    }
     final no = await nextNumber('entry', fiscalYear(date));
     final eid = await db.ins(
       "INSERT INTO journal_entries(entry_no,date,source_type,source_id,kind,description,created_by,ts) VALUES(?,?,?,?,'reversal',?,?,?)",
@@ -871,18 +1021,26 @@ class AccountingService {
         ? 'cashbox_id'
         : (employeeId != null ? 'employee_id' : 'contact_id');
     // Carrying value is measured up to the document date, never from the future.
-    final r = await db.q1(
-      'SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) o, COALESCE(SUM(l.debit_base-l.credit_base),0) b FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id=? AND l.$col=? AND l.currency_code=? AND (? IS NULL OR e.date<=?)',
+    // A cancelled document and its reversal never happened.
+    Future<DRow> upTo(String? date) async => (await db.q1(
+      'SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) o, COALESCE(SUM(l.debit_base-l.credit_base),0) b FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.account_id=? AND l.$col=? AND l.currency_code=? AND (? IS NULL OR e.date<=?) '
+      "AND e.kind<>'reversal' AND NOT EXISTS(SELECT 1 FROM journal_entries x WHERE x.source_type=e.source_type AND x.source_id=e.source_id AND x.kind='reversal')",
       [
         await accountId(account),
         cashboxId ?? employeeId ?? contactId,
         cur,
-        asOf,
-        asOf,
+        date,
+        date,
       ],
-    );
+    ))!;
+    var r = await upTo(asOf);
     final sign = debitNormal ? 1 : -1;
-    final held = sign * (r!['o'] as int);
+    // what a later document already settled cannot be settled again
+    if (asOf != null) {
+      final now = await upTo(null);
+      if (sign * (now['o'] as int) < sign * (r['o'] as int)) r = now;
+    }
+    final held = sign * (r['o'] as int);
     final heldBase = sign * (r['b'] as int);
     // what exceeds the debt is carried at the value of the money itself
     // ([excessBase] is that value for the whole of [amt]) and stays as credit

@@ -119,6 +119,8 @@ void main() {
       await d.customStatement(
         'ALTER TABLE inventory_movements DROP COLUMN cost_basis',
       );
+      // an old file has neither the column nor its index
+      await d.customStatement('DROP INDEX idx_im_reverses');
       await d.customStatement(
         'ALTER TABLE inventory_movements DROP COLUMN reverses_id',
       );

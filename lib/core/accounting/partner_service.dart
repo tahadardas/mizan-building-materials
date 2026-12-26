@@ -80,7 +80,7 @@ class PartnerStatement {
 
   /// Net profit as a percentage of all revenue (scale 1e4); null without one.
   int? get netMargin =>
-      totalRevenue <= 0 ? null : (netProfit * fullShare) ~/ totalRevenue;
+      totalRevenue <= 0 ? null : Fx.mulDiv(netProfit, fullShare, totalRevenue);
 }
 
 /// The account the approved monthly profit is taken from (equity).

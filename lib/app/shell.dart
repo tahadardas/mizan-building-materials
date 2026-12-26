@@ -1,3 +1,4 @@
+import '../core/accounting/templates.dart';
 import '../core/widgets/commands.dart';
 import '../core/widgets/common.dart';
 import '../core/widgets/unsaved.dart';
@@ -43,6 +44,12 @@ void openScreenWindow(BuildContext context, String title, Widget screen) =>
       ),
     );
 
+/// The saved invoice patterns, read again whenever something changed.
+final _patternsProvider = FutureProvider.autoDispose((ref) {
+  ref.watch(tickProvider);
+  return Templates.invoices(ref.watch(servicesProvider).accounting).list();
+});
+
 class Shell extends ConsumerWidget {
   const Shell({super.key});
 
@@ -65,6 +72,7 @@ class Shell extends ConsumerWidget {
     final s = ref.watch(sessionProvider)!;
     final nav = ref.watch(navProvider);
     final folded = ref.watch(sidebarProvider);
+    final patterns = ref.watch(_patternsProvider).value ?? const [];
     final sectionKeys = <int, Cmd>{
       Sec.sales: Cmd.sales,
       Sec.purchases: Cmd.purchases,
@@ -279,7 +287,7 @@ class Shell extends ConsumerWidget {
                         child: ListView(
                           padding: const EdgeInsets.symmetric(vertical: 8),
                           children: [
-                            for (var i = 0; i < items.length; i++)
+                            for (var i = 0; i < items.length; i++) ...[
                               if (items[i].$3 == null || s.can(items[i].$3!))
                                 ListTile(
                                   dense: true,
@@ -315,6 +323,39 @@ class Shell extends ConsumerWidget {
                                         ),
                                   onTap: () => go(i),
                                 ),
+                              // each saved pattern starts its own invoice,
+                              // under the section it belongs to
+                              if (!folded &&
+                                  (i == Sec.sales && s.can('sales:add') ||
+                                      i == Sec.purchases &&
+                                          s.can('purchases:add')))
+                                for (final t in patterns)
+                                  if (t['type'] ==
+                                      (i == Sec.sales ? 'sale' : 'purchase'))
+                                    ListTile(
+                                      dense: true,
+                                      visualDensity: VisualDensity.compact,
+                                      contentPadding:
+                                          const EdgeInsetsDirectional.only(
+                                            start: 34,
+                                            end: 8,
+                                          ),
+                                      leading: const Icon(
+                                        Icons.subdirectory_arrow_left,
+                                        size: 16,
+                                      ),
+                                      minLeadingWidth: 16,
+                                      title: Text(
+                                        '${t['name']}',
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      onTap: () => showInvoiceDialog(
+                                        context,
+                                        i == Sec.sales ? 'sale' : 'purchase',
+                                        pattern: '${t['name']}',
+                                      ),
+                                    ),
+                            ],
                           ],
                         ),
                       ),

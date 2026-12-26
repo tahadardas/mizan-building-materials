@@ -88,6 +88,12 @@ class ChequeService {
     return q;
   }
 
+  void _notBefore(DRow q, String date) {
+    if (date.compareTo(q['date'] as String) < 0) {
+      throw AppException('التاريخ يسبق تاريخ تسجيل الشيك ${q['date']}');
+    }
+  }
+
   Future<void> _set(int id, String status, [int? settle]) async {
     await db.upd(
       'UPDATE cheques SET status=?, settle_voucher_id=? WHERE id=?',
@@ -100,6 +106,7 @@ class ChequeService {
   Future<void> clear(int id, int boxId, String date) =>
       db.transaction(() async {
         final q = await _pending(id);
+        _notBefore(q, date);
         final cur = q['currency_code'] as String;
         final box = await db.q1(
           'SELECT currency_code c FROM cashboxes WHERE id=?',
@@ -140,9 +147,15 @@ class ChequeService {
   /// Returned unpaid, or torn up: a received one gives the debt back.
   Future<void> bounce(int id, String date) => db.transaction(() async {
     final q = await _pending(id);
+    _notBefore(q, date);
     final v = q['voucher_id'] as int?;
     if (v != null) {
-      await treasury.cancel(v, 'شيك مرتجع', reverseDate: date);
+      await treasury.cancel(
+        v,
+        'شيك مرتجع',
+        reverseDate: date,
+        viaCheque: true,
+      );
     }
     await _set(id, 'bounced');
   });

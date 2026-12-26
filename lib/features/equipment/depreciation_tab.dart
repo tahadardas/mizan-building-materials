@@ -41,9 +41,9 @@ class DepreciationTab extends ConsumerWidget {
                     if (context.mounted) {
                       toast(
                         context,
-                        r.written == 0 && r.closed == 0
+                        r.written == 0
                             ? 'لا أشهر مستحقة'
-                            : 'سُجّل ${r.written} شهر${r.closed > 0 ? '، وتُرك ${r.closed} داخل فترة مقفلة' : ''}',
+                            : 'سُجّل ${r.written} شهر${r.late > 0 ? '، منها ${r.late} عن فترة مقفلة رُحّلت في أول فترة مفتوحة' : ''}',
                       );
                     }
                   }),

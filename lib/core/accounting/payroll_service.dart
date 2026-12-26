@@ -19,8 +19,12 @@ class PayrollCalc {
     required this.advanceBalance,
     this.scheduledDays = 0,
     this.missingDates = const [],
+    this.wage = 0,
   });
   final int scheduledDays;
+
+  /// The wage this period is paid at.
+  final int wage;
 
   /// Scheduled working days with no attendance record (must be fixed before posting).
   final List<String> missingDates;
@@ -122,7 +126,12 @@ class PayrollService {
     if (e == null) throw AppException('عامل غير موجود');
     if (end.compareTo(start) < 0)
       throw AppException('نهاية الفترة قبل بدايتها');
-    final wage = e['wage'] as int;
+    // a period that ended before a raise is paid at the wage of that time
+    final before = await db.q1(
+      'SELECT wage FROM wage_history WHERE employee_id=? AND until>? ORDER BY until, id LIMIT 1',
+      [employeeId, end],
+    );
+    final wage = (before?['wage'] ?? e['wage']) as int;
     final wd = e['workdays_per_week'] as int;
     final hpd = e['hours_per_day'] as int;
     final mode = (e['pay_mode'] ?? e['pay_system']) as String;
@@ -218,11 +227,15 @@ class PayrollService {
     final maxShort = Fx.mulDiv(sched.length, hpd, 1);
     if (sh > maxShort) sh = maxShort;
     if (days < 1) throw AppException('فترة غير صحيحة');
-    final adv = await db.scalarInt(
-      'SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) FROM journal_lines l JOIN journal_entries je ON je.id=l.entry_id WHERE l.account_id=? AND l.employee_id=? AND l.currency_code=? AND je.date<=?',
-      [await acc.accountId('1300'), employeeId, e['currency_code'], end],
+    // what stood at the end of the period, less what has been taken back since
+    final advRow = await db.q1(
+      'SELECT COALESCE(SUM(CASE WHEN je.date<=? THEN l.debit_orig-l.credit_orig END),0) then_, COALESCE(SUM(l.debit_orig-l.credit_orig),0) now_ FROM journal_lines l JOIN journal_entries je ON je.id=l.entry_id WHERE l.account_id=? AND l.employee_id=? AND l.currency_code=?',
+      [end, await acc.accountId('1300'), employeeId, e['currency_code']],
     );
+    final then_ = advRow!['then_'] as int, now_ = advRow['now_'] as int;
+    final adv = then_ < now_ ? then_ : now_;
     return PayrollCalc(
+      wage: wage,
       fullDays: f,
       halfDays: h,
       absentDays: ab,
@@ -267,7 +280,7 @@ class PayrollService {
         employeeId,
       ]))!;
       final cur = e['currency_code'] as String;
-      if (e['active'] != 1) throw AppException('العامل غير فعال');
+      // a worker who has left is still owed his last pay
       if (cur == await acc.baseCurrency() && rate != Fx.rScale) {
         throw AppException('سعر صرف العملة المحاسبية يساوي 1');
       }
@@ -298,7 +311,7 @@ class PayrollService {
           cur,
           rate,
           e['pay_mode'] ?? e['pay_system'],
-          e['wage'],
+          c.wage,
           c.dayWage,
           c.hourWage,
           e['workdays_per_week'],
@@ -464,7 +477,7 @@ class PayrollService {
       await acc.reverse(
         'payroll',
         id,
-        DateTime.now().toIso8601String().substring(0, 10),
+        await acc.reversalDate('payroll', id),
         'إلغاء كشف أجور',
       );
       await db.upd("UPDATE payroll_entries SET status='cancelled' WHERE id=?", [

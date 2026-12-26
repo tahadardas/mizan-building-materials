@@ -12,6 +12,7 @@ import 'app/root.dart';
 import 'app/secondary_window.dart';
 import 'app/theme.dart';
 import 'app/window_title.dart';
+import 'core/backup/backup_service.dart';
 import 'core/database/app_database.dart';
 import 'core/services.dart';
 import 'core/widgets/busy.dart';
@@ -62,8 +63,9 @@ Future<void> main(List<String> argv) async {
   // upgrading, checking and the daily backup take a moment: say so instead of
   // showing nothing
   runApp(const _Opening());
-  await _migrateOldData(dir);
   final dbFile = File(p.join(dir.path, 'mizan.db'));
+  await BackupService.recoverInterrupted(dbFile);
+  await _migrateOldData(dir);
   AppDatabase? opened;
   List<String> problems;
   try {

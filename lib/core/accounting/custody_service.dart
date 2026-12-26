@@ -219,11 +219,13 @@ class CustodyService {
             baseOverride: base,
             employeeId: employeeId,
           ),
+          // leaves at what the money in the box cost; post() books the
+          // difference to the chosen rate
           JLine.cr(
             '1010',
             amount,
             currency: cur,
-            baseOverride: base,
+            rate: rate,
             cashboxId: cashboxId,
           ),
         ],
@@ -481,6 +483,9 @@ class CustodyService {
         Fx.rScale,
         debitSide: false,
       );
+      final paid =
+          await acc.cashBookValue(cashboxId, cur, amount, date) ?? base;
+      final home = await acc.baseCurrency();
       final id = await _insert(
         'reimburse',
         date,
@@ -511,9 +516,13 @@ class CustodyService {
             '1010',
             amount,
             currency: cur,
-            baseOverride: base,
+            baseOverride: paid,
             cashboxId: cashboxId,
           ),
+          if (paid > base)
+            JLine.dr('5500', 0, currency: home, baseOverride: paid - base),
+          if (paid < base)
+            JLine.cr('5500', 0, currency: home, baseOverride: base - paid),
         ],
       );
     });
@@ -649,19 +658,27 @@ class CustodyService {
       final t = await db.q1('SELECT * FROM custody_txns WHERE id=?', [id]);
       if (t == null) throw AppException('الحركة غير موجودة');
       if (t['status'] == 'cancelled') throw AppException('الحركة ملغاة مسبقاً');
-      final today = DateTime.now().toIso8601String().substring(0, 10);
+      // money the worker already accounted for cannot be taken back
+      if (t['kind'] == 'issue' &&
+          (await _bal(t['employee_id'] as int, t['currency_code'] as String)).o <
+              (t['amount'] as int)) {
+        throw AppException(
+          'لا يمكن إلغاء العهدة: صُرف منها أو أُعيد. ألغِ تلك الحركات أولاً.',
+        );
+      }
+      final day = await acc.reversalDate('custody', id);
       final hasStock = await db.scalarInt(
         "SELECT COUNT(*) FROM inventory_movements WHERE source_type='custody' AND source_id=?",
         [id],
       );
       if (hasStock > 0) {
         await neg.guardReceiptCancel('custody', id);
-        await inv.reverseSource('custody', id, today);
+        await inv.reverseSource('custody', id, day);
       }
       await acc.reverse(
         'custody',
         id,
-        today,
+        day,
         'إلغاء ${labels[t['kind']]} ${t['fiscal_year']}-${t['number']}',
       );
       await db.upd(

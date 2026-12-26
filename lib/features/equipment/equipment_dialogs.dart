@@ -349,6 +349,7 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
     box = boxes.where((b) => b.extra == v).firstOrNull?.id as int?;
   }
 
+  final agreed = TextEditingController();
   await setCur(cur);
   if (editId != null) {
     final o = (await sv.db.q1('SELECT * FROM equipment_rentals WHERE id=?', [
@@ -380,6 +381,13 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
       trim: true,
     ).replaceAll(',', '');
     box = o['cashbox_id'] as int?;
+    if ((o['discount'] as int? ?? 0) != 0) {
+      agreed.text = Fx.fmt(
+        o['total'] as int,
+        Fx.mScale,
+        trim: true,
+      ).replaceAll(',', '');
+    }
     notes.text = (o['notes'] as String?) ?? '';
     final dig = parseExcavationNote(notes.text);
     if (dig != null) {
@@ -402,7 +410,8 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
     windowKey: editId == null ? null : 'rental:$editId',
     (set) {
       final qty = byVolume ? volume() : qtyOf(hours);
-      final total = Fx.lineTotal(qty, moneyOf(rate));
+      final gross = Fx.lineTotal(qty, moneyOf(rate));
+      final total = agreed.text.trim().isEmpty ? gross : moneyOf(agreed);
       return [
         Row(
           children: [
@@ -540,10 +549,30 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
             ),
           ],
         ),
+        Row(
+          children: [
+            Expanded(
+              child: TF(
+                agreed,
+                'المبلغ بعد الحسم أو التقريب (اختياري)',
+                num: true,
+                onChanged: (_) => set(() {}),
+              ),
+            ),
+            gap(),
+            // what was received settles the bill; the odd rest is let go
+            OutlinedButton(
+              onPressed: moneyOf(paid) <= 0
+                  ? null
+                  : () => set(() => agreed.text = paid.text.trim()),
+              child: const Text('اعتبر الباقي حسماً'),
+            ),
+          ],
+        ),
         Align(
           alignment: AlignmentDirectional.centerStart,
           child: Text(
-            'الإجمالي: ${fmtMoney(total, cur)} $cur — الآجل: ${fmtMoney(total - moneyOf(paid), cur)}',
+            'الإجمالي: ${fmtMoney(total, cur)} $cur${total == gross ? '' : ' (${total < gross ? 'حسم' : 'تقريب'} ${fmtMoney((gross - total).abs(), cur)})'} — الآجل: ${fmtMoney(total - moneyOf(paid), cur)}',
             style: const TextStyle(fontWeight: FontWeight.w800),
           ),
         ),
@@ -568,6 +597,7 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
           currency: cur,
           rate: cur == base ? Fx.rScale : rateOf(fx),
           paid: moneyOf(paid),
+          agreed: agreed.text.trim().isEmpty ? null : moneyOf(agreed),
           cashboxId: box,
           notes: byVolume
               ? excavationNote(

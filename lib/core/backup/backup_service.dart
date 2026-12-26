@@ -25,15 +25,25 @@ class BackupService {
   Future<String> backupNow({String reason = 'manual', String? toDir}) async {
     final dir = toDir ?? await backupDir();
     await Directory(dir).create(recursive: true);
-    final path = p.join(dir, 'mizan-${_stamp(DateTime.now())}-$reason.db');
-    await db.backupTo(path);
-    final ok = await verifyAsync(path);
-    if (!ok) {
-      await File(path).delete();
-      throw AppException('فشل التحقق من سلامة النسخة الاحتياطية');
+    final stamp = _stamp(DateTime.now());
+    var path = p.join(dir, 'mizan-$stamp-$reason.db');
+    for (var n = 2; await File(path).exists(); n++) {
+      path = p.join(dir, 'mizan-$stamp-$reason-$n.db');
+    }
+    // written under another name: a full disk or a crash leaves no half backup
+    final tmp = File('$path.tmp');
+    try {
+      await db.backupTo(tmp.path);
+      if (!await verifyAsync(tmp.path)) {
+        throw AppException('فشل التحقق من سلامة النسخة الاحتياطية');
+      }
+      await tmp.rename(path);
+    } finally {
+      if (await tmp.exists()) await tmp.delete();
     }
     await acc.setSetting('last_backup_at', DateTime.now().toIso8601String());
-    await prune(dir);
+    // the safety copy before a restore must not push the chosen copy out
+    if (reason != 'before-restore') await prune(dir);
     return path;
   }
 
@@ -83,8 +93,14 @@ class BackupService {
             )
             .toList()
           ..sort((a, b) => b.path.compareTo(a.path));
-    for (final f in files.skip(keep < 1 ? 1 : keep)) {
-      await f.delete();
+    // only copies that can be restored count towards what is kept
+    var good = 0;
+    for (final f in files) {
+      if (good < (keep < 1 ? 1 : keep)) {
+        if (await verifyAsync(f.path)) good++;
+      } else {
+        await f.delete();
+      }
     }
   }
 
@@ -158,11 +174,13 @@ class BackupService {
     final saved = File(
       '${dbFile.path}.before-restore-${DateTime.now().millisecondsSinceEpoch}',
     );
+    // the database first, then its WAL: whatever is committed but not yet
+    // checkpointed stays with the file it belongs to
+    await dbFile.rename(saved.path);
     for (final ext in ['-wal', '-shm']) {
       final f = File('${dbFile.path}$ext');
-      if (await f.exists()) await f.delete();
+      if (await f.exists()) await f.rename('${saved.path}$ext');
     }
-    await dbFile.rename(saved.path);
     try {
       await staged.rename(dbFile.path);
       // reopen: runs migrations when needed, then checks integrity + foreign keys
@@ -183,7 +201,7 @@ class BackupService {
         final f = File('${dbFile.path}$ext');
         if (await f.exists()) await f.delete();
       }
-      await saved.rename(dbFile.path);
+      await _bringBack(saved, dbFile);
       throw AppException(
         'فشلت الاستعادة وتم الرجوع إلى قاعدة البيانات الأصلية: $e',
       );
@@ -191,7 +209,38 @@ class BackupService {
     // keep the replaced file next to the backups (recoverable), not deleted
     final dir = Directory(p.join(dbFile.parent.path, 'backups'));
     await dir.create(recursive: true);
-    await saved.rename(p.join(dir.path, p.basename(saved.path) + '.db'));
+    final kept = p.join(dir.path, '${p.basename(saved.path)}.db');
+    try {
+      await saved.rename(kept);
+      for (final ext in ['-wal', '-shm']) {
+        final f = File('${saved.path}$ext');
+        if (await f.exists()) await f.rename('$kept$ext');
+      }
+    } on FileSystemException {
+      // the restore itself succeeded; the old file just stays where it is
+    }
+  }
+
+  static Future<void> _bringBack(File saved, File dbFile) async {
+    await saved.rename(dbFile.path);
+    for (final ext in ['-wal', '-shm']) {
+      final f = File('${saved.path}$ext');
+      if (await f.exists()) await f.rename('${dbFile.path}$ext');
+    }
+  }
+
+  /// Called before the database is opened: a restore cut between moving the old
+  /// file away and putting the new one in place would otherwise start an empty
+  /// database. The old one is put back.
+  static Future<void> recoverInterrupted(File dbFile) async {
+    if (await dbFile.exists() || !await dbFile.parent.exists()) return;
+    final mark = '${p.basename(dbFile.path)}.before-restore-';
+    final saved = dbFile.parent.listSync().whereType<File>().where((f) {
+      final name = p.basename(f.path);
+      return name.startsWith(mark) &&
+          int.tryParse(name.substring(mark.length)) != null;
+    }).toList()..sort((a, b) => b.path.compareTo(a.path));
+    if (saved.isNotEmpty) await _bringBack(saved.first, dbFile);
   }
 
   static Future<void> applyRestore(File dbFile, String backupPath) async {

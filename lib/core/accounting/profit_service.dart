@@ -22,20 +22,49 @@ class ProfitService {
     bool adjusted = false,
   }) async {
     const sel =
-        'SELECT i.product_id pid, pr.name name, v.doc_type dt, v.rate rate, '
+        'SELECT v.id vid, i.product_id pid, pr.name name, v.doc_type dt, v.rate rate, '
         'i.qty_base qb, i.line_total lt, i.alloc_discount ad, i.cost_value cv, i.unit_cost_base uc '
         'FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN products pr ON pr.id=i.product_id '
-        "WHERE v.doc_type IN ('sale','sale_return') AND v.status IN ('posted','cancelled') AND v.number>0 "
-        'AND (? IS NULL OR i.product_id=?) AND pr.name LIKE ? ';
+        "WHERE v.doc_type IN ('sale','sale_return') AND v.status IN ('posted','cancelled') AND v.number>0 AND EXISTS(SELECT 1 FROM journal_entries o WHERE o.source_type='invoice' AND o.source_id=v.id AND o.kind='orig') "
+        'AND EXISTS(SELECT 1 FROM invoice_items x JOIN products y ON y.id=x.product_id WHERE x.invoice_id=v.id AND (? IS NULL OR x.product_id=?) AND y.name LIKE ?) ';
     final acc = <int, Map<String, Object>>{};
     Map<String, Object> slot(int pid, Object name) =>
         acc.putIfAbsent(pid, () => {'name': name, 'q': 0, 'rev': 0, 'cost': 0});
+    final wanted = <int>{
+      for (final r in await db.q(
+        'SELECT id FROM products WHERE (? IS NULL OR id=?) AND name LIKE ?',
+        [productId, productId, like],
+      ))
+        r['id'] as int,
+    };
     Future<void> leg(List<DRow> rs, int sign) async {
+      // each document's base value is split over its lines, so that the lines
+      // add up to what the ledger holds instead of being rounded one by one
+      final docs = <int, List<DRow>>{};
       for (final r in rs) {
+        docs.putIfAbsent(r['vid'] as int, () => []).add(r);
+      }
+      final revenue = <DRow, int>{};
+      for (final lines in docs.values) {
+        final nets = [
+          for (final r in lines) (r['lt'] as int) - (r['ad'] as int),
+        ];
+        final shares = Fx.largestRemainder(
+          Fx.toBase(
+            nets.fold<int>(0, (a, b) => a + b),
+            lines.first['rate'] as int,
+          ),
+          nets,
+        );
+        for (var k = 0; k < lines.length; k++) {
+          revenue[lines[k]] = shares[k];
+        }
+      }
+      for (final r in rs) {
+        if (!wanted.contains(r['pid'])) continue;
         final isReturn = r['dt'] == 'sale_return';
         final s = sign * (isReturn ? -1 : 1);
-        final net = (r['lt'] as int) - (r['ad'] as int);
-        final rev = Fx.toBase(net, r['rate'] as int);
+        final rev = revenue[r]!;
         var cost = r['cv'] as int;
         if (cost == 0)
           cost = Fx.mulDiv(r['uc'] as int, r['qb'] as int, Fx.qScale);

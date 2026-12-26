@@ -164,6 +164,7 @@ String typeLabel(String t) =>
       'payment': 'سند دفع',
       'expense': 'سند مصروف',
       'advance': 'سلفة عامل',
+      'advance_return': 'استرداد سلفة',
       'wage': 'تسديد أجور',
       'transfer': 'تحويل صناديق',
       'exchange': 'صرافة',

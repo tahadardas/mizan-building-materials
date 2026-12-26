@@ -92,6 +92,8 @@ const voucherTypes = {
   'payment': 'سند دفع (لمورد)',
   'expense': 'سند مصروف',
   'advance': 'سلفة عامل',
+  // saved as a receipt from the worker
+  'advance_return': 'استرداد سلفة من عامل',
   'wage': 'تسديد أجور',
   'transfer': 'تحويل بين الصناديق',
   'exchange': 'صرافة بين العملات',
@@ -364,6 +366,11 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
       ]))!;
       docLabel = '${o['fiscal_year']}-${o['number']}';
       type = o['voucher_type'] as String;
+      if (type == 'receipt' &&
+          o['contact_id'] == null &&
+          o['employee_id'] != null) {
+        type = 'advance_return';
+      }
       date.text = o['date'] as String;
       boxId = o['cashbox_id'] as int?;
       amount.text = Fx.fmt(
@@ -435,6 +442,11 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
           as String?) ??
       base;
   bool get isDebt => type == 'receipt' || type == 'payment';
+  bool get worker =>
+      type == 'wage' || type == 'advance' || type == 'advance_return';
+
+  /// The voucher type as it is stored.
+  String get stored => type == 'advance_return' ? 'receipt' : type;
 
   Future<void> _setRate(TextEditingController c, String cur) async {
     final r = await ref
@@ -478,7 +490,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
             '$hint\nوله حساب ${type == 'receipt' ? 'كمورد' : 'كزبون'} ${fmtMoney(other.abs(), debtCur)} — صافي الكشف ${fmtMoney(net.abs(), debtCur)} ${net >= 0 ? '(عليه لنا)' : '(له علينا)'}';
       }
     }
-    if ((type == 'wage' || type == 'advance') && employeeId != null) {
+    if (worker && employeeId != null) {
       final bs = await sv.payroll.balances(employeeId!);
       hint = bs
           .map(
@@ -542,12 +554,12 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
       final r = boxCur == base ? Fx.rScale : rateOf(rate);
       if (r <= 0) throw AppException('أدخل سعر الصرف');
       final input = VoucherInput(
-        type: type,
+        type: stored,
         date: date.text.trim(),
         cashboxId: boxId!,
         amount: moneyOf(amount),
         rate: r,
-        contactId: contactId,
+        contactId: type == 'advance_return' ? null : contactId,
         employeeId: employeeId,
         expenseTypeId: expType,
         partnerCode: type == 'capital' || type == 'drawing' ? partner : null,
@@ -890,7 +902,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                                   ),
                                   gap(),
                                 ],
-                                if (type == 'advance' || type == 'wage') ...[
+                                if (worker) ...[
                                   Picker(
                                     label: 'العامل',
                                     options: employees,

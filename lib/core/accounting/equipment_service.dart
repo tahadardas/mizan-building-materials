@@ -441,8 +441,14 @@ class EquipmentService {
     int? cashboxId,
     String? notes,
     String? requestKey,
+    // the amount agreed on when it is not hours times price: a discount or a
+    // rounding, either way
+    int? agreed,
   }) async {
     session().need('equipment.rentals');
+    if (agreed != null && agreed <= 0) {
+      throw AppException('المبلغ بعد الحسم يجب أن يكون موجباً');
+    }
     if (hours <= 0) throw AppException('عدد الساعات يجب أن يكون موجباً');
     if (hourRate < 0) throw AppException('سعر الساعة لا يمكن أن يكون سالباً');
     if (paid < 0) throw AppException('المبلغ المدفوع لا يمكن أن يكون سالباً');
@@ -459,6 +465,7 @@ class EquipmentService {
       paid,
       cashboxId,
       notes ?? '',
+      ?agreed,
     ]);
     return db.transaction(() async {
       if (requestKey != null) {
@@ -494,7 +501,8 @@ class EquipmentService {
                 currency,
               ]))!['decimals']
               as int;
-      final total = Fx.roundMoney(Fx.lineTotal(hours, hourRate), dec);
+      final gross = Fx.roundMoney(Fx.lineTotal(hours, hourRate), dec);
+      final total = agreed == null ? gross : Fx.roundMoney(agreed, dec);
       if (paid > total) throw AppException('المدفوع أكبر من إجمالي الفاتورة');
       final rem = total - paid;
       if (rem > 0 && contactId == null)
@@ -515,7 +523,7 @@ class EquipmentService {
       final year = acc.fiscalYear(date);
       final no = await acc.nextNumber('rental', year);
       final id = await db.ins(
-        "INSERT INTO equipment_rentals(number,fiscal_year,date,equipment_id,contact_id,site,hours,hour_rate,currency_code,rate,total,paid,remaining,cashbox_id,notes,request_key,request_hash,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO equipment_rentals(number,fiscal_year,date,equipment_id,contact_id,site,hours,hour_rate,currency_code,rate,total,paid,remaining,cashbox_id,notes,request_key,request_hash,created_by,discount) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         [
           no,
           year,
@@ -535,6 +543,7 @@ class EquipmentService {
           requestKey,
           hash,
           acc.userId,
+          gross - total,
         ],
       );
       final dPaid = paid > 0 ? Fx.toBase(paid, rate) : 0,
@@ -645,7 +654,7 @@ class EquipmentService {
         );
       }
       if (t['stock_state'] == 'received') {
-        final today = DateTime.now().toIso8601String().substring(0, 10);
+        final today = await acc.reversalDate('trip', id);
         final hasReceipt = await db.q1(
           'SELECT 1 FROM goods_receipts WHERE trip_id=?',
           [id],
@@ -680,12 +689,7 @@ class EquipmentService {
       final r = await db.q1('SELECT status FROM $table WHERE id=?', [id]);
       if (r == null || r['status'] == 'cancelled')
         throw AppException('المستند غير قابل للإلغاء');
-      await acc.reverse(
-        src,
-        id,
-        DateTime.now().toIso8601String().substring(0, 10),
-        'إلغاء',
-      );
+      await acc.reverse(src, id, await acc.reversalDate(src, id), 'إلغاء');
       await db.upd("UPDATE $table SET status='cancelled' WHERE id=?", [id]);
       await acc.audit('cancel', table, id, newData: {'reason': reason});
     });

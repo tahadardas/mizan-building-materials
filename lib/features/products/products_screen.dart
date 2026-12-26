@@ -1,4 +1,6 @@
 import '../reports/delete_doc.dart';
+import '../../core/accounting/accounting_service.dart';
+import '../../core/accounting/inventory_service.dart';
 import '../../core/accounting/stock_outlook.dart';
 import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
@@ -218,9 +220,9 @@ class _SB extends ConsumerState<StockBalances> {
   Future<List<DRow>> _load() async {
     final db = ref.read(servicesProvider).db;
     final rows = await db.q(
-        "SELECT p.id,p.name,p.code,p.min_stock,u.name unit,COALESCE(b.qty,0) qty,COALESCE(b.value_base,0) value,CASE WHEN COALESCE(b.qty,0)>0 THEN b.value_base*10000/b.qty ELSE 0 END avg FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 ${lowOnly ? 'AND COALESCE(b.qty,0)<=p.min_stock' : ''} ORDER BY p.code",
+      "SELECT p.id,p.name,p.code,p.min_stock,u.name unit,COALESCE(b.qty,0) qty,COALESCE(b.value_base,0) value FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 ${lowOnly ? 'AND COALESCE(b.qty,0)<=p.min_stock' : ''} ORDER BY p.code",
     );
-    return withSaleOutlook(db, rows);
+    return withSaleOutlook(db, withAverage(rows));
   }
 
   void reload() => setState(() {
@@ -413,12 +415,14 @@ class _CS extends ConsumerState<_CountScreen> {
 
   Future<List<DRow>> _load() async {
     actual.clear();
-    return ref
-        .read(servicesProvider)
-        .db
-        .q(
-          "SELECT p.id,p.name,u.name unit,COALESCE(b.qty,0) qty,CASE WHEN COALESCE(b.qty,0)>0 THEN b.value_base*10000/b.qty ELSE 0 END avg FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 ORDER BY p.code",
-        );
+    return withAverage(
+      await ref
+          .read(servicesProvider)
+          .db
+          .q(
+            "SELECT p.id,p.name,u.name unit,COALESCE(b.qty,0) qty,COALESCE(b.value_base,0) value FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 ORDER BY p.code",
+          ),
+    );
   }
 
   Future<void> _post(List<DRow> rows) async {
@@ -449,7 +453,21 @@ class _CS extends ConsumerState<_CountScreen> {
       return;
     setState(() => busy = true);
     final ok = await guard(context, () async {
-      await ref.read(servicesProvider).inventory.postCount(date.text, items);
+      // a surplus of a material that never had a cost is asked for, not zero
+      final costs = <int, int>{};
+      while (true) {
+        try {
+          await ref
+              .read(servicesProvider)
+              .inventory
+              .postCount(date.text, items, costs: costs);
+          return;
+        } on NeedEstimatedCost catch (e) {
+          final v = await _askCost(e.productName);
+          if (v == null) throw AppException('لم تُحدَّد كلفة الزيادة');
+          costs[e.productId] = v;
+        }
+      }
     }, ok: 'تم ترحيل الجرد');
     if (!mounted) return;
     setState(() => busy = false);
@@ -457,6 +475,39 @@ class _CS extends ConsumerState<_CountScreen> {
       ref.read(tickProvider.notifier).bump();
       setState(() => f = _load());
     }
+  }
+
+  Future<int?> _askCost(String product) {
+    final c = TextEditingController();
+    return showDialog<int>(
+      context: context,
+      builder: (dc) => AlertDialog(
+        title: Text('كلفة الزيادة: $product'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'لا توجد كلفة سابقة لهذه المادة. أدخل كلفة الوحدة الأساسية بالعملة المحاسبية.',
+            ),
+            gap(),
+            TF(c, 'كلفة الوحدة', num: true, autofocus: true),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dc),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final v = moneyOf(c);
+              if (v > 0) Navigator.pop(dc, v);
+            },
+            child: const Text('اعتماد'),
+          ),
+        ],
+      ),
+    );
   }
 
   /// Posted counts, each removable.

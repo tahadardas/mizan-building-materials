@@ -33,6 +33,8 @@ Future<bool?> showInvoiceDialog(
   int? copyId,
   String? date,
   InvoiceKeep? keep,
+  // a saved pattern to start from, by name
+  String? pattern,
 }) async {
   // an existing document is authorised before any of its data is loaded
   for (final existing in [viewId, editId, copyId, originalInvoiceId]) {
@@ -66,6 +68,7 @@ Future<bool?> showInvoiceDialog(
       copyId: copyId,
       date: date,
       keep: keep,
+      pattern: pattern,
     ),
   );
 }
@@ -144,12 +147,14 @@ class InvoiceDialog extends ConsumerStatefulWidget {
     this.copyId,
     this.date,
     this.keep,
+    this.pattern,
   });
   final String docType;
 
   /// Carried over by "save and new".
   final String? date;
   final InvoiceKeep? keep;
+  final String? pattern;
   final int? originalInvoiceId, viewId, editId, copyId;
 
   /// true: editing a POSTED document (cancel + re-post through correctPosted).
@@ -316,6 +321,9 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     await _loadReceived();
     markClean();
     if (mounted) setState(() => loading = false);
+    for (final t in templates) {
+      if (mounted && t['name'] == widget.pattern) await _useTemplate(t);
+    }
     // a new invoice starts in its first field (autofocus loses to the dialog's
     // own key scope, which grabbed it while loading)
     if (srcId == null && !isReturn) {
@@ -779,13 +787,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     alloc = (h['alloc_method'] as String?) ?? 'value';
     notes.text = copy ? '' : ((h['notes'] as String?) ?? '');
     if (!copy) {
-      tripIds = [
-        for (final t in await db.q(
-          'SELECT id FROM equipment_trips WHERE purchase_invoice_id=?',
-          [id],
-        ))
-          t['id'] as int,
-      ];
+      tripIds = [...await ref.read(servicesProvider).trading.tripsOf(id)];
       tripQty = {
         for (final t in await db.q(
           'SELECT trip_id,qty FROM trip_allocations WHERE invoice_id=?',
@@ -1086,6 +1088,8 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
           if (t['type'] == widget.docType) t,
       ];
       if (mounted) setState(() => templates = all);
+      // the menu carries a button for each pattern
+      ref.read(tickProvider.notifier).bump();
     }, ok: 'تم حفظ النمط');
   }
 
@@ -1214,29 +1218,77 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     bool post = true,
     bool print = false,
     bool again = false,
+    bool trip = false,
   }) async {
     if (busy) return;
+    final sv = ref.read(servicesProvider);
+    int? truck;
+    if (trip) {
+      truck = await _tripTruck();
+      if (truck == null || !mounted || busy) return;
+    }
+    if (post && widget.docType == 'purchase' && widget.editId == null) {
+      var waiting = <int>[];
+      // what is wrong with the form is said by the save itself
+      try {
+        waiting = await sv.trading.unselectedTrips(_input(post: post));
+      } on AppException catch (_) {}
+      if (!mounted) return;
+      if (waiting.isNotEmpty &&
+          !await confirm(
+            context,
+            'توجد نقلات مستلمة لهذه المادة لم تخترها (${waiting.map((t) => '#$t').join('، ')}). إن كانت هذه الفاتورة لها فستدخل البضاعة المخزون مرتين. أتحفظ دونها؟',
+            yes: 'احفظ دونها',
+          )) {
+        return;
+      }
+      if (!mounted || busy) return;
+    }
+    // the button that logs the load answers "no trip was recorded"
+    if (post && widget.docType == 'purchase' && !(trip && tripIds.isEmpty)) {
+      var doubts = <String>[];
+      try {
+        doubts = await sv.trading.tripWarnings(_input(post: post));
+      } on AppException catch (_) {}
+      if (!mounted) return;
+      if (doubts.isNotEmpty &&
+          !await confirm(
+            context,
+            '${doubts.join('\n')}\nأتحفظ على هذا الحال؟',
+            yes: 'احفظ',
+          )) {
+        return;
+      }
+      if (!mounted || busy) return;
+    }
     setState(() {
       busy = true;
-      _how = again ? 'again' : (print ? 'print' : (post ? 'post' : 'draft'));
+      _how = trip
+          ? 'trip'
+          : (again ? 'again' : (print ? 'print' : (post ? 'post' : 'draft')));
     });
-    final sv = ref.read(servicesProvider);
     int? id;
     final ok = await guard(
       context,
-      () => _withEstimate(() async {
-        final inp = _input(post: post);
-        if (widget.editId != null && widget.correct) {
-          id = await sv.trading.correctPosted(widget.editId!, inp, 'تعديل');
-        } else if (widget.editId != null) {
-          id = await sv.trading.updateDraft(widget.editId!, inp, post: post);
-        } else {
-          id = post
-              ? await sv.trading.saveAndPost(inp)
-              : await sv.trading.saveDraft(inp);
-        }
-      }),
-      ok: widget.correct
+      // the invoice and its load are saved together or not at all
+      () => _withEstimate(
+        () => sv.db.transaction(() async {
+          final inp = _input(post: post);
+          if (widget.editId != null && widget.correct) {
+            id = await sv.trading.correctPosted(widget.editId!, inp, 'تعديل');
+          } else if (widget.editId != null) {
+            id = await sv.trading.updateDraft(widget.editId!, inp, post: post);
+          } else {
+            id = post
+                ? await sv.trading.saveAndPost(inp)
+                : await sv.trading.saveDraft(inp);
+          }
+          if (truck != null) await sv.trading.recordTrip(id!, truck);
+        }),
+      ),
+      ok: trip
+          ? 'تم ترحيل المستند وتسجيل النقلة'
+          : widget.correct
           ? 'تم تعديل المستند'
           : (post ? 'تم ترحيل المستند' : 'تم حفظ المسودة'),
     );
@@ -1296,6 +1348,34 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     );
     nav.pop(true);
     await openDocument(ctx, w, 'invoice:$id');
+  }
+
+  /// The truck the load goes to: the one that brought it, else the trailer,
+  /// else the one chosen from a list.
+  Future<int?> _tripTruck() async {
+    if (freightMode == 'own' && equipId != null) return equipId;
+    final trailers = [
+      for (final e in equips)
+        if (e.label.contains('تريلا')) e,
+    ];
+    if (trailers.length == 1) return trailers.single.id as int;
+    if (equips.isEmpty) {
+      toast(context, 'لا توجد آليات مسجَّلة', error: true);
+      return null;
+    }
+    return showDialog<int>(
+      context: context,
+      builder: (dc) => SimpleDialog(
+        title: const Text('النقلة على أي آلية؟'),
+        children: [
+          for (final e in equips)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dc, e.id as int),
+              child: Text(e.label),
+            ),
+        ],
+      ),
+    );
   }
 
   Future<void> _fillFromTrips() async {
@@ -2352,6 +2432,19 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                               icon: Icons.print,
                               label: 'حفظ وطباعة (Ctrl+P)',
                             ),
+                            if (!isReturn &&
+                                ref
+                                    .watch(sessionProvider)
+                                    .allows('equipment.trips'))
+                              BusyButton(
+                                kind: BusyKind.outlined,
+                                busy: busy && _how == 'trip',
+                                onPressed: busy
+                                    ? null
+                                    : () => _save(trip: true),
+                                icon: Icons.local_shipping_outlined,
+                                label: 'حفظ ورحّل للنقلات',
+                              ),
                             if (widget.editId == null && !isReturn)
                               BusyButton(
                                 kind: BusyKind.outlined,

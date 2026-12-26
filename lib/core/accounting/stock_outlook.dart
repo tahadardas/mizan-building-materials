@@ -5,6 +5,18 @@ import 'internal_freight.dart';
 /// Adds to each balance row what the stock would fetch at the average price it
 /// has been sold for, and what that leaves over its cost (freight included).
 /// A material never sold gets neither.
+/// Each row with the average cost of its stock. Computed here, not in SQL:
+/// there `value * 10000` leaves the integers past 92 billion.
+List<DRow> withAverage(List<DRow> rows) => [
+  for (final r in rows)
+    {
+      ...r,
+      'avg': (r['qty'] as int) > 0
+          ? Fx.mulDiv(r['value'] as int, Fx.qScale, r['qty'] as int)
+          : 0,
+    },
+];
+
 Future<List<DRow>> withSaleOutlook(
   AppDatabase db,
   List<DRow> rows, {
