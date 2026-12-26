@@ -5,6 +5,8 @@ import 'package:mizan/core/accounting/chart_service.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/core/accounting/treasury_service.dart';
 import 'package:mizan/core/fixed.dart';
+import 'package:mizan/core/printing/template.dart';
+import 'package:mizan/features/sales/invoice_doc.dart';
 import 'package:mizan/features/products/price_manager.dart';
 import 'package:mizan/features/reports/cash_flow.dart';
 import 'package:mizan/features/reports/report_defs.dart';
@@ -333,5 +335,69 @@ void main() {
       ),
       d('10'),
     );
+  });
+
+  test('11 the designer knows the balance before and after an invoice', () async {
+    await sv.trading.saveAndPost(purchase(sand, m3, '100', '5', contact: supp));
+    Future<int> sell(String qty, {String paid = '0', String date = '2026-02-02'}) =>
+        sv.trading.saveAndPost(
+          InvoiceInput(
+            docType: 'sale',
+            date: date,
+            currency: 'USD',
+            rate: Fx.rScale,
+            contactId: cust,
+            paid: d(paid),
+            cashboxId: usdBox,
+            items: [
+              ItemInput(productId: sand, unitId: m3, qty: d(qty), unitPrice: d('10')),
+            ],
+          ),
+        );
+    Future<(String?, String?)> balances(int id) async {
+      final f = (await invoiceDoc(sv, id)).fields;
+      return (f['customer.balance_before'], f['customer.balance_after']);
+    }
+
+    final first = await sell('10', paid: '30');
+    await sv.treasury.create(
+      VoucherInput(
+        type: 'receipt',
+        date: '2026-02-02',
+        cashboxId: usdBox,
+        amount: d('20'),
+        rate: Fx.rScale,
+        contactId: cust,
+        debtCurrency: 'USD',
+        debtAmount: d('20'),
+      ),
+    );
+    final second = await sell('5');
+    expect(await balances(first), ('0.00', '70.00 لنا'));
+    expect(await balances(second), ('50.00 لنا', '100.00 لنا'));
+    // a later day changes nothing before it
+    await sell('1', date: '2026-02-09');
+    expect(await balances(second), ('50.00 لنا', '100.00 لنا'));
+    // correcting the first keeps its place in the day
+    await sv.trading.correctPosted(
+      first,
+      InvoiceInput(
+        docType: 'sale',
+        date: '2026-02-02',
+        currency: 'USD',
+        rate: Fx.rScale,
+        contactId: cust,
+        items: [
+          ItemInput(productId: sand, unitId: m3, qty: d('8'), unitPrice: d('10')),
+        ],
+      ),
+      'كمية',
+    );
+    expect(await balances(first), ('0.00', '80.00 لنا'));
+    expect(await balances(second), ('60.00 لنا', '110.00 لنا'));
+    // nothing is invented for a cancelled invoice
+    await sv.trading.cancel(second, 'خطأ');
+    expect(await balances(second), ('غير متوفر', 'غير متوفر'));
+    expect(fieldLabels, contains('customer.balance_before'));
   });
 }

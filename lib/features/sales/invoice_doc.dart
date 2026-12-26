@@ -4,6 +4,51 @@ import '../../core/printing/export_service.dart';
 import '../../core/services.dart';
 import '../../core/widgets/common.dart';
 
+/// What the party owed before this invoice and after it, read from the books.
+/// Documents of the same day keep the order they were first made in, so a
+/// later edit does not move them.
+Future<Map<String, String>> _balances(Services sv, Map<String, Object?> h) async {
+  final contact = h['contact_id'] as int?;
+  if (contact == null) return const {};
+  const missing = 'غير متوفر';
+  if (h['status'] != 'posted') {
+    return const {
+      'customer.balance_before': missing,
+      'customer.balance_after': missing,
+    };
+  }
+  final id = h['id'] as int;
+  final cur = h['currency_code'] as String;
+  final r = (await sv.db.q1(
+    'WITH moves AS (SELECT e.date d, CASE e.source_type '
+    "WHEN 'invoice' THEN (SELECT created_at FROM invoices WHERE id=e.source_id) "
+    "WHEN 'voucher' THEN (SELECT created_at FROM vouchers WHERE id=e.source_id) "
+    "ELSE e.ts END made, e.source_type='invoice' AND e.source_id=? own, "
+    'l.debit_orig-l.credit_orig v '
+    'FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id '
+    'WHERE l.contact_id=? AND l.currency_code=? AND a.code=?) '
+    'SELECT COALESCE(SUM(CASE WHEN NOT own AND (d<? OR (d=? AND made<=?)) THEN v END),0) before,'
+    'COALESCE(SUM(CASE WHEN own THEN v END),0) own FROM moves',
+    [
+      id,
+      contact,
+      cur,
+      (h['doc_type'] as String).startsWith('sale') ? '1200' : '2100',
+      h['date'],
+      h['date'],
+      h['created_at'],
+    ],
+  ))!;
+  String side(int v) => v == 0
+      ? fmtMoney(0, cur)
+      : '${fmtMoney(v.abs(), cur)} ${v > 0 ? 'لنا' : 'علينا'}';
+  final before = r['before'] as int;
+  return {
+    'customer.balance_before': side(before),
+    'customer.balance_after': side(before + (r['own'] as int)),
+  };
+}
+
 Future<TableDoc> invoiceDoc(Services sv, int id) async {
   final h = (await sv.db.q1(
     'SELECT v.*, c.name party, c.phone phone, c.code pcode, c.address paddress FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.id=?',
@@ -54,6 +99,7 @@ Future<TableDoc> invoiceDoc(Services sv, int id) async {
       'document.paid': m(h['paid'] as int),
       'document.remaining': m(h['remaining'] as int),
       'user.name': sv.session?.fullName ?? '',
+      ...await _balances(sv, h),
     },
     title: '${typeLabel(type)} رقم ${docNo(h)}',
     subtitle: center,

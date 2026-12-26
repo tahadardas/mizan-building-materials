@@ -217,7 +217,7 @@ class TradingService {
       throw AppException('لا يمكن تغيير نوع المستند');
     return db.transaction(() async {
       final old = await db.q1(
-        'SELECT number,fiscal_year FROM invoices WHERE id=?',
+        'SELECT number,fiscal_year,created_by,created_at FROM invoices WHERE id=?',
         [id],
       );
       await _releaseTrips(id);
@@ -228,6 +228,12 @@ class TradingService {
           ? (id: id, no: old['number'] as int, year: old['fiscal_year'] as int)
           : null;
       final nid = await _insert(i, keep: keep);
+      // rewriting a document does not change who first made it, or when
+      await db.upd('UPDATE invoices SET created_by=?,created_at=? WHERE id=?', [
+        old['created_by'],
+        old['created_at'],
+        nid,
+      ]);
       await acc.audit('update', 'invoice', nid, newData: {'draft': true});
       if (post) await _post(nid);
       return nid;

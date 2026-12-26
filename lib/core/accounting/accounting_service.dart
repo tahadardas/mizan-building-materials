@@ -168,6 +168,14 @@ class AccountingService {
     _keep[(docType, old['fiscal_year'] as int)] = old['number'] as int;
     try {
       final result = await create();
+      // the new row is the same document: who made it first, and when
+      if (result is int && (table == 'invoices' || table == 'vouchers')) {
+        await db.upd('UPDATE $table SET created_by=?,created_at=? WHERE id=?', [
+          old['created_by'],
+          old['created_at'],
+          result,
+        ]);
+      }
       await audit('update', source, id, oldData: {...old, 'entries': was});
       return result;
     } finally {
