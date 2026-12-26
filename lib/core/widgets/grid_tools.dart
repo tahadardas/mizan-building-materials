@@ -523,7 +523,7 @@ extension _GridTools on _DataGridState {
             onSubmitted: (t) => Navigator.pop(d, t),
           ),
           actions: [
-            FilledButton(
+            FilledButton(style: Act.save.filled, 
               onPressed: () => Navigator.pop(d, input.text),
               child: const Text('حفظ'),
             ),

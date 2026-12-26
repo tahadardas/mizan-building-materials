@@ -203,7 +203,7 @@ class _TemplatesTabState extends ConsumerState<TemplatesTab> {
                 onPressed: () => Navigator.pop(dc, false),
                 child: const Text('إلغاء'),
               ),
-              FilledButton(
+              FilledButton(style: Act.save.filled, 
                 onPressed: () => Navigator.pop(dc, true),
                 child: const Text('حفظ النمط'),
               ),

@@ -473,7 +473,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
         title: const Text('سائق جديد'),
         content: TF(name, 'اسم السائق', autofocus: true),
         actions: [
-          TextButton(
+          TextButton(style: Act.close.quiet, 
             onPressed: () => Navigator.pop(c, false),
             child: const Text('إلغاء'),
           ),
@@ -1168,7 +1168,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
             onPressed: () => Navigator.pop(dc, false),
             child: const Text('إلغاء'),
           ),
-          FilledButton(
+          FilledButton(style: Act.save.filled, 
             onPressed: () => Navigator.pop(dc, true),
             child: const Text('حفظ النمط'),
           ),
@@ -1688,6 +1688,11 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
             },
           },
           once(LogicalKeyboardKey.delete, control: true): _removeFocusedLine,
+          // find a material: the next free line, or a new one
+          once(LogicalKeyboardKey.keyF, control: true): () {
+            final free = lines.where((l) => l.productId == null).firstOrNull;
+            free == null ? _addLine() : free.focus.requestFocus();
+          },
           if (!isReturn)
             once(LogicalKeyboardKey.keyV, control: true, shift: true):
                 _pasteLines,

@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -219,7 +220,7 @@ class _PoliciesTabState extends ConsumerState<PoliciesTab> {
                   style: TextStyle(color: C.muted),
                 ),
               ),
-              FilledButton(onPressed: _save, child: const Text('حفظ السياسات')),
+              FilledButton(style: Act.save.filled, onPressed: _save, child: const Text('حفظ السياسات')),
             ],
           ),
         ),

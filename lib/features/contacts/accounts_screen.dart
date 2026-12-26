@@ -196,7 +196,7 @@ class AccountsScreen extends ConsumerWidget {
             onPressed: () => Navigator.pop(c, false),
             child: const Text('إلغاء'),
           ),
-          FilledButton(
+          FilledButton(style: Act.save.filled, 
             onPressed: () => Navigator.pop(c, true),
             child: const Text('حفظ'),
           ),

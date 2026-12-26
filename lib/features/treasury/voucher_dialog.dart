@@ -220,7 +220,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
               onPressed: () => Navigator.pop(dc, false),
               child: const Text('إلغاء'),
             ),
-            FilledButton(
+            FilledButton(style: Act.save.filled, 
               onPressed: () => Navigator.pop(dc, true),
               child: const Text('حفظ النمط'),
             ),

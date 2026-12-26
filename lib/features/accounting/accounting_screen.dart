@@ -199,7 +199,7 @@ class _Chart extends ConsumerState<ChartTab> {
             onPressed: () => Navigator.pop(c),
             child: const Text('إلغاء'),
           ),
-          FilledButton(
+          FilledButton(style: Act.save.filled, 
             onPressed: () => Navigator.pop(c, name.text),
             child: const Text('حفظ'),
           ),
@@ -800,7 +800,7 @@ class _Dialog extends ConsumerState<PartnerDialog> {
         onPressed: () => Navigator.pop(context, false),
         child: const Text('إلغاء'),
       ),
-      FilledButton(onPressed: busy ? null : _save, child: const Text('حفظ')),
+      FilledButton(style: Act.save.filled, onPressed: busy ? null : _save, child: const Text('حفظ')),
     ],
   );
 }

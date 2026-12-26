@@ -358,7 +358,7 @@ class _PDS extends State<_PermDialog> {
             Row(
               children: [
                 if (!widget.locked)
-                  FilledButton(
+                  FilledButton(style: Act.save.filled, 
                     onPressed: () async {
                       if (await guard(
                             context,

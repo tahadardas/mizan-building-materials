@@ -132,7 +132,7 @@ class _CS extends ConsumerState<_Center> {
                   gap(),
                   TF(tax, 'الرقم الضريبي (اختياري، يظهر في الطباعة)'),
                   gap(),
-                  FilledButton(
+                  FilledButton(style: Act.save.filled, 
                     onPressed: () => guard(context, () async {
                       sv.session.need('settings:edit');
                       await sv.accounting.setSetting(
