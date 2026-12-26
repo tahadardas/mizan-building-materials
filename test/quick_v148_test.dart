@@ -1,6 +1,7 @@
 // The focused pack of 1.4.8. Every expected figure is worked out by hand.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/core/accounting/product_service.dart';
+import 'package:mizan/core/accounting/trading_service.dart';
 
 import 'core_test.dart' hide main;
 
@@ -77,5 +78,40 @@ void main() {
     );
     expect('${log[1]['old_data']}', contains('${d('140000')}'));
     expect('${log[1]['new_data']}', contains('${d('150000')}'));
+  });
+
+  test('02 where each price came from survives saving and correcting', () async {
+    await sv.trading.saveAndPost(purchase(gravel, m3, '100', '5', contact: supp));
+    ItemInput line(String? source, String price) => ItemInput(
+      productId: gravel,
+      unitId: m3,
+      qty: d('1'),
+      unitPrice: d(price),
+      priceSource: source,
+    );
+    Future<List<Object?>> sources(int id) async => [
+      for (final r in await db.q(
+        'SELECT price_source FROM invoice_items WHERE invoice_id=? ORDER BY id',
+        [id],
+      ))
+        r['price_source'],
+    ];
+    final items = [line('wholesale', '9'), line('manual', '8'), line(null, '7')];
+    final id = await sv.trading.saveAndPost(sale(items, contact: cust));
+    expect(await sources(id), ['wholesale', 'manual', null]);
+    final again = await sv.trading.correctPosted(
+      id,
+      sale(items, contact: cust),
+      'ملاحظة',
+    );
+    expect(await sources(again), ['wholesale', 'manual', null]);
+  });
+
+  test('03 below cost is judged after the discount', () {
+    // cost 118,240 a metre; 120,000 less 5% is 114,000
+    final cost = d('118240'), price = d('120000');
+    final total = d('3000000'), discount = d('150000');
+    expect(netPriceBelow(price, total, 0, cost), isFalse);
+    expect(netPriceBelow(price, total, discount, cost), isTrue);
   });
 }

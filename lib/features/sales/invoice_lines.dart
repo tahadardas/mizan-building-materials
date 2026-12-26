@@ -238,7 +238,7 @@ extension _Lines on _S {
                           onChanged: (v) async {
                             l.unitId = v as int?;
                             l.gen++;
-                            l.manualPrice = false;
+                            l.newPrice();
                             l.price.clear();
                             await _refreshPrice(l);
                             _update(() {});
@@ -284,22 +284,35 @@ extension _Lines on _S {
                         num: true,
                         focusNode: l.priceFocus,
                         readOnly: isReturn,
-                        // which price this is: a listed one, or typed by hand
+                        // which price this is; a press takes the listed one
                         suffix: !isSale || isReturn || l.price.text.isEmpty
                             ? null
-                            : Padding(
-                                padding: const EdgeInsetsDirectional.only(
-                                  end: 6,
-                                ),
-                                child: Text(
-                                  l.manualPrice
-                                      ? 'يدوي'
-                                      : wholesale
-                                      ? 'جملة'
-                                      : 'مفرق',
-                                  style: const TextStyle(
-                                    color: C.muted,
-                                    fontSize: 11,
+                            : Tooltip(
+                                message: 'إعادة تسعير هذا البند من الدليل',
+                                child: InkWell(
+                                  canRequestFocus: false,
+                                  onTap: () async {
+                                    l.newPrice();
+                                    await _refreshPrice(l);
+                                    _refigure();
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsetsDirectional.only(
+                                      end: 6,
+                                    ),
+                                    child: Text(
+                                      l.manualPrice
+                                          ? 'يدوي'
+                                          : l.source == 'wholesale'
+                                          ? 'جملة'
+                                          : l.source == 'retail'
+                                          ? 'مفرق'
+                                          : 'محفوظ',
+                                      style: const TextStyle(
+                                        color: C.muted,
+                                        fontSize: 11,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -485,6 +498,7 @@ extension _Lines on _S {
       final price = r.length > at + 1 ? number(r[at + 1]) : null;
       if (price != null) {
         l.price.text = price;
+        l.newPrice();
         l.manualPrice = true;
       }
       _update(() {});

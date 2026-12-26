@@ -21,13 +21,33 @@ class ItemInput {
     required this.unitPrice,
     this.originalItemId,
     this.estUnitCost,
+    this.priceSource,
   });
+
+  /// Where the price came from: 'wholesale', 'retail' or 'manual'; null when
+  /// it is not known.
+  final String? priceSource;
   final int? estUnitCost; // authorized estimate when no prior cost exists
   final int productId, unitId;
   final int qty; // scaled 1e4, in the transaction unit
   final int unitPrice; // scaled 1e4
   final int? originalItemId;
 }
+
+/// Whether [price], after its share of the invoice's discount, is under
+/// [cost], both per unit in the invoice's currency.
+bool netPriceBelow(int price, int subtotal, int discount, int cost) =>
+    (subtotal > 0 && discount > 0
+        ? Fx.mulDiv(price, subtotal - discount, subtotal)
+        : price) <
+    cost;
+
+/// A rewritten invoice keeps the balance it was issued with, while it stays
+/// with the same party and currency.
+Future<void> keepIssuedBalance(AppDatabase db, DRow old, int id) => db.upd(
+  'UPDATE invoices SET balance_before=? WHERE id=? AND contact_id IS ? AND currency_code=?',
+  [old['balance_before'], id, old['contact_id'], old['currency_code']],
+);
 
 /// Quantity (base units) of a quarry trip billed by a purchase invoice;
 /// [billingQty] null means "everything still unbilled that the invoice covers".
@@ -217,7 +237,7 @@ class TradingService {
       throw AppException('لا يمكن تغيير نوع المستند');
     return db.transaction(() async {
       final old = await db.q1(
-        'SELECT number,fiscal_year,created_by,created_at FROM invoices WHERE id=?',
+        'SELECT number,fiscal_year,created_by,created_at,posted_at,balance_before,contact_id,currency_code FROM invoices WHERE id=?',
         [id],
       );
       await _releaseTrips(id);
@@ -236,6 +256,7 @@ class TradingService {
       ]);
       await acc.audit('update', 'invoice', nid, newData: {'draft': true});
       if (post) await _post(nid);
+      if (old['posted_at'] != null) await keepIssuedBalance(db, old, nid);
       return nid;
     });
   }
@@ -316,6 +337,7 @@ class TradingService {
           create: () async {
             final nid = await _insert(i);
             await _post(nid);
+            await keepIssuedBalance(db, h, nid);
             return nid;
           },
         );
@@ -1063,7 +1085,7 @@ class TradingService {
     );
     for (final l in lines) {
       await db.ins(
-        'INSERT INTO invoice_items(invoice_id,product_id,unit_id,qty,factor,qty_base,unit_price,line_total,original_item_id,alloc_discount,est_unit_cost) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO invoice_items(invoice_id,product_id,unit_id,qty,factor,qty_base,unit_price,line_total,original_item_id,alloc_discount,est_unit_cost,price_source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
         [
           id,
           l.it.productId,
@@ -1076,6 +1098,7 @@ class TradingService {
           l.it.originalItemId,
           l.disc,
           l.it.estUnitCost,
+          l.it.priceSource,
         ],
       );
     }
@@ -1384,6 +1407,18 @@ class TradingService {
       "UPDATE invoices SET status='posted', posted_at=? WHERE id=?",
       [DateTime.now().toIso8601String(), id],
     );
+    // the party's balance as this invoice is first issued; documents being
+    // posted again keep the one they had
+    if (!_reposting) {
+      await db.upd(
+        'UPDATE invoices SET balance_before=(SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) '
+        'FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id '
+        "WHERE l.contact_id=invoices.contact_id AND l.currency_code=invoices.currency_code AND a.code=CASE WHEN invoices.doc_type LIKE 'sale%' THEN '1200' ELSE '2100' END "
+        "AND e.date<=invoices.date AND NOT (e.source_type='invoice' AND e.source_id=invoices.id)) "
+        'WHERE id=? AND balance_before IS NULL AND contact_id IS NOT NULL',
+        [id],
+      );
+    }
     await acc.audit('post', 'invoice', id, newData: {'type': type, 'no': no});
   }
 

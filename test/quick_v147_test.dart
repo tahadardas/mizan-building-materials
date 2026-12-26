@@ -394,10 +394,14 @@ void main() {
       'كمية',
     );
     expect(await balances(first), ('0.00', '80.00 لنا'));
-    expect(await balances(second), ('60.00 لنا', '110.00 لنا'));
+    // the second still shows what was true when it was issued
+    expect(await balances(second), ('50.00 لنا', '100.00 لنا'));
     // nothing is invented for a cancelled invoice
     await sv.trading.cancel(second, 'خطأ');
-    expect(await balances(second), ('غير متوفر', 'غير متوفر'));
+    expect(
+      await balances(second),
+      ('غير متوفر تاريخياً', 'غير متوفر تاريخياً'),
+    );
     expect(fieldLabels, contains('customer.balance_before'));
   });
 }

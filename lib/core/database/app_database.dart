@@ -17,7 +17,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e, {this.file});
   final File? file;
 
-  static const currentVersion = 9;
+  static const currentVersion = 10;
 
   static Future<AppDatabase> open(File f) async {
     await f.parent.create(recursive: true);
@@ -251,7 +251,9 @@ class AppDatabase extends _$AppDatabase {
         // V8 adds what _ensureColumns makes: wage history, the transport cost
         // account and the indexes of the party ledgers. V9 adds the tables of
         // print templates and of issued, signed documents; no row is changed.
-        if (from < 9) {
+        // V10 adds where a line's price came from and the party's balance when
+        // the invoice was issued; old rows stay without either.
+        if (from < 10) {
           await _ensureColumns();
         }
       });
@@ -439,6 +441,7 @@ class AppDatabase extends _$AppDatabase {
       ],
       // the worker who drove the center's truck for a purchase
       'invoices': [
+        ('balance_before', 'INTEGER'),
         ('driver_id', 'INTEGER'),
         ('driver_trips', 'INTEGER NOT NULL DEFAULT 0'),
         ('driver_rate', 'INTEGER NOT NULL DEFAULT 0'),
@@ -472,6 +475,7 @@ class AppDatabase extends _$AppDatabase {
         ('bill_no', 'TEXT'),
       ],
       'cost_adjustments': [('account', "TEXT NOT NULL DEFAULT '5100'")],
+      'invoice_items': [('price_source', 'TEXT')],
       'inventory_movements': [
         ('source_item_id', 'INTEGER'),
         ('cost_basis', 'TEXT'),

@@ -106,6 +106,17 @@ class _Line {
 
   /// The user typed this price: a price list never overwrites it.
   bool manualPrice = false;
+
+  /// 'wholesale' or 'retail' when the price list gave it; null otherwise.
+  String? source;
+
+  /// The price came with a saved document: it stays unless repriced on purpose.
+  bool kept = false;
+  void newPrice() {
+    manualPrice = false;
+    kept = false;
+    source = null;
+  }
   final focus = FocusNode(), qtyFocus = FocusNode(), priceFocus = FocusNode();
 
   void dispose() {
@@ -874,6 +885,10 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
         ).replaceAll(',', ''),
         price: f(it['unit_price'] as int),
       );
+      final source = it['price_source'] as String?;
+      l.kept = true;
+      l.manualPrice = source == 'manual';
+      l.source = source == 'manual' ? null : source;
       final us = await db.q(
         'SELECT pu.unit_id, u.name FROM product_units pu JOIN units u ON u.id=pu.unit_id WHERE pu.product_id=? AND (pu.unit_id=? OR (pu.active=1 AND pu.factor_confirmed=1)) ORDER BY pu.id',
         [l.productId, l.unitId],
@@ -881,6 +896,11 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
       l.units = us.map((r) => Opt(r['unit_id']!, '${r['name']}')).toList();
       lines.add(l);
     }
+    final listed = {
+      for (final l in lines)
+        if (l.source != null) l.source,
+    };
+    if (listed.length == 1) wholesale = listed.single == 'wholesale';
   }
 
   Future<void> _loadOriginal(int id) async {
@@ -971,7 +991,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
       tripQty = {};
       for (final l in lines) {
         l.gen++;
-        l.manualPrice = false;
+        l.newPrice();
         l.price.clear();
       }
       for (final l in [...lines]) {
@@ -995,7 +1015,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     l.stockBase = null;
     l.baseUnit = '';
     l.ret = null;
-    l.manualPrice = false;
+    l.newPrice();
     l.price.clear();
     setState(() {});
     if (o == null) return;
@@ -1019,9 +1039,11 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
 
   /// Puts the listed price of the line's product, unit and currency; without
   /// one the field is left empty, never holding another choice's price.
-  Future<void> _refreshPrice(_Line l) async {
+  /// [toggle] is the wholesale switch: it moves lines that follow the price
+  /// list, never a typed price or one whose origin is unknown.
+  Future<void> _refreshPrice(_Line l, {bool toggle = false}) async {
     if (!isSale || isReturn || l.productId == null || l.unitId == null) return;
-    if (l.manualPrice) return;
+    if (l.manualPrice || (l.kept && !(toggle && l.source != null))) return;
     final gen = l.gen, pid = l.productId, uid = l.unitId, c = cur;
     final kind = wholesale ? 'wholesale' : 'retail';
     final r = await ref.read(servicesProvider).db.q1(
@@ -1040,6 +1062,8 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     l.price.text = r == null
         ? ''
         : Fx.fmt(r['price'] as int, Fx.mScale, trim: true).replaceAll(',', '');
+    l.source = r == null ? null : kind;
+    l.kept = false;
     setState(() {});
   }
 
@@ -1054,7 +1078,12 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     final r = cur == base ? Fx.rScale : Fx.tryParse(rate.text, Fx.rScale);
     if (r == null || r <= 0) return false;
     final cost = Fx.mulDiv(value, Fx.toBaseQty(Fx.qScale, f), qty);
-    return moneyOf(l.price) < Fx.fromBase(cost, r);
+    return netPriceBelow(
+      moneyOf(l.price),
+      subtotal,
+      discountV,
+      Fx.fromBase(cost, r),
+    );
   }
 
   int _lineTotal(_Line l) =>
@@ -1257,6 +1286,11 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
             unitPrice: moneyOf(l.price),
             originalItemId: l.originalItemId,
             estUnitCost: est[l.productId],
+            priceSource: !isSale || isReturn
+                ? null
+                : l.manualPrice
+                ? 'manual'
+                : l.source,
           ),
       ],
     );
@@ -1783,12 +1817,16 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                             ],
                             if (isSale && !isReturn)
                               FilterChip(
-                                label: const Text('سعر الجملة'),
+                                label: Text(
+                                  lines.map((l) => l.source).nonNulls.toSet().length > 1
+                                      ? 'سعر الجملة (أسعار مختلطة)'
+                                      : 'سعر الجملة',
+                                ),
                                 selected: wholesale,
                                 onSelected: (v) async {
                                   wholesale = v;
                                   for (final l in lines) {
-                                    await _refreshPrice(l);
+                                    await _refreshPrice(l, toggle: true);
                                   }
                                   setState(() {});
                                 },

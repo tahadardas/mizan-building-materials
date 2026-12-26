@@ -48,6 +48,8 @@ const fieldLabels = <String, String>{
   'customer.address': 'عنوان الطرف',
   'customer.balance_before': 'الرصيد السابق للطرف',
   'customer.balance_after': 'رصيد الطرف بعد الفاتورة',
+  'customer.balance_currency': 'عملة الرصيد',
+  'customer.balance_date': 'تاريخ الرصيد',
   'document.type': 'نوع المستند',
   'document.currency': 'العملة',
   'document.rate': 'سعر الصرف',

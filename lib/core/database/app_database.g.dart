@@ -8735,6 +8735,17 @@ class Invoices extends Table with TableInfo<Invoices, Invoice> {
     requiredDuringInsert: false,
     $customConstraints: '',
   );
+  static const VerificationMeta _balanceBeforeMeta = const VerificationMeta(
+    'balanceBefore',
+  );
+  late final GeneratedColumn<int> balanceBefore = GeneratedColumn<int>(
+    'balance_before',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -8771,6 +8782,7 @@ class Invoices extends Table with TableInfo<Invoices, Invoice> {
     createdAt,
     postedAt,
     cancelledAt,
+    balanceBefore,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -9039,6 +9051,15 @@ class Invoices extends Table with TableInfo<Invoices, Invoice> {
         ),
       );
     }
+    if (data.containsKey('balance_before')) {
+      context.handle(
+        _balanceBeforeMeta,
+        balanceBefore.isAcceptableOrUnknown(
+          data['balance_before']!,
+          _balanceBeforeMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -9188,6 +9209,10 @@ class Invoices extends Table with TableInfo<Invoices, Invoice> {
         DriftSqlType.string,
         data['${effectivePrefix}cancelled_at'],
       ),
+      balanceBefore: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}balance_before'],
+      ),
     );
   }
 
@@ -9239,6 +9264,7 @@ class Invoice extends DataClass implements Insertable<Invoice> {
   final String createdAt;
   final String? postedAt;
   final String? cancelledAt;
+  final int? balanceBefore;
   const Invoice({
     required this.id,
     required this.docType,
@@ -9274,6 +9300,7 @@ class Invoice extends DataClass implements Insertable<Invoice> {
     required this.createdAt,
     this.postedAt,
     this.cancelledAt,
+    this.balanceBefore,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -9339,6 +9366,9 @@ class Invoice extends DataClass implements Insertable<Invoice> {
     }
     if (!nullToAbsent || cancelledAt != null) {
       map['cancelled_at'] = Variable<String>(cancelledAt);
+    }
+    if (!nullToAbsent || balanceBefore != null) {
+      map['balance_before'] = Variable<int>(balanceBefore);
     }
     return map;
   }
@@ -9407,6 +9437,9 @@ class Invoice extends DataClass implements Insertable<Invoice> {
       cancelledAt: cancelledAt == null && nullToAbsent
           ? const Value.absent()
           : Value(cancelledAt),
+      balanceBefore: balanceBefore == null && nullToAbsent
+          ? const Value.absent()
+          : Value(balanceBefore),
     );
   }
 
@@ -9452,6 +9485,7 @@ class Invoice extends DataClass implements Insertable<Invoice> {
       createdAt: serializer.fromJson<String>(json['created_at']),
       postedAt: serializer.fromJson<String?>(json['posted_at']),
       cancelledAt: serializer.fromJson<String?>(json['cancelled_at']),
+      balanceBefore: serializer.fromJson<int?>(json['balance_before']),
     );
   }
   @override
@@ -9492,6 +9526,7 @@ class Invoice extends DataClass implements Insertable<Invoice> {
       'created_at': serializer.toJson<String>(createdAt),
       'posted_at': serializer.toJson<String?>(postedAt),
       'cancelled_at': serializer.toJson<String?>(cancelledAt),
+      'balance_before': serializer.toJson<int?>(balanceBefore),
     };
   }
 
@@ -9530,6 +9565,7 @@ class Invoice extends DataClass implements Insertable<Invoice> {
     String? createdAt,
     Value<String?> postedAt = const Value.absent(),
     Value<String?> cancelledAt = const Value.absent(),
+    Value<int?> balanceBefore = const Value.absent(),
   }) => Invoice(
     id: id ?? this.id,
     docType: docType ?? this.docType,
@@ -9573,6 +9609,9 @@ class Invoice extends DataClass implements Insertable<Invoice> {
     createdAt: createdAt ?? this.createdAt,
     postedAt: postedAt.present ? postedAt.value : this.postedAt,
     cancelledAt: cancelledAt.present ? cancelledAt.value : this.cancelledAt,
+    balanceBefore: balanceBefore.present
+        ? balanceBefore.value
+        : this.balanceBefore,
   );
   Invoice copyWithCompanion(InvoicesCompanion data) {
     return Invoice(
@@ -9644,6 +9683,9 @@ class Invoice extends DataClass implements Insertable<Invoice> {
       cancelledAt: data.cancelledAt.present
           ? data.cancelledAt.value
           : this.cancelledAt,
+      balanceBefore: data.balanceBefore.present
+          ? data.balanceBefore.value
+          : this.balanceBefore,
     );
   }
 
@@ -9683,7 +9725,8 @@ class Invoice extends DataClass implements Insertable<Invoice> {
           ..write('createdBy: $createdBy, ')
           ..write('createdAt: $createdAt, ')
           ..write('postedAt: $postedAt, ')
-          ..write('cancelledAt: $cancelledAt')
+          ..write('cancelledAt: $cancelledAt, ')
+          ..write('balanceBefore: $balanceBefore')
           ..write(')'))
         .toString();
   }
@@ -9724,6 +9767,7 @@ class Invoice extends DataClass implements Insertable<Invoice> {
     createdAt,
     postedAt,
     cancelledAt,
+    balanceBefore,
   ]);
   @override
   bool operator ==(Object other) =>
@@ -9762,7 +9806,8 @@ class Invoice extends DataClass implements Insertable<Invoice> {
           other.createdBy == this.createdBy &&
           other.createdAt == this.createdAt &&
           other.postedAt == this.postedAt &&
-          other.cancelledAt == this.cancelledAt);
+          other.cancelledAt == this.cancelledAt &&
+          other.balanceBefore == this.balanceBefore);
 }
 
 class InvoicesCompanion extends UpdateCompanion<Invoice> {
@@ -9800,6 +9845,7 @@ class InvoicesCompanion extends UpdateCompanion<Invoice> {
   final Value<String> createdAt;
   final Value<String?> postedAt;
   final Value<String?> cancelledAt;
+  final Value<int?> balanceBefore;
   const InvoicesCompanion({
     this.id = const Value.absent(),
     this.docType = const Value.absent(),
@@ -9835,6 +9881,7 @@ class InvoicesCompanion extends UpdateCompanion<Invoice> {
     this.createdAt = const Value.absent(),
     this.postedAt = const Value.absent(),
     this.cancelledAt = const Value.absent(),
+    this.balanceBefore = const Value.absent(),
   });
   InvoicesCompanion.insert({
     this.id = const Value.absent(),
@@ -9871,6 +9918,7 @@ class InvoicesCompanion extends UpdateCompanion<Invoice> {
     required String createdAt,
     this.postedAt = const Value.absent(),
     this.cancelledAt = const Value.absent(),
+    this.balanceBefore = const Value.absent(),
   }) : docType = Value(docType),
        number = Value(number),
        fiscalYear = Value(fiscalYear),
@@ -9912,6 +9960,7 @@ class InvoicesCompanion extends UpdateCompanion<Invoice> {
     Expression<String>? createdAt,
     Expression<String>? postedAt,
     Expression<String>? cancelledAt,
+    Expression<int>? balanceBefore,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -9949,6 +9998,7 @@ class InvoicesCompanion extends UpdateCompanion<Invoice> {
       if (createdAt != null) 'created_at': createdAt,
       if (postedAt != null) 'posted_at': postedAt,
       if (cancelledAt != null) 'cancelled_at': cancelledAt,
+      if (balanceBefore != null) 'balance_before': balanceBefore,
     });
   }
 
@@ -9987,6 +10037,7 @@ class InvoicesCompanion extends UpdateCompanion<Invoice> {
     Value<String>? createdAt,
     Value<String?>? postedAt,
     Value<String?>? cancelledAt,
+    Value<int?>? balanceBefore,
   }) {
     return InvoicesCompanion(
       id: id ?? this.id,
@@ -10023,6 +10074,7 @@ class InvoicesCompanion extends UpdateCompanion<Invoice> {
       createdAt: createdAt ?? this.createdAt,
       postedAt: postedAt ?? this.postedAt,
       cancelledAt: cancelledAt ?? this.cancelledAt,
+      balanceBefore: balanceBefore ?? this.balanceBefore,
     );
   }
 
@@ -10131,6 +10183,9 @@ class InvoicesCompanion extends UpdateCompanion<Invoice> {
     if (cancelledAt.present) {
       map['cancelled_at'] = Variable<String>(cancelledAt.value);
     }
+    if (balanceBefore.present) {
+      map['balance_before'] = Variable<int>(balanceBefore.value);
+    }
     return map;
   }
 
@@ -10170,7 +10225,8 @@ class InvoicesCompanion extends UpdateCompanion<Invoice> {
           ..write('createdBy: $createdBy, ')
           ..write('createdAt: $createdAt, ')
           ..write('postedAt: $postedAt, ')
-          ..write('cancelledAt: $cancelledAt')
+          ..write('cancelledAt: $cancelledAt, ')
+          ..write('balanceBefore: $balanceBefore')
           ..write(')'))
         .toString();
   }
@@ -10343,6 +10399,17 @@ class InvoiceItems extends Table with TableInfo<InvoiceItems, InvoiceItem> {
     $customConstraints: 'NOT NULL DEFAULT 0',
     defaultValue: const CustomExpression('0'),
   );
+  static const VerificationMeta _priceSourceMeta = const VerificationMeta(
+    'priceSource',
+  );
+  late final GeneratedColumn<String> priceSource = GeneratedColumn<String>(
+    'price_source',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -10360,6 +10427,7 @@ class InvoiceItems extends Table with TableInfo<InvoiceItems, InvoiceItem> {
     allocDiscount,
     estUnitCost,
     costValue,
+    priceSource,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -10491,6 +10559,15 @@ class InvoiceItems extends Table with TableInfo<InvoiceItems, InvoiceItem> {
         costValue.isAcceptableOrUnknown(data['cost_value']!, _costValueMeta),
       );
     }
+    if (data.containsKey('price_source')) {
+      context.handle(
+        _priceSourceMeta,
+        priceSource.isAcceptableOrUnknown(
+          data['price_source']!,
+          _priceSourceMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -10560,6 +10637,10 @@ class InvoiceItems extends Table with TableInfo<InvoiceItems, InvoiceItem> {
         DriftSqlType.int,
         data['${effectivePrefix}cost_value'],
       )!,
+      priceSource: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}price_source'],
+      ),
     );
   }
 
@@ -10588,6 +10669,7 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
   final int allocDiscount;
   final int? estUnitCost;
   final int costValue;
+  final String? priceSource;
   const InvoiceItem({
     required this.id,
     required this.invoiceId,
@@ -10604,6 +10686,7 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
     required this.allocDiscount,
     this.estUnitCost,
     required this.costValue,
+    this.priceSource,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -10627,6 +10710,9 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
       map['est_unit_cost'] = Variable<int>(estUnitCost);
     }
     map['cost_value'] = Variable<int>(costValue);
+    if (!nullToAbsent || priceSource != null) {
+      map['price_source'] = Variable<String>(priceSource);
+    }
     return map;
   }
 
@@ -10651,6 +10737,9 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
           ? const Value.absent()
           : Value(estUnitCost),
       costValue: Value(costValue),
+      priceSource: priceSource == null && nullToAbsent
+          ? const Value.absent()
+          : Value(priceSource),
     );
   }
 
@@ -10675,6 +10764,7 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
       allocDiscount: serializer.fromJson<int>(json['alloc_discount']),
       estUnitCost: serializer.fromJson<int?>(json['est_unit_cost']),
       costValue: serializer.fromJson<int>(json['cost_value']),
+      priceSource: serializer.fromJson<String?>(json['price_source']),
     );
   }
   @override
@@ -10696,6 +10786,7 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
       'alloc_discount': serializer.toJson<int>(allocDiscount),
       'est_unit_cost': serializer.toJson<int?>(estUnitCost),
       'cost_value': serializer.toJson<int>(costValue),
+      'price_source': serializer.toJson<String?>(priceSource),
     };
   }
 
@@ -10715,6 +10806,7 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
     int? allocDiscount,
     Value<int?> estUnitCost = const Value.absent(),
     int? costValue,
+    Value<String?> priceSource = const Value.absent(),
   }) => InvoiceItem(
     id: id ?? this.id,
     invoiceId: invoiceId ?? this.invoiceId,
@@ -10733,6 +10825,7 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
     allocDiscount: allocDiscount ?? this.allocDiscount,
     estUnitCost: estUnitCost.present ? estUnitCost.value : this.estUnitCost,
     costValue: costValue ?? this.costValue,
+    priceSource: priceSource.present ? priceSource.value : this.priceSource,
   );
   InvoiceItem copyWithCompanion(InvoiceItemsCompanion data) {
     return InvoiceItem(
@@ -10761,6 +10854,9 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
           ? data.estUnitCost.value
           : this.estUnitCost,
       costValue: data.costValue.present ? data.costValue.value : this.costValue,
+      priceSource: data.priceSource.present
+          ? data.priceSource.value
+          : this.priceSource,
     );
   }
 
@@ -10781,7 +10877,8 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
           ..write('originalItemId: $originalItemId, ')
           ..write('allocDiscount: $allocDiscount, ')
           ..write('estUnitCost: $estUnitCost, ')
-          ..write('costValue: $costValue')
+          ..write('costValue: $costValue, ')
+          ..write('priceSource: $priceSource')
           ..write(')'))
         .toString();
   }
@@ -10803,6 +10900,7 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
     allocDiscount,
     estUnitCost,
     costValue,
+    priceSource,
   );
   @override
   bool operator ==(Object other) =>
@@ -10822,7 +10920,8 @@ class InvoiceItem extends DataClass implements Insertable<InvoiceItem> {
           other.originalItemId == this.originalItemId &&
           other.allocDiscount == this.allocDiscount &&
           other.estUnitCost == this.estUnitCost &&
-          other.costValue == this.costValue);
+          other.costValue == this.costValue &&
+          other.priceSource == this.priceSource);
 }
 
 class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
@@ -10841,6 +10940,7 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
   final Value<int> allocDiscount;
   final Value<int?> estUnitCost;
   final Value<int> costValue;
+  final Value<String?> priceSource;
   const InvoiceItemsCompanion({
     this.id = const Value.absent(),
     this.invoiceId = const Value.absent(),
@@ -10857,6 +10957,7 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
     this.allocDiscount = const Value.absent(),
     this.estUnitCost = const Value.absent(),
     this.costValue = const Value.absent(),
+    this.priceSource = const Value.absent(),
   });
   InvoiceItemsCompanion.insert({
     this.id = const Value.absent(),
@@ -10874,6 +10975,7 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
     this.allocDiscount = const Value.absent(),
     this.estUnitCost = const Value.absent(),
     this.costValue = const Value.absent(),
+    this.priceSource = const Value.absent(),
   }) : invoiceId = Value(invoiceId),
        productId = Value(productId),
        unitId = Value(unitId),
@@ -10898,6 +11000,7 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
     Expression<int>? allocDiscount,
     Expression<int>? estUnitCost,
     Expression<int>? costValue,
+    Expression<String>? priceSource,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -10915,6 +11018,7 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
       if (allocDiscount != null) 'alloc_discount': allocDiscount,
       if (estUnitCost != null) 'est_unit_cost': estUnitCost,
       if (costValue != null) 'cost_value': costValue,
+      if (priceSource != null) 'price_source': priceSource,
     });
   }
 
@@ -10934,6 +11038,7 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
     Value<int>? allocDiscount,
     Value<int?>? estUnitCost,
     Value<int>? costValue,
+    Value<String?>? priceSource,
   }) {
     return InvoiceItemsCompanion(
       id: id ?? this.id,
@@ -10951,6 +11056,7 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
       allocDiscount: allocDiscount ?? this.allocDiscount,
       estUnitCost: estUnitCost ?? this.estUnitCost,
       costValue: costValue ?? this.costValue,
+      priceSource: priceSource ?? this.priceSource,
     );
   }
 
@@ -11002,6 +11108,9 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
     if (costValue.present) {
       map['cost_value'] = Variable<int>(costValue.value);
     }
+    if (priceSource.present) {
+      map['price_source'] = Variable<String>(priceSource.value);
+    }
     return map;
   }
 
@@ -11022,7 +11131,8 @@ class InvoiceItemsCompanion extends UpdateCompanion<InvoiceItem> {
           ..write('originalItemId: $originalItemId, ')
           ..write('allocDiscount: $allocDiscount, ')
           ..write('estUnitCost: $estUnitCost, ')
-          ..write('costValue: $costValue')
+          ..write('costValue: $costValue, ')
+          ..write('priceSource: $priceSource')
           ..write(')'))
         .toString();
   }
@@ -39475,6 +39585,7 @@ typedef $InvoicesCreateCompanionBuilder =
       required String createdAt,
       Value<String?> postedAt,
       Value<String?> cancelledAt,
+      Value<int?> balanceBefore,
     });
 typedef $InvoicesUpdateCompanionBuilder =
     InvoicesCompanion Function({
@@ -39512,6 +39623,7 @@ typedef $InvoicesUpdateCompanionBuilder =
       Value<String> createdAt,
       Value<String?> postedAt,
       Value<String?> cancelledAt,
+      Value<int?> balanceBefore,
     });
 
 final class $InvoicesReferences
@@ -39851,6 +39963,11 @@ class $InvoicesFilterComposer extends Composer<_$AppDatabase, Invoices> {
 
   ColumnFilters<String> get cancelledAt => $composableBuilder(
     column: $table.cancelledAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get balanceBefore => $composableBuilder(
+    column: $table.balanceBefore,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -40248,6 +40365,11 @@ class $InvoicesOrderingComposer extends Composer<_$AppDatabase, Invoices> {
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get balanceBefore => $composableBuilder(
+    column: $table.balanceBefore,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $ContactsOrderingComposer get contactId {
     final $ContactsOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -40484,6 +40606,11 @@ class $InvoicesAnnotationComposer extends Composer<_$AppDatabase, Invoices> {
 
   GeneratedColumn<String> get cancelledAt => $composableBuilder(
     column: $table.cancelledAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get balanceBefore => $composableBuilder(
+    column: $table.balanceBefore,
     builder: (column) => column,
   );
 
@@ -40801,6 +40928,7 @@ class $InvoicesTableManager
                 Value<String> createdAt = const Value.absent(),
                 Value<String?> postedAt = const Value.absent(),
                 Value<String?> cancelledAt = const Value.absent(),
+                Value<int?> balanceBefore = const Value.absent(),
               }) => InvoicesCompanion(
                 id: id,
                 docType: docType,
@@ -40836,6 +40964,7 @@ class $InvoicesTableManager
                 createdAt: createdAt,
                 postedAt: postedAt,
                 cancelledAt: cancelledAt,
+                balanceBefore: balanceBefore,
               ),
           createCompanionCallback:
               ({
@@ -40873,6 +41002,7 @@ class $InvoicesTableManager
                 required String createdAt,
                 Value<String?> postedAt = const Value.absent(),
                 Value<String?> cancelledAt = const Value.absent(),
+                Value<int?> balanceBefore = const Value.absent(),
               }) => InvoicesCompanion.insert(
                 id: id,
                 docType: docType,
@@ -40908,6 +41038,7 @@ class $InvoicesTableManager
                 createdAt: createdAt,
                 postedAt: postedAt,
                 cancelledAt: cancelledAt,
+                balanceBefore: balanceBefore,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -41170,6 +41301,7 @@ typedef $InvoiceItemsCreateCompanionBuilder =
       Value<int> allocDiscount,
       Value<int?> estUnitCost,
       Value<int> costValue,
+      Value<String?> priceSource,
     });
 typedef $InvoiceItemsUpdateCompanionBuilder =
     InvoiceItemsCompanion Function({
@@ -41188,6 +41320,7 @@ typedef $InvoiceItemsUpdateCompanionBuilder =
       Value<int> allocDiscount,
       Value<int?> estUnitCost,
       Value<int> costValue,
+      Value<String?> priceSource,
     });
 
 final class $InvoiceItemsReferences
@@ -41366,6 +41499,11 @@ class $InvoiceItemsFilterComposer
 
   ColumnFilters<int> get costValue => $composableBuilder(
     column: $table.costValue,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get priceSource => $composableBuilder(
+    column: $table.priceSource,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -41576,6 +41714,11 @@ class $InvoiceItemsOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get priceSource => $composableBuilder(
+    column: $table.priceSource,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $InvoicesOrderingComposer get invoiceId {
     final $InvoicesOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -41718,6 +41861,11 @@ class $InvoiceItemsAnnotationComposer
 
   GeneratedColumn<int> get costValue =>
       $composableBuilder(column: $table.costValue, builder: (column) => column);
+
+  GeneratedColumn<String> get priceSource => $composableBuilder(
+    column: $table.priceSource,
+    builder: (column) => column,
+  );
 
   $InvoicesAnnotationComposer get invoiceId {
     final $InvoicesAnnotationComposer composer = $composerBuilder(
@@ -41912,6 +42060,7 @@ class $InvoiceItemsTableManager
                 Value<int> allocDiscount = const Value.absent(),
                 Value<int?> estUnitCost = const Value.absent(),
                 Value<int> costValue = const Value.absent(),
+                Value<String?> priceSource = const Value.absent(),
               }) => InvoiceItemsCompanion(
                 id: id,
                 invoiceId: invoiceId,
@@ -41928,6 +42077,7 @@ class $InvoiceItemsTableManager
                 allocDiscount: allocDiscount,
                 estUnitCost: estUnitCost,
                 costValue: costValue,
+                priceSource: priceSource,
               ),
           createCompanionCallback:
               ({
@@ -41946,6 +42096,7 @@ class $InvoiceItemsTableManager
                 Value<int> allocDiscount = const Value.absent(),
                 Value<int?> estUnitCost = const Value.absent(),
                 Value<int> costValue = const Value.absent(),
+                Value<String?> priceSource = const Value.absent(),
               }) => InvoiceItemsCompanion.insert(
                 id: id,
                 invoiceId: invoiceId,
@@ -41962,6 +42113,7 @@ class $InvoiceItemsTableManager
                 allocDiscount: allocDiscount,
                 estUnitCost: estUnitCost,
                 costValue: costValue,
+                priceSource: priceSource,
               ),
           withReferenceMapper: (p0) => p0
               .map(
