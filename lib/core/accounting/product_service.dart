@@ -18,10 +18,21 @@ class PUnit {
   bool confirmed;
 }
 
-class PPrice {
-  PPrice(this.unitId, this.cur, this.kind, this.price);
-  int unitId, price;
-  String cur, kind;
+/// One price the user changed: what it showed ([was]) and what it becomes.
+typedef PriceChange = ({
+  int product,
+  int unit,
+  String cur,
+  String kind,
+  int? was,
+  int? price,
+});
+
+/// A price was changed elsewhere since it was shown. [now] holds the current
+/// values, keyed "product|unit|currency|kind".
+class PriceConflict extends AppException {
+  PriceConflict(this.now, String message) : super(message);
+  final Map<String, int?> now;
 }
 
 class ProductService {
@@ -30,37 +41,70 @@ class ProductService {
   final AccountingService acc;
   final Session? Function() session;
 
-  /// Writes the changed prices of the price table in one go; a null price
-  /// removes the one recorded. Past invoices keep their own prices.
-  Future<void> savePrices(
-    List<({int product, int unit, String cur, String kind, int? price})> changes,
-  ) async {
+  /// Writes the changed prices of the price table in one go. Past invoices
+  /// keep their own prices.
+  Future<void> savePrices(List<PriceChange> changes) async {
     session().need('products:edit');
-    await db.transaction(() async {
-      for (final c in changes) {
+    await db.transaction(() => _writePrices(changes));
+  }
+
+  /// The one place a price is written, for the card and the table alike: only
+  /// the prices named are touched, and only while they still hold the value the
+  /// user was looking at. Null means no price; zero is a price of nothing.
+  Future<void> _writePrices(List<PriceChange> changes) async {
+    final stale = <String, int?>{};
+    final names = <String>[];
+    for (final c in changes) {
+      if (c.price != null && c.price! < 0) {
+        throw AppException('لا يُسمح بسعر سالب');
+      }
+      final key = [c.product, c.unit, c.cur, c.kind];
+      final now =
+          (await db.q1(
+                'SELECT price FROM product_prices WHERE product_id=? AND unit_id=? AND currency_code=? AND kind=?',
+                key,
+              ))?['price']
+              as int?;
+      if (now == c.price) continue;
+      if (now != c.was) {
+        stale[key.join('|')] = now;
+        final p = await db.q1('SELECT name FROM products WHERE id=?', [
+          c.product,
+        ]);
+        names.add(
+          '«${p?['name']}» ${c.kind == 'wholesale' ? 'جملة' : 'مفرق'} ${c.cur}: الحالي ${now == null ? 'غير محدد' : Fx.fmt(now, Fx.mScale, trim: true)}',
+        );
+        continue;
+      }
+      if (c.price == null) {
         await db.upd(
           'DELETE FROM product_prices WHERE product_id=? AND unit_id=? AND currency_code=? AND kind=?',
-          [c.product, c.unit, c.cur, c.kind],
+          key,
         );
-        if (c.price != null) {
-          await db.ins(
-            'INSERT INTO product_prices(product_id,unit_id,currency_code,kind,price) VALUES(?,?,?,?,?)',
-            [c.product, c.unit, c.cur, c.kind, c.price],
-          );
-        }
-        await acc.audit(
-          'update',
-          'product_price',
-          c.product,
-          newData: {
-            'unit': c.unit,
-            'currency': c.cur,
-            'kind': c.kind,
-            'price': c.price,
-          },
+      } else {
+        await db.upd(
+          'INSERT INTO product_prices(product_id,unit_id,currency_code,kind,price) VALUES(?,?,?,?,?) '
+          'ON CONFLICT(product_id,unit_id,currency_code,kind) DO UPDATE SET price=excluded.price',
+          [...key, c.price],
         );
       }
-    });
+      final what = {'unit': c.unit, 'currency': c.cur, 'kind': c.kind};
+      await acc.audit(
+        c.price == null ? 'delete' : 'update',
+        'product_price',
+        c.product,
+        oldData: {...what, 'price': now},
+        newData: {...what, 'price': c.price},
+      );
+    }
+    // thrown after the loop so that every conflict is named; the transaction
+    // takes back whatever else was written
+    if (stale.isNotEmpty) {
+      throw PriceConflict(
+        stale,
+        'تغيّرت أسعار من نافذة أخرى بعد تحميلها، فلم يُحفظ شيء.\n${names.join('\n')}\nراجع القيمة ثم احفظ مرة أخرى لاعتماد قيمتك.',
+      );
+    }
   }
 
   Future<String> nextCode() async {
@@ -81,7 +125,7 @@ class ProductService {
     String? notes,
     bool active = true,
     required List<PUnit> units,
-    required List<PPrice> prices,
+    required List<PriceChange> prices,
   }) async {
     session().need('products:${id == null ? 'add' : 'edit'}');
     if (name.trim().isEmpty) throw AppException('اسم المادة مطلوب');
@@ -219,14 +263,18 @@ class ProductService {
           );
         }
       }
-      await db.upd('DELETE FROM product_prices WHERE product_id=?', [pid]);
-      for (final p in prices) {
-        if (p.price > 0)
-          await db.ins(
-            'INSERT INTO product_prices(product_id,unit_id,currency_code,kind,price) VALUES(?,?,?,?,?)',
-            [pid, p.unitId, p.cur, p.kind, p.price],
-          );
-      }
+      // a new material has no id until now
+      await _writePrices([
+        for (final c in prices)
+          (
+            product: pid,
+            unit: c.unit,
+            cur: c.cur,
+            kind: c.kind,
+            was: c.was,
+            price: c.price,
+          ),
+      ]);
       await acc.audit(
         id == null ? 'create' : 'update',
         'products',

@@ -1,0 +1,81 @@
+// The focused pack of 1.4.8. Every expected figure is worked out by hand.
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mizan/core/accounting/product_service.dart';
+
+import 'core_test.dart' hide main;
+
+Future<int?> priceOf(int product, int unit, String cur, String kind) async =>
+    (await db.q1(
+          'SELECT price FROM product_prices WHERE product_id=? AND unit_id=? AND currency_code=? AND kind=?',
+          [product, unit, cur, kind],
+        ))?['price']
+        as int?;
+
+/// The card saving a change of name only: what it loaded earlier is not sent.
+Future<void> renameCard(int id, String name, List<PriceChange> prices) async {
+  final p = (await db.q1('SELECT * FROM products WHERE id=?', [id]))!;
+  final units = await db.q(
+    'SELECT * FROM product_units WHERE product_id=? AND active=1',
+    [id],
+  );
+  await sv.products.save(
+    id: id,
+    code: p['code'] as String,
+    name: name,
+    baseUnitId: p['base_unit_id'] as int,
+    units: [
+      for (final u in units)
+        PUnit(
+          u['unit_id'] as int,
+          u['factor'] as int,
+          u['can_buy'] == 1,
+          u['can_sell'] == 1,
+          confirmed: u['factor_confirmed'] == 1,
+        ),
+    ],
+    prices: prices,
+  );
+}
+
+PriceChange change(int? was, int? price, {String kind = 'wholesale'}) =>
+    (product: gravel, unit: m3, cur: 'SYP', kind: kind, was: was, price: price);
+
+void main() {
+  setUp(setup);
+  tearDown(() => db.close());
+
+  test('01 prices are never lost between the card and the price table', () async {
+    await sv.products.savePrices([change(null, d('140000'))]);
+    // the card is opened here; then the table raises the price
+    await sv.products.savePrices([change(d('140000'), d('150000'))]);
+    await renameCard(gravel, 'مخلوطة', const []);
+    expect(await priceOf(gravel, m3, 'SYP', 'wholesale'), d('150000'));
+    // a stale edit of the same price is refused, not silently written
+    await expectLater(
+      renameCard(gravel, 'مخلوطة', [change(d('140000'), d('145000'))]),
+      throwsA(isA<PriceConflict>()),
+    );
+    expect(await priceOf(gravel, m3, 'SYP', 'wholesale'), d('150000'));
+    // and the refused save changed nothing else either
+    await expectLater(
+      renameCard(gravel, 'اسم لا يُحفظ', [change(d('1'), d('2'))]),
+      throwsA(isA<PriceConflict>()),
+    );
+    expect(await db.scalarInt("SELECT COUNT(*) FROM products WHERE name='اسم لا يُحفظ'"), 0);
+    // zero is a price, empty is none, negative is refused
+    await sv.products.savePrices([change(null, 0, kind: 'retail')]);
+    expect(await priceOf(gravel, m3, 'SYP', 'retail'), 0);
+    await sv.products.savePrices([change(0, null, kind: 'retail')]);
+    expect(await priceOf(gravel, m3, 'SYP', 'retail'), isNull);
+    expect(await priceOf(gravel, m3, 'SYP', 'wholesale'), d('150000'));
+    await expectLater(
+      sv.products.savePrices([change(null, -1, kind: 'retail')]),
+      throwsA(anything),
+    );
+    final log = await db.q(
+      "SELECT old_data,new_data FROM audit_logs WHERE entity='product_price' ORDER BY id",
+    );
+    expect('${log[1]['old_data']}', contains('${d('140000')}'));
+    expect('${log[1]['new_data']}', contains('${d('150000')}'));
+  });
+}

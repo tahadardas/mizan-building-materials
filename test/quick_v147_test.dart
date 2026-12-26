@@ -266,14 +266,14 @@ void main() {
   test('07 price table writes and removes one unit and currency', () async {
     Future<int> count() => db.scalarInt('SELECT COUNT(*) FROM product_prices');
     await sv.products.savePrices([
-      (product: sand, unit: m3, cur: 'SYP', kind: 'retail', price: d('150000')),
-      (product: sand, unit: m3, cur: 'SYP', kind: 'wholesale', price: d('140000')),
-      (product: sand, unit: m3, cur: 'USD', kind: 'retail', price: d('12')),
+      (product: sand, unit: m3, cur: 'SYP', kind: 'retail', was: null, price: d('150000')),
+      (product: sand, unit: m3, cur: 'SYP', kind: 'wholesale', was: null, price: d('140000')),
+      (product: sand, unit: m3, cur: 'USD', kind: 'retail', was: null, price: d('12')),
     ]);
     expect(await count(), 3);
     await sv.products.savePrices([
-      (product: sand, unit: m3, cur: 'SYP', kind: 'retail', price: d('155000')),
-      (product: sand, unit: m3, cur: 'USD', kind: 'retail', price: null),
+      (product: sand, unit: m3, cur: 'SYP', kind: 'retail', was: d('150000'), price: d('155000')),
+      (product: sand, unit: m3, cur: 'USD', kind: 'retail', was: d('12'), price: null),
     ]);
     expect(await count(), 2);
     // margin over the price, markup over the cost: not the same figure

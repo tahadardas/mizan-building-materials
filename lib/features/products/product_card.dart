@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
+import '../../core/accounting/accounting_service.dart' show AppException;
 import '../../core/accounting/product_service.dart';
 import '../../core/permissions/permissions.dart';
 import '../../core/fixed.dart';
@@ -34,7 +35,13 @@ class _UnitRow {
   final TextEditingController val;
   bool canBuy, canSell, confirmed;
   final prices = <String, TextEditingController>{}; // "CUR|kind"
+  /// The unit the row was loaded as, and the prices it was shown with.
+  int? loadedUnit;
+  final loaded = <String, int?>{};
 }
+
+String _priceText(int? v) =>
+    v == null ? '' : Fx.fmt(v, Fx.mScale, trim: true).replaceAll(',', '');
 
 class ProductCard extends ConsumerStatefulWidget {
   const ProductCard(this.id, {super.key});
@@ -57,6 +64,9 @@ class _S extends ConsumerState<ProductCard>
   List<String> curs = [];
   final rows = <_UnitRow>[];
   late DRow? p;
+
+  /// Every price of the material as last read, "unit|CUR|kind".
+  final known = <String, int>{};
 
   @override
   void initState() {
@@ -97,9 +107,7 @@ class _S extends ConsumerState<ProductCard>
         'SELECT * FROM product_units WHERE product_id=? AND active=1 ORDER BY id',
         [widget.id],
       );
-      final pr = await db.q('SELECT * FROM product_prices WHERE product_id=?', [
-        widget.id,
-      ]);
+      await _readPrices();
       for (final u in us) {
         final f = u['factor'] as int;
         final small = f < Fx.fScale;
@@ -123,12 +131,10 @@ class _S extends ConsumerState<ProductCard>
         );
         if (!small && f != Fx.fScale) r.perBase = false;
         _ensurePrices(r);
-        for (final x in pr.where((x) => x['unit_id'] == u['unit_id'])) {
-          r.prices['${x['currency_code']}|${x['kind']}']!.text = Fx.fmt(
-            x['price'] as int,
-            Fx.mScale,
-            trim: true,
-          ).replaceAll(',', '');
+        r.loadedUnit = r.unitId;
+        for (final e in r.prices.entries) {
+          r.loaded[e.key] = known['${r.unitId}|${e.key}'];
+          e.value.text = _priceText(r.loaded[e.key]);
         }
         rows.add(r);
       }
@@ -138,6 +144,39 @@ class _S extends ConsumerState<ProductCard>
     if (!mounted) return;
     setState(() => loading = false);
     markClean();
+  }
+
+  Future<void> _readPrices() async {
+    final rows = await ref
+        .read(servicesProvider)
+        .db
+        .q('SELECT * FROM product_prices WHERE product_id=?', [widget.id]);
+    known
+      ..clear()
+      ..addAll({
+        for (final x in rows)
+          '${x['unit_id']}|${x['currency_code']}|${x['kind']}':
+              x['price'] as int,
+      });
+  }
+
+  /// Another window saved: prices not being typed here follow it.
+  Future<void> _followPrices() async {
+    if (widget.id == null || loading || busy) return;
+    await _readPrices();
+    if (!mounted) return;
+    final clean = !isDirty;
+    setState(() {
+      for (final r in rows) {
+        if (r.unitId == null || r.unitId != r.loadedUnit) continue;
+        for (final e in r.prices.entries) {
+          if (e.value.text != _priceText(r.loaded[e.key])) continue;
+          r.loaded[e.key] = known['${r.unitId}|${e.key}'];
+          e.value.text = _priceText(r.loaded[e.key]);
+        }
+      }
+    });
+    if (clean) markClean();
   }
 
   void _ensurePrices(_UnitRow r) {
@@ -181,7 +220,7 @@ class _S extends ConsumerState<ProductCard>
     final ok = await guard(context, () async {
       if (baseUnit == null) throw ArgumentError('اختر وحدة المخزون الأساسية');
       final us = <PUnit>[];
-      final ps = <PPrice>[];
+      final ps = <PriceChange>[];
       final seen = <int>{};
       for (final r in rows) {
         if (r.unitId == null) continue;
@@ -197,20 +236,27 @@ class _S extends ConsumerState<ProductCard>
         us.add(
           PUnit(r.unitId!, f, r.canBuy, r.canSell, confirmed: r.confirmed),
         );
+        final same = r.unitId == r.loadedUnit;
         for (final e in r.prices.entries) {
-          final price = Fx.tryParse(e.value.text, Fx.mScale) ?? 0;
-          if (price > 0)
-            ps.add(
-              PPrice(
-                r.unitId!,
-                e.key.split('|')[0],
-                e.key.split('|')[1],
-                price,
-              ),
-            );
+          final t = e.value.text.trim();
+          final shown = same ? r.loaded[e.key] : null;
+          if (t == _priceText(shown)) continue;
+          final price = t.isEmpty ? null : Fx.tryParse(t, Fx.mScale);
+          if (t.isNotEmpty && (price == null || price < 0)) {
+            throw AppException('سعر غير صالح: $t');
+          }
+          ps.add((
+            product: widget.id ?? 0,
+            unit: r.unitId!,
+            cur: e.key.split('|')[0],
+            kind: e.key.split('|')[1],
+            was: same ? shown : known['${r.unitId}|${e.key}'],
+            price: price,
+          ));
         }
       }
-      await sv.products.save(
+      try {
+        await sv.products.save(
         id: widget.id,
         code: code.text,
         name: name.text,
@@ -223,6 +269,24 @@ class _S extends ConsumerState<ProductCard>
         units: us,
         prices: ps,
       );
+      } on PriceConflict catch (e) {
+        // the user has now been told the current values: saving again is a
+        // decision to replace them
+        for (final r in rows) {
+          for (final k in r.prices.keys) {
+            final key = '${widget.id}|${r.unitId}|$k';
+            if (!e.now.containsKey(key)) continue;
+            r.loaded[k] = e.now[key];
+            final now = e.now[key];
+            if (now == null) {
+              known.remove('${r.unitId}|$k');
+            } else {
+              known['${r.unitId}|$k'] = now;
+            }
+          }
+        }
+        rethrow;
+      }
     }, ok: 'تم حفظ المادة');
     if (!mounted) return;
     setState(() => busy = false);
@@ -601,6 +665,7 @@ class _S extends ConsumerState<ProductCard>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(tickProvider, (_, _) => _followPrices());
     final isNew = widget.id == null;
     return guarded(
       KeyScope(
