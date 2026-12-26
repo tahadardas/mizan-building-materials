@@ -30,6 +30,39 @@ class ProductService {
   final AccountingService acc;
   final Session? Function() session;
 
+  /// Writes the changed prices of the price table in one go; a null price
+  /// removes the one recorded. Past invoices keep their own prices.
+  Future<void> savePrices(
+    List<({int product, int unit, String cur, String kind, int? price})> changes,
+  ) async {
+    session().need('products:edit');
+    await db.transaction(() async {
+      for (final c in changes) {
+        await db.upd(
+          'DELETE FROM product_prices WHERE product_id=? AND unit_id=? AND currency_code=? AND kind=?',
+          [c.product, c.unit, c.cur, c.kind],
+        );
+        if (c.price != null) {
+          await db.ins(
+            'INSERT INTO product_prices(product_id,unit_id,currency_code,kind,price) VALUES(?,?,?,?,?)',
+            [c.product, c.unit, c.cur, c.kind, c.price],
+          );
+        }
+        await acc.audit(
+          'update',
+          'product_price',
+          c.product,
+          newData: {
+            'unit': c.unit,
+            'currency': c.cur,
+            'kind': c.kind,
+            'price': c.price,
+          },
+        );
+      }
+    });
+  }
+
   Future<String> nextCode() async {
     final n = await db.scalarInt(
       "SELECT COALESCE(MAX(CAST(SUBSTR(code,2) AS INTEGER)),0) FROM products WHERE code GLOB 'P[0-9]*'",

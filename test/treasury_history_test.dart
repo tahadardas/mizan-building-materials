@@ -29,7 +29,7 @@ Future<String> reversedOn(int voucher) async =>
 final refused = throwsA(isA<AppException>());
 
 void main() {
-  setUp(setup);
+  setUp(setupDeleting);
   tearDown(() => db.close());
 
   test('a cancellation is dated on its document', () async {

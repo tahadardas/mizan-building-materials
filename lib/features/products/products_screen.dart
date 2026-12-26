@@ -17,6 +17,7 @@ import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
 import '../../core/widgets/master_screen.dart';
 import '../../core/widgets/tabs_page.dart';
+import 'price_manager.dart';
 import 'product_card.dart';
 
 class ProductsScreen extends ConsumerWidget {
@@ -121,6 +122,16 @@ class _PL extends ConsumerState<_ProductsList> {
                   reload();
                 },
               ),
+              if (s.can('products:edit'))
+                OutlinedButton.icon(
+                  style: Act.edit.quiet,
+                  onPressed: () async {
+                    await showPriceManager(context);
+                    reload();
+                  },
+                  icon: const Icon(Icons.sell_outlined),
+                  label: const Text('إدارة أسعار المواد'),
+                ),
               if (s.can('products:add'))
                 FilledButton.icon(style: Act.add.filled, 
                   onPressed: () => _open(),

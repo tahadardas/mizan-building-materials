@@ -24,7 +24,7 @@ Future<int> excavator() => id("SELECT id FROM equipment WHERE name='التركس
 
 void main() {
   test('logged hours can be corrected and removed, leaving a trace', () async {
-    await setup();
+    await setupDeleting();
     final eq = await excavator();
     final h = await sv.equipment.logHours(eq, '2026-02-01', d('8'));
     await sv.equipment.updateHours(h, eq, '2026-02-02', d('6'), notes: 'x');

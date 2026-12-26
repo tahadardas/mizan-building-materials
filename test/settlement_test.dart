@@ -41,7 +41,7 @@ Future<(int, int)> owed() async => (
 );
 
 void main() {
-  setUp(setup);
+  setUp(setupDeleting);
   tearDown(() => db.close());
 
   test('a set-off lowers both debts and touches no cashbox', () async {

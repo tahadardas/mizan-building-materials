@@ -8,7 +8,7 @@ Future<int> _count(String sql) => db.scalarInt(sql);
 
 void main() {
   test('an unused card is deleted, a used one is refused', () async {
-    await setup();
+    await setupDeleting();
     await sv.master.delete('contacts', 'contacts', cust);
     expect(await _count('SELECT COUNT(*) FROM contacts WHERE id=$cust'), 0);
 
@@ -26,7 +26,7 @@ void main() {
   });
 
   test('a trip and a rental go to the bin', () async {
-    await setup();
+    await setupDeleting();
     final eq = await db.ins(
       "INSERT INTO equipment(code,name,type) VALUES('T1','تريلا','truck')",
     );
@@ -56,7 +56,7 @@ void main() {
   });
 
   test('a rate is corrected and removed', () async {
-    await setup();
+    await setupDeleting();
     await sv.currency.setRate('SYP', 100, '2026-01-01');
     final id = await _count('SELECT MAX(id) FROM exchange_rates');
     await sv.currency.updateRate(id, 200, '2026-01-02');
@@ -69,7 +69,7 @@ void main() {
   });
 
   test('a pay sheet and a custody movement go to the bin', () async {
-    await setup();
+    await setupDeleting();
     final emp = await sv.master.save('employees', 'employees', null, {
       'name': 'سامر',
       'pay_mode': 'monthly',
@@ -96,7 +96,7 @@ void main() {
   });
 
   test('pay sheet and custody movement are edited in place', () async {
-    await setup();
+    await setupDeleting();
     final emp = await sv.master.save('employees', 'employees', null, {
       'name': 'سامر',
       'pay_mode': 'monthly',
@@ -137,7 +137,7 @@ void main() {
   });
 
   test('opening balances are removed and entered again', () async {
-    await setup();
+    await setupDeleting();
     await sv.inventory.postOpening(sand, d('5') , d('50'), '2026-01-01');
     await sv.inventory.deleteOpening(sand);
     await sv.inventory.postOpening(sand, d('2'), d('20'), '2026-01-01');
@@ -166,7 +166,7 @@ void main() {
   });
 
   test('a stock count and a distribution can be taken back', () async {
-    await setup();
+    await setupDeleting();
     await sv.inventory.postOpening(sand, d('5'), d('50'), '2026-01-01');
     final count = await sv.inventory.postCount('2026-02-01', {
       sand: (actual: d('3'), reason: 'خطأ عد'),

@@ -28,7 +28,7 @@ Future<int> count(String date, String actual) =>
     sv.inventory.postCount(date, {sand: (actual: d(actual), reason: 'جرد')});
 
 void main() {
-  setUp(setup);
+  setUp(setupDeleting);
   tearDown(() => db.close());
 
   test('an old sale cannot be grown from a later purchase', () async {

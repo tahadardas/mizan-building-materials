@@ -41,7 +41,7 @@ Future<int> boxBase() => id(
 
 void main() {
   setUp(() async {
-    await setup();
+    await setupDeleting();
     await db.upd(
       "INSERT INTO employees(code,name,currency_code,pay_system,wage) VALUES('W1','عامل','USD','weekly',?)",
       [d('60')],

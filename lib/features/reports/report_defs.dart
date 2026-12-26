@@ -1,5 +1,6 @@
 import '../../core/accounting/chart_service.dart';
 import '../../core/accounting/audit_center.dart';
+import '../../core/accounting/accounting_service.dart' show AppException;
 import '../../core/accounting/aging.dart';
 import '../../core/excavation.dart';
 import '../../core/fixed.dart';
@@ -7,6 +8,7 @@ import '../../core/services.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/grid_model.dart' show fold;
 import 'cash_flow.dart';
+import 'ledgers.dart';
 import 'statements.dart';
 import 'weekly.dart';
 
@@ -1285,46 +1287,73 @@ final reportDefs2 = <RDef>[
     filters: {'year'},
   ),
   RDef(
+    'journal',
+    'دفتر اليومية',
+    'مالية',
+    journalReport,
+    needs: 'reports.financial',
+    filters: {'range'},
+  ),
+  RDef(
+    'ledger',
+    'دفتر الأستاذ العام',
+    'مالية',
+    generalLedger,
+    needs: 'reports.financial',
+    filters: {'range', 'account'},
+  ),
+  RDef(
     'trial',
     'ميزان المراجعة',
     'مالية',
     (sv, p) async {
       final rows = await sv.accounting.trialBalance(from: p.from, to: p.to);
       int sum(String k) => rows.fold<int>(0, (a, r) => a + (r[k] as int));
-      final cd = sum('closing_debit'), cc = sum('closing_credit');
       // the accounts as a tree: each above what it is made of
       final out = <List<String>>[];
       final strong = <int>{};
-      Future<void> walk(ChartNode n, int depth) async {
-        final (where, args) = n.lines;
-        final f = (await sv.db.q1(
-          'SELECT COALESCE(SUM(CASE WHEN e.date<? THEN l.debit_base-l.credit_base ELSE 0 END),0) o,'
-          'COALESCE(SUM(CASE WHEN e.date>=? THEN l.debit_base ELSE 0 END),0) d,'
-          'COALESCE(SUM(CASE WHEN e.date>=? THEN l.credit_base ELSE 0 END),0) c '
-          'FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE ($where) AND e.date<=?',
-          [p.from, p.from, p.from, ...args, p.to],
-        ))!;
-        final open = f['o'] as int, dr = f['d'] as int, cr = f['c'] as int;
-        // nothing on it, nothing under it either
-        if (open == 0 && dr == 0 && cr == 0) return;
-        final close = open + dr - cr;
-        if (n.children.isNotEmpty) strong.add(out.length);
-        out.add([
-          n.code.contains('-') ? '' : n.code,
-          '${'      ' * depth}${n.name}',
-          _m(open > 0 ? open : 0),
-          _m(open < 0 ? -open : 0),
-          _m(dr),
-          _m(cr),
-          _m(close > 0 ? close : 0),
-          _m(close < 0 ? -close : 0),
-        ]);
+      // opening dr/cr, movement dr/cr, closing dr/cr, over the detail lines
+      final total = List.filled(6, 0);
+      // what lies under an account is looked at first: an account that nets
+      // to nothing still shows when something under it does not
+      List<List<String>> walk(ChartNode n, int depth, Set<int> parents) {
+        final below = <List<String>>[];
+        final inner = <int>{};
         for (final c in n.children) {
-          await walk(c, depth + 1);
+          final sub = <int>{};
+          final lines = walk(c, depth + 1, sub);
+          inner.addAll(sub.map((x) => x + below.length));
+          below.addAll(lines);
         }
+        if (below.isEmpty && n.empty) return const [];
+        final f = [
+          n.opening > 0 ? n.opening : 0,
+          n.opening < 0 ? -n.opening : 0,
+          n.debit,
+          n.credit,
+          n.balance > 0 ? n.balance : 0,
+          n.balance < 0 ? -n.balance : 0,
+        ];
+        if (below.isEmpty) {
+          for (var i = 0; i < 6; i++) {
+            total[i] += f[i];
+          }
+        } else {
+          parents
+            ..add(0)
+            ..addAll(inner.map((x) => x + 1));
+        }
+        return [
+          [
+            n.code.contains('-') ? '' : n.code,
+            '${'      ' * depth}${n.name}',
+            for (final v in f) _m(v),
+          ],
+          ...below,
+        ];
       }
 
-      final tree = await chartOfAccounts(sv.db, p.to);
+      final tree = await chartOfAccounts(sv.db, p.to, from: p.from);
       ChartNode? find(List<ChartNode> list) {
         for (final n in list) {
           final hit = n.code == p.account ? n : find(n.children);
@@ -1334,9 +1363,25 @@ final reportDefs2 = <RDef>[
       }
 
       final only = p.account.isEmpty ? null : find(tree);
-      for (final root in only == null ? tree : [only]) {
-        await walk(root, 0);
+      if (p.account.isNotEmpty && only == null) {
+        throw AppException('الحساب المحدد لم يعد موجوداً؛ اختر حساباً آخر');
       }
+      for (final root in only == null ? tree : [only]) {
+        final parents = <int>{};
+        final lines = walk(root, 0, parents);
+        strong.addAll(parents.map((x) => x + out.length));
+        out.addAll(lines);
+      }
+      // the tree must hold every line the journal holds
+      final whole =
+          only != null || (total[2] == sum('debit') && total[3] == sum('credit'));
+      final label = only != null
+          ? 'مجموع «${only.name}»'
+          : !whole
+          ? 'الإجمالي (تفاصيل ناقصة!)'
+          : total[4] == total[5]
+          ? 'الإجمالي (متوازن)'
+          : 'الإجمالي (غير متوازن!)';
       return RData(
         [
           'الرمز',
@@ -1351,21 +1396,9 @@ final reportDefs2 = <RDef>[
         out,
         strong: strong,
         numeric: {2, 3, 4, 5, 6, 7},
-        totals: only != null
-            ? (out.isEmpty
-                  ? null
-                  : ['', 'مجموع «${only.name}»', ...out.first.skip(2)])
-            : [
-          '',
-          cd == cc ? 'الإجمالي (متوازن)' : 'الإجمالي (غير متوازن!)',
-          _m(sum('opening_debit')),
-          _m(sum('opening_credit')),
-          _m(sum('debit')),
-          _m(sum('credit')),
-          _m(cd),
-          _m(cc),
-        ],
-        note: 'بالعملة المحاسبية',
+        totals: out.isEmpty ? null : ['', label, for (final v in total) _m(v)],
+        note:
+            'بالعملة المحاسبية • صف الحساب الرئيسي صافي ما تحته، والإجمالي مجموع أرصدة الحسابات التفصيلية',
       );
     },
     needs: 'reports.financial',

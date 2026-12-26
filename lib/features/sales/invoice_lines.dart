@@ -278,10 +278,31 @@ extension _Lines on _S {
                         error:
                             l.productId != null && l.price.text.trim().isEmpty
                             ? 'السعر غير محدد'
+                            : _belowCost(l)
+                            ? 'أقل من التكلفة'
                             : null,
                         num: true,
                         focusNode: l.priceFocus,
                         readOnly: isReturn,
+                        // which price this is: a listed one, or typed by hand
+                        suffix: !isSale || isReturn || l.price.text.isEmpty
+                            ? null
+                            : Padding(
+                                padding: const EdgeInsetsDirectional.only(
+                                  end: 6,
+                                ),
+                                child: Text(
+                                  l.manualPrice
+                                      ? 'يدوي'
+                                      : wholesale
+                                      ? 'جملة'
+                                      : 'مفرق',
+                                  style: const TextStyle(
+                                    color: C.muted,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ),
                         onChanged: (_) {
                           l.manualPrice = true;
                           _refigure();

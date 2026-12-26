@@ -54,7 +54,7 @@ Future<int> profit(String from, String to) async =>
     (await sv.partners.statement(from, to)).beforeLevies;
 
 void main() {
-  setUp(setup);
+  setUp(setupDeleting);
   tearDown(() => db.close());
 
   test('bought and unsold: the truck has earned nothing', () async {

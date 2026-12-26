@@ -48,7 +48,7 @@ InvoiceInput sell(String qty, String date) => InvoiceInput(
 
 void main() {
   group('books', () {
-    setUp(setup);
+    setUp(setupDeleting);
     tearDown(() => db.close());
 
     Future<int> buy() => sv.trading.saveAndPost(
@@ -172,6 +172,9 @@ void main() {
 
   testWidgets('a purchase row deletes, and shows up in the bin', (t) async {
     final c = await pumpShell(t);
+    await t.runAsync(
+      () => sv.accounting.setSetting('allow_delete_posted', '1'),
+    );
     final today = DateTime.now().toIso8601String().substring(0, 10);
     await t.runAsync(
       () => sv.trading.saveAndPost(

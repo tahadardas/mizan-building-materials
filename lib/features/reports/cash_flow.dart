@@ -1,6 +1,7 @@
 // The statement of cash flows (IAS 7): what came into the boxes and left them,
 // by activity, and how the profit of the period became that cash. Everything
 // is read from the journal in the base currency.
+import '../../core/accounting/chart_service.dart';
 import '../../core/accounting/internal_freight.dart';
 import '../../core/services.dart';
 import '../../core/widgets/common.dart';
@@ -23,18 +24,51 @@ const _financing = {
   'loans': 'قروض والتزامات أخرى',
 };
 
+/// Accounts added by hand that nobody has classified: shown apart, not guessed.
+const _unknown = {'unclassified': 'حركات على حسابات غير مصنفة (صنّفها من دليل الحسابات)'};
+
 bool _fixed(String code) => code.startsWith('1500') || code == '1590';
 
-/// Which line an entry that moved cash belongs to, by what it was for.
+/// The class the user gave an account, or that it must be asked for.
+String? _chosen(
+  Map<String, Object?> line,
+  Map<String, String> classes,
+  Set<String> custom,
+) {
+  final code = '${line['code']}';
+  return classes[code] ?? (custom.contains(code) ? 'unclassified' : null);
+}
+
+/// The line one account's money belongs to when it is not ordinary business:
+/// null leaves it to what the whole entry was for.
+String? _apart(
+  Map<String, Object?> line,
+  Map<String, String> classes,
+  Set<String> custom,
+) {
+  final code = '${line['code']}';
+  switch (_chosen(line, classes, custom)) {
+    case 'unclassified':
+      return 'unclassified';
+    case 'investing':
+      return 'assets';
+    case 'financing':
+      return 'loans';
+    case 'operating':
+      return null;
+  }
+  if (code == '3900') return 'opening';
+  if (_fixed(code)) return 'assets';
+  if (code.startsWith('31')) return 'capital';
+  if (code == '3500') return 'previous';
+  if (code.startsWith('3')) return 'partners';
+  return null;
+}
+
+/// What the operating part of an entry was for.
 String _kind(Set<String> codes, String document, String voucher) {
   bool any(bool Function(String) test) => codes.any(test);
-  if (codes.contains('3900')) return 'opening';
-  if (any(_fixed)) return 'assets';
   if (voucher == 'transfer' || voucher == 'exchange') return 'fx';
-  if (any((c) => c.startsWith('31'))) return 'capital';
-  if (codes.contains('3500')) return 'previous';
-  if (any((c) => c.startsWith('3'))) return 'partners';
-  if (any((c) => c.startsWith('25'))) return 'loans';
   if (document.startsWith('sale')) return 'customers';
   if (document.startsWith('purchase')) return 'suppliers';
   if (any(const {'2200', '1300', '1310', '5200'}.contains)) return 'workers';
@@ -43,6 +77,49 @@ String _kind(Set<String> codes, String document, String voucher) {
   if (any((c) => c.startsWith('5') && c != '5500')) return 'expenses';
   if (any((c) => c.startsWith('4'))) return 'revenue';
   return 'other';
+}
+
+/// One entry's [cash] over the lines of the statement. When every part of the
+/// entry moves the same way it is split exactly; when parts offset each other
+/// (a sale with its cost) only what is not ordinary business is taken apart.
+Map<String, int> _split(
+  int cash,
+  List<Map<String, Object?>> others,
+  Map<String, String> classes,
+  Set<String> custom,
+) {
+  final out = <String, int>{};
+  final rest = <Map<String, Object?>>[];
+  for (final l in others) {
+    final apart = _apart(l, classes, custom);
+    if (apart == null) {
+      rest.add(l);
+    } else {
+      out[apart] = (out[apart] ?? 0) + (l['c'] as int) - (l['d'] as int);
+    }
+  }
+  var left = cash - out.values.fold<int>(0, (a, b) => a + b);
+  if (left == 0) return out;
+  final doc = '${others.firstOrNull?['doc'] ?? ''}',
+      vt = '${others.firstOrNull?['vt'] ?? ''}';
+  if (doc.isEmpty && rest.length > 1) {
+    final parts = <String, int>{};
+    for (final l in rest) {
+      final k = _kind({'${l['code']}'}, doc, vt);
+      parts[k] = (parts[k] ?? 0) + (l['c'] as int) - (l['d'] as int);
+    }
+    if (parts.values.every((v) => v.sign == left.sign || v == 0)) {
+      for (final e in parts.entries) {
+        out[e.key] = (out[e.key] ?? 0) + e.value;
+      }
+      return out;
+    }
+  }
+  final k = rest.isEmpty
+      ? (others.isEmpty || vt == 'exchange' || vt == 'transfer' ? 'fx' : 'other')
+      : _kind({for (final l in rest) '${l['code']}'}, doc, vt);
+  out[k] = (out[k] ?? 0) + left;
+  return out;
 }
 
 /// The figures of one period.
@@ -59,6 +136,7 @@ class CashFlow {
   int get operating => of(_operating.keys);
   int get investing => of(_investing.keys);
   int get financing => of(_financing.keys);
+  int get unclassified => of(_unknown.keys);
   int get bridged => bridge.values.fold(0, (a, b) => a + b);
 }
 
@@ -82,7 +160,16 @@ Future<CashFlow> cashFlow(Services sv, String from, String to) async {
   for (final r in rows) {
     (entries[r['id']!] ??= []).add(r);
   }
-  var profit = 0, depreciation = 0, invAll = 0, finAll = 0;
+  final classes = await cashClasses(sv.db);
+  final groups = await accountGroups(sv.db);
+  // assets and debts added by hand: nothing says what their money was for
+  final custom = {
+    for (final a in await sv.db.q(
+      "SELECT code FROM accounts WHERE is_system=0 AND type IN ('asset','liability')",
+    ))
+      if (!groups.contains(a['code'])) '${a['code']}',
+  };
+  var profit = 0, depreciation = 0, invAll = 0, finAll = 0, unAll = 0;
   final working = {
     'customers': 0,
     'stock': 0,
@@ -100,27 +187,35 @@ Future<CashFlow> cashFlow(Services sv, String from, String to) async {
         others.add(l);
       }
     }
-    final codes = {for (final l in others) '${l['code']}'};
-    final opening = codes.contains('3900');
+    final opening = others.any((l) => l['code'] == '3900');
     if (cash != 0) {
-      final kind = codes.isEmpty
-          ? 'fx'
-          : _kind(codes, '${lines.first['doc']}', '${lines.first['vt']}');
-      out.lines[kind] = (out.lines[kind] ?? 0) + cash;
+      // a transfer or exchange moves no money in or out: what is left of it
+      // is the difference of the rates
+      final vt = '${lines.first['vt']}';
+      final parts = vt == 'transfer' || vt == 'exchange'
+          ? {'fx': cash}
+          : _split(cash, others, classes, custom);
+      for (final e in parts.entries) {
+        out.lines[e.key] = (out.lines[e.key] ?? 0) + e.value;
+      }
     }
     // balances brought in are neither a flow nor a change of the period
     if (opening) continue;
     for (final l in others) {
       final code = '${l['code']}';
       final v = (l['c'] as int) - (l['d'] as int);
+      final chosen = _chosen(l, classes, custom);
       if (l['type'] == 'revenue' || l['type'] == 'expense') {
         profit += v;
+      } else if (chosen == 'unclassified') {
+        unAll += v;
       } else if (code == '1590') {
         depreciation += v;
         invAll += v;
-      } else if (_fixed(code)) {
+      } else if (chosen == 'investing' || (chosen == null && _fixed(code))) {
         invAll += v;
-      } else if (l['type'] == 'equity' || code.startsWith('25')) {
+      } else if (chosen == 'financing' ||
+          (chosen == null && l['type'] == 'equity')) {
         finAll += v;
       } else {
         final k = switch (code) {
@@ -147,7 +242,9 @@ Future<CashFlow> cashFlow(Services sv, String from, String to) async {
     'التغير في ذمم الموردين': working['suppliers']!,
     'التغير في أصول والتزامات أخرى': working['other']!,
     'عمليات غير نقدية على الاستثمار والتمويل':
-        (invAll - depreciation - out.investing) + (finAll - out.financing),
+        (invAll - depreciation - out.investing) +
+        (finAll - out.financing) +
+        (unAll - out.unclassified),
     'يُطرح: فروق صرف النقد (معروضة منفصلة)': -(out.lines['fx'] ?? 0),
   });
   return out;
@@ -212,7 +309,17 @@ Future<RData> cashFlowStatement(Services sv, RParams p) async {
     now.financing,
     old.financing,
   );
-  int change(CashFlow f) => f.operating + f.investing + f.financing;
+  if (now.unclassified != 0 || old.unclassified != 0) {
+    section(
+      'حركات تحتاج تصنيفاً',
+      _unknown,
+      'صافي غير المصنف',
+      now.unclassified,
+      old.unclassified,
+    );
+  }
+  int change(CashFlow f) =>
+      f.operating + f.investing + f.financing + f.unclassified;
   put('صافي الزيادة (النقص) في النقد', change(now), change(old), true);
   put('النقد في أول الفترة', now.start, old.start);
   put('أرصدة صناديق افتتاحية أُدخلت خلال الفترة', now.of(['opening']),

@@ -12,8 +12,43 @@ typedef Lines = (String, List<Object?>);
 /// up, never an entry.
 const treeSetting = 'account_tree';
 
-/// An aggregate account: it groups others and receives no entry of its own.
-bool isGroup(String code) => RegExp(r'^[1-5]9\d\d$').hasMatch(code);
+/// The aggregate accounts, listed by code: they group others and receive no
+/// entry of their own. A number alone never makes one (3900 and 4900 are
+/// ordinary accounts of the program).
+const groupSetting = 'account_groups';
+
+Future<Set<String>> accountGroups(AppDatabase db) async {
+  final r = await db.q1('SELECT svalue FROM app_settings WHERE skey=?', [
+    groupSetting,
+  ]);
+  final text = r?['svalue'] as String?;
+  if (text != null && text.isNotEmpty) {
+    return (jsonDecode(text) as List).cast<String>().toSet();
+  }
+  // made by 1.4.2-1.4.6, before the list was kept: added by hand, from the
+  // range only «حساب تجميعي جديد» used, and never posted to
+  return {
+    for (final a in await db.q(
+      "SELECT code FROM accounts WHERE is_system=0 AND code GLOB '[1-5]9[0-9][0-9]' "
+      'AND id NOT IN (SELECT account_id FROM journal_lines)',
+    ))
+      '${a['code']}',
+  };
+}
+
+/// Which activity of the cash flow statement an account belongs to, where
+/// the user said: code to 'operating', 'investing' or 'financing'.
+const cashClassSetting = 'cash_flow_class';
+
+Future<Map<String, String>> cashClasses(AppDatabase db) async {
+  final r = await db.q1('SELECT svalue FROM app_settings WHERE skey=?', [
+    cashClassSetting,
+  ]);
+  final text = r?['svalue'] as String?;
+  return text == null || text.isEmpty
+      ? {}
+      : (jsonDecode(text) as Map).cast<String, String>();
+}
 
 Future<Map<String, String>> accountTree(AppDatabase db) async {
   final r = await db.q1('SELECT svalue FROM app_settings WHERE skey=?', [
@@ -30,13 +65,22 @@ class ChartNode {
   final String code, name;
   Lines lines;
   final children = <ChartNode>[];
-  int debit = 0, credit = 0;
+
+  /// Signed balance carried in from before the period, and its movement.
+  int opening = 0, debit = 0, credit = 0;
+  bool group = false;
 
   /// Kept by the program; accounts added by hand may be renamed or removed.
   bool system = true, expenseType = false, stopped = false;
 
   /// Positive: debit balance.
-  int get balance => debit - credit;
+  int get balance => opening + debit - credit;
+  bool get empty => opening == 0 && debit == 0 && credit == 0;
+  void add(int open, int dr, int cr) {
+    opening += open;
+    debit += dr;
+    credit += cr;
+  }
 }
 
 const _classes = {
@@ -58,9 +102,15 @@ const _details = {
   '2200': ('employee_id', 'employees'),
 };
 
-/// The five classes, their accounts and sub-accounts, balanced up to [asOf].
-/// Partners' accounts (33xx) are grouped under one heading.
-Future<List<ChartNode>> chartOfAccounts(AppDatabase db, String asOf) async {
+/// The five classes, their accounts and sub-accounts, balanced up to [asOf];
+/// movement before [from] is carried as the opening balance. Partners'
+/// accounts (33xx) are grouped under one heading. One read of the journal
+/// serves the whole tree.
+Future<List<ChartNode>> chartOfAccounts(
+  AppDatabase db,
+  String asOf, {
+  String from = '',
+}) async {
   final roots = {
     for (final e in _classes.entries)
       e.key: ChartNode(e.key, e.value, ('substr(a.code,1,1)=?', [e.key])),
@@ -76,11 +126,32 @@ Future<List<ChartNode>> chartOfAccounts(AppDatabase db, String asOf) async {
     for (final r in await db.q('SELECT id FROM expense_types WHERE active=0'))
       '${r['id']}',
   };
+  final groups = await accountGroups(db);
+  final sums = <String, List<DRow>>{};
+  for (final r in await db.q(
+    'SELECT a.code,l.contact_id,l.cashbox_id,l.employee_id,'
+    'SUM(CASE WHEN e.date<? THEN l.debit_base-l.credit_base ELSE 0 END) o,'
+    'SUM(CASE WHEN e.date<? THEN 0 ELSE l.debit_base END) d,'
+    'SUM(CASE WHEN e.date<? THEN 0 ELSE l.credit_base END) c '
+    'FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id '
+    'WHERE e.date<=? GROUP BY a.code,l.contact_id,l.cashbox_id,l.employee_id',
+    [from, from, from, asOf],
+  )) {
+    (sums['${r['code']}'] ??= []).add(r);
+  }
+  final names = <String, Map<int, String>>{};
+  for (final (_, table) in _details.values) {
+    names[table] ??= {
+      for (final r in await db.q('SELECT id,name FROM $table'))
+        r['id'] as int: '${r['name']}',
+    };
+  }
   final byCode = <String, ChartNode>{};
-  final accounts = await db.q(
+  // what was posted on the account itself and no child stands for
+  final rest = <ChartNode, ChartNode>{};
+  for (final a in await db.q(
     'SELECT code,name,is_system FROM accounts ORDER BY code',
-  );
-  for (final a in accounts) {
+  )) {
     final code = '${a['code']}';
     final root = roots[code.substring(0, 1)];
     if (root == null) continue;
@@ -94,33 +165,42 @@ Future<List<ChartNode>> chartOfAccounts(AppDatabase db, String asOf) async {
     ];
     final node = ChartNode(code, '${a['name']}', lines)
       ..system = a['is_system'] == 1
+      ..group = groups.contains(code)
       ..expenseType = ids.isNotEmpty
       ..stopped = ids.isNotEmpty && ids.every(stopped.contains);
     byCode[code] = node;
-    final sums = await db.q1(
-      'SELECT COALESCE(SUM(l.debit_base),0) d,COALESCE(SUM(l.credit_base),0) c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE a.code=? AND e.date<=?',
-      [code, asOf],
-    );
-    node
-      ..debit = sums!['d'] as int
-      ..credit = sums['c'] as int;
+    final own = ChartNode('$code-0', 'حركات على الحساب نفسه', (
+      'a.code=?',
+      [code],
+    ));
     final detail = _details[code];
-    if (detail != null) {
-      final (column, table) = detail;
-      for (final r in await db.q(
-        'SELECT x.id,x.name,SUM(l.debit_base) d,SUM(l.credit_base) c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id JOIN $table x ON x.id=l.$column WHERE a.code=? AND e.date<=? GROUP BY x.id ORDER BY x.name',
-        [code, asOf],
-      )) {
-        node.children.add(
-          ChartNode('$code-${r['id']}', '${r['name']}', (
-              'a.code=? AND l.$column=?',
-              [code, r['id']],
-            ))
-            ..debit = r['d'] as int
-            ..credit = r['c'] as int,
-        );
+    final parties = <int, ChartNode>{};
+    for (final r in sums[code] ?? const <DRow>[]) {
+      final o = r['o'] as int, d = r['d'] as int, c = r['c'] as int;
+      node.add(o, d, c);
+      var at = own;
+      if (detail != null) {
+        final (column, table) = detail;
+        final id = r[column] as int?;
+        final name = id == null ? null : names[table]![id];
+        if (name != null) {
+          at = parties[id!] ??= ChartNode('$code-$id', name, (
+            'a.code=? AND l.$column=?',
+            [code, id],
+          ));
+        } else {
+          own.lines = (
+            'a.code=? AND (l.$column IS NULL OR l.$column NOT IN (SELECT id FROM $table))',
+            [code],
+          );
+        }
       }
+      at.add(o, d, c);
     }
+    node.children.addAll(
+      parties.values.toList()..sort((x, y) => x.name.compareTo(y.name)),
+    );
+    rest[node] = own;
     final above = code.length > 4 ? byCode[code.substring(0, 4)] : null;
     if (above != null) {
       above.children.add(node);
@@ -136,29 +216,27 @@ Future<List<ChartNode>> chartOfAccounts(AppDatabase db, String asOf) async {
   }
   if (partners != null) {
     for (final n in partners.children) {
-      partners
-        ..debit += n.debit
-        ..credit += n.credit;
+      partners.add(n.opening, n.debit, n.credit);
     }
     final equity = roots['3']!.children;
     final at = equity.indexWhere((n) => n.code.compareTo('33') > 0);
     equity.insert(at < 0 ? equity.length : at, partners);
   }
-  // sub-accounts add up into their account
+  // sub-accounts add up into their account; anything posted on an account
+  // that also has lines under it is shown beside them, so the lines below
+  // always add up to the line above
   for (final n in byCode.values) {
     for (final c in n.children) {
       if (c.code.length > 4 && !c.code.contains('-')) {
-        n
-          ..debit += c.debit
-          ..credit += c.credit;
+        n.add(c.opening, c.debit, c.credit);
       }
     }
+    final own = rest[n]!;
+    if (n.children.isNotEmpty && !own.empty) n.children.add(own);
   }
   for (final root in roots.values) {
     for (final n in root.children) {
-      root
-        ..debit += n.debit
-        ..credit += n.credit;
+      root.add(n.opening, n.debit, n.credit);
     }
   }
   await _place(db, roots.values.toList(), await accountTree(db));
@@ -201,17 +279,15 @@ Future<void> _place(
       [code, int.parse(id)],
     ));
   }
-  void shift(ChartNode? from, int debit, int credit) {
+  void shift(ChartNode? from, ChartNode moved, int sign) {
     for (var n = from; n != null; n = above[n]) {
-      n
-        ..debit += debit
-        ..credit += credit;
+      n.add(sign * moved.opening, sign * moved.debit, sign * moved.credit);
     }
   }
 
   for (final entry in tree.entries) {
     final node = byCode[entry.key], group = byCode[entry.value];
-    if (node == null || group == null || !isGroup(group.code)) continue;
+    if (node == null || group == null || !group.group) continue;
     // never under itself
     var loop = false;
     for (ChartNode? n = group; n != null; n = above[n]) {
@@ -220,11 +296,11 @@ Future<void> _place(
     if (loop) continue;
     final old = above[node];
     if (old != null) {
-      shift(old, -node.debit, -node.credit);
+      shift(old, node, -1);
       old.children.remove(node);
       // the account it left no longer counts its lines
       for (var n = old; above[n] != null; n = above[n]!) {
-        if (isGroup(n.code) || n.code == '33') continue;
+        if (n.group || n.code == '33') continue;
         final (where, args) = n.lines;
         final (mine, mineArgs) = node.lines;
         n.lines = (
@@ -235,12 +311,12 @@ Future<void> _place(
     }
     group.children.add(node);
     above[node] = group;
-    shift(group, node.debit, node.credit);
+    shift(group, node, 1);
   }
   // an aggregate account is exactly what lies under it
   Lines gather(ChartNode n) {
     final parts = [for (final c in n.children) gather(c)];
-    if (isGroup(n.code)) {
+    if (n.group) {
       n.lines = parts.isEmpty
           ? ('0', [])
           : (

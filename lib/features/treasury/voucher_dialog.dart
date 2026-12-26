@@ -1,4 +1,5 @@
 import '../../app/actions.dart';
+import '../../core/accounting/chart_service.dart';
 import '../../core/tafqeet.dart';
 import '../../core/widgets/attachments_dialog.dart';
 import '../../core/widgets/commands.dart';
@@ -356,12 +357,14 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
       for (final p in await sv.partners.list())
         if (p.active) Opt(p.code, p.name),
     ];
+    final groups = await accountGroups(db);
     others = [
       const Opt('', 'فروقات الصندوق (تسوية)'),
       for (final a in await db.q(
-        "SELECT code,name FROM accounts WHERE is_system=0 AND type<>'expense' AND code NOT LIKE '33%' AND code NOT GLOB '[1-5]9[0-9][0-9]' ORDER BY code",
+        "SELECT code,name FROM accounts WHERE is_system=0 AND type<>'expense' AND code NOT LIKE '33%' ORDER BY code",
       ))
-        Opt('${a['code']}', '${a['code']}  ${a['name']}'),
+        if (!groups.contains(a['code']))
+          Opt('${a['code']}', '${a['code']}  ${a['name']}'),
     ];
     templates = await _tpl.list();
     if (boxes.isNotEmpty) boxId = boxes.first['id'] as int;

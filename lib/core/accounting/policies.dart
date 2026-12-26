@@ -13,6 +13,7 @@ class Policy {
   static const deliverAll = 'deliver_every_sale';
   static const wageCap = 'wage_within_due';
   static const closedDay = 'allow_closed_day';
+  static const deletePosted = 'allow_delete_posted';
 
   static const defaults = {
     negativeStock: '0',
@@ -28,6 +29,8 @@ class Policy {
     wageCap: '0',
     // money does not move on a day whose box was counted and closed
     closedDay: '0',
+    // 1.4.7: a posted document is cancelled and kept, never erased
+    deletePosted: '0',
   };
 }
 

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'chart_service.dart';
 import '../database/app_database.dart';
 import '../fixed.dart';
 import '../permissions/permissions.dart';
@@ -121,6 +122,18 @@ class AccountingService {
 
   int fiscalYear(String date) => int.parse(date.substring(0, 4));
 
+  /// The entries of a document as they stand, for the audit log: an edit or a
+  /// deletion rewrites the journal, and this is what stays of what was there.
+  Future<List<Map<String, Object?>>> entriesOf(String source, int id) async => [
+    for (final r in await db.q(
+      'SELECT e.entry_no,e.date,e.kind,a.code,l.debit_base d,l.credit_base c,l.currency_code cur,l.debit_orig do,l.credit_orig co '
+      'FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id JOIN accounts a ON a.id=l.account_id '
+      'WHERE e.source_type=? AND e.source_id=? ORDER BY e.id,l.id',
+      [source, id],
+    ))
+      Map.of(r),
+  ];
+
   /// The number an edited document keeps, waiting for its new content.
   final _keep = <(String, int), int>{};
 
@@ -141,6 +154,7 @@ class AccountingService {
     if (old == null) throw AppException('المستند غير موجود');
     // removing an entry rewrites its day: that day must still be open
     await checkPeriodOpen((old['date'] ?? old['end_date']) as String);
+    final was = await entriesOf(source, id);
     await cancelOld();
     await db.upd(
       'DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type=? AND source_id=?)',
@@ -154,7 +168,7 @@ class AccountingService {
     _keep[(docType, old['fiscal_year'] as int)] = old['number'] as int;
     try {
       final result = await create();
-      await audit('update', source, id, oldData: Map.of(old));
+      await audit('update', source, id, oldData: {...old, 'entries': was});
       return result;
     } finally {
       _keep.clear();
@@ -175,6 +189,13 @@ class AccountingService {
     if (old == null || (old['number'] as int) < 0) {
       throw AppException('المستند غير موجود أو محذوف');
     }
+    if (old['status'] != 'draft' &&
+        await setting('allow_delete_posted', '0') != '1') {
+      throw AppException(
+        'المستند المرحّل لا يُحذف حفاظاً على التاريخ المحاسبي. استعمل «إلغاء»: يبقى محفوظاً مع قيده العكسي. (يمكن للمدير تغيير ذلك من الإعدادات ← السياسات)',
+      );
+    }
+    final was = await entriesOf(source, id);
     if (old['status'] != 'cancelled') await cancelOld();
     // removing an entry rewrites its day: every such day must still be open
     for (final e in await db.q(
@@ -195,7 +216,12 @@ class AccountingService {
       -id,
       id,
     ]);
-    await audit('delete', source, id, oldData: {...old, ...extra});
+    await audit(
+      'delete',
+      source,
+      id,
+      oldData: {...old, ...extra, 'entries': was},
+    );
   });
 
   /// Next number for a document type in a fiscal year (call inside a transaction).
@@ -565,6 +591,10 @@ class AccountingService {
       throw AppException('المستند المصدر غير موجود ($sourceType/$sourceId)');
     }
     await _validateLines(lines);
+    final groups = await accountGroups(db);
+    if (lines.any((l) => groups.contains(l.code))) {
+      throw AppException('لا يُرحَّل إلى حساب تجميعي');
+    }
     final dup = await db.q1(
       "SELECT id FROM journal_entries WHERE source_type=? AND source_id=? AND kind='orig'",
       [sourceType, sourceId],

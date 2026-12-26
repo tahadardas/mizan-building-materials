@@ -41,7 +41,7 @@ Future<void> same(
   List<InvoiceInput Function()> after,
 ) async {
   Future<(int, int, int)> run(bool withReturn) async {
-    await setup();
+    await setupDeleting();
     await sv.accounting.setSetting('allow_negative_stock', '1');
     final of = await before();
     final r = withReturn ? await save(await returned(of)) : null;
@@ -109,7 +109,7 @@ void main() {
   });
 
   test('a count taken since keeps its quantities', () async {
-    await setup();
+    await setupDeleting();
     await save(load('2026-02-02', '10', '8'));
     final sold = await save(sell('6', '2026-02-03'));
     final r = await save(await back(sold, '2026-02-04', '2'));

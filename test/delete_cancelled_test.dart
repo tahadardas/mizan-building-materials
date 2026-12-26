@@ -1,5 +1,5 @@
-// A cancelled document can still be deleted: its entry and the reversing one
-// both go, so nothing is left in the trial balance's movement.
+// A posted or cancelled document is kept with its entries. Only when the
+// center allows it can one be erased, and then entry and reversal both go.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/core/accounting/treasury_service.dart';
@@ -14,7 +14,7 @@ void main() {
     'SELECT COALESCE(SUM(debit_base),0) FROM journal_lines',
   );
 
-  test('deleting a cancelled invoice and voucher removes the reversal', () async {
+  test('a cancelled document is kept unless deletion was allowed', () async {
     await sv.trading.saveAndPost(
       purchase(sand, m3, '100', '10', paid: '1000', contact: supp),
     );
@@ -37,7 +37,13 @@ void main() {
       ),
     );
     await sv.treasury.cancel(receipt, 'خطأ');
-    expect(await moved(), greaterThan(before));
+    final kept = await moved();
+    expect(kept, greaterThan(before));
+    // by default nothing posted is erased, cancelled or not
+    await expectLater(sv.trading.delete(sale1), throwsA(anything));
+    await expectLater(sv.treasury.delete(receipt), throwsA(anything));
+    expect(await moved(), kept);
+    await sv.accounting.setSetting('allow_delete_posted', '1');
     await sv.trading.delete(sale1);
     await sv.treasury.delete(receipt);
     expect(await moved(), before);

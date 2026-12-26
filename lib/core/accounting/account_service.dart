@@ -27,9 +27,9 @@ String closingAccount(String code) {
 
 /// The expense account new sub-accounts of [code] go under, or the class of a
 /// general account; null when nothing may be added there.
-String? parentFor(String code) {
+String? parentFor(String code, {bool group = false}) {
   // under an aggregate account: a new account of its class
-  if (isGroup(code)) {
+  if (group) {
     return code.startsWith('3')
         ? null
         : code.startsWith('5')
@@ -84,7 +84,8 @@ class AccountService {
   /// Adds a sub-account under [under] (a node code of the chart).
   Future<String> add(String under, String name) async {
     session().need('settings:edit');
-    final parent = parentFor(under);
+    final grouped = (await accountGroups(db)).contains(under);
+    final parent = parentFor(under, group: grouped);
     if (parent == null) {
       throw AppException('لا يضاف حساب فرعي هنا');
     }
@@ -121,7 +122,7 @@ class AccountService {
           jsonEncode({...await _types(), '$id': code}),
         );
       }
-      if (isGroup(under)) await _setPlace(code, under);
+      if (grouped) await _setPlace(code, under);
       await acc.audit('add', 'account', code, newData: {'name': n});
       return code;
     });
@@ -141,10 +142,14 @@ class AccountService {
     await acc.setSetting(treeSetting, jsonEncode(tree));
   }
 
+  Future<void> _saveGroups(Set<String> groups) =>
+      acc.setSetting(groupSetting, jsonEncode(groups.toList()..sort()));
+
   /// A new aggregate account under a class or another aggregate account.
   Future<String> addGroup(String under, String name) async {
     session().need('settings:edit');
-    if (!_types5.containsKey(under) && !isGroup(under)) {
+    final groups = await accountGroups(db);
+    if (!_types5.containsKey(under) && !groups.contains(under)) {
       throw AppException('الحساب التجميعي يوضع تحت صنف أو حساب تجميعي');
     }
     final cls = under[0];
@@ -155,7 +160,8 @@ class AccountService {
         'INSERT INTO accounts(code,name,type,is_system) VALUES(?,?,?,0)',
         [code, n, _types5[cls]],
       );
-      if (isGroup(under)) await _setPlace(code, under);
+      await _saveGroups({...groups, code});
+      if (groups.contains(under)) await _setPlace(code, under);
       await acc.audit('add', 'account', code, newData: {'name': n});
       return code;
     });
@@ -172,7 +178,7 @@ class AccountService {
     }
     await db.transaction(() async {
       if (group != null) {
-        if (!isGroup(group) ||
+        if (!(await accountGroups(db)).contains(group) ||
             await db.q1('SELECT 1 FROM accounts WHERE code=?', [group]) ==
                 null) {
           throw AppException('اختر حساباً تجميعياً');
@@ -189,6 +195,19 @@ class AccountService {
       await _setPlace(key, group);
       await acc.audit('edit', 'account', key, newData: {'under': group});
     });
+  }
+
+  /// Says which activity of the cash flow statement an account's money is;
+  /// null takes the choice back. Nothing posted changes.
+  Future<void> setCashClass(String code, String? activity) async {
+    session().need('settings:edit');
+    if (await db.q1('SELECT 1 FROM accounts WHERE code=?', [code]) == null) {
+      throw AppException('حساب غير موجود');
+    }
+    final all = await cashClasses(db);
+    activity == null ? all.remove(code) : all[code] = activity;
+    await acc.setSetting(cashClassSetting, jsonEncode(all));
+    await acc.audit('edit', 'account', code, newData: {'cash': activity});
   }
 
   /// The expense types that post to [code].
@@ -285,6 +304,8 @@ class AccountService {
       await acc.setSetting('levy_types', jsonEncode(types));
       await db.upd('DELETE FROM accounts WHERE code=?', [code]);
       await _setPlace(code, null);
+      final groups = await accountGroups(db);
+      if (groups.remove(code)) await _saveGroups(groups);
       acc.forgetAccount(code);
       await acc.audit('delete', 'account', code);
     });

@@ -78,6 +78,8 @@ const _keys = {
   'allow_below_cost': 'السماح بالبيع تحت الكلفة',
   'allow_future_dates': 'السماح بتاريخ لاحق',
   'allow_closed_day': 'السماح بالتعديل على يوم مغلق',
+  'allow_delete_posted': 'السماح بحذف المستند المرحّل',
+  'entries': 'القيود',
   'own_freight_cost_from': 'تاريخ تحميل النقل كلفة',
   'own_trip_cost': 'كلفة النقلة',
   'max_discount_percent': 'أقصى خصم %',

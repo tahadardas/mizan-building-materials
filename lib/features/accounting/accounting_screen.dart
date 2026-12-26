@@ -1,5 +1,6 @@
 // Accounting: chart of accounts with ledgers, partners, the partners' report and
 // the trial balance.
+import 'dart:math' as math;
 import '../reports/account_picker.dart';
 import '../../app/actions.dart';
 import 'package:flutter/material.dart';
@@ -152,7 +153,7 @@ class _Chart extends ConsumerState<ChartTab> {
                 style: const TextStyle(color: C.muted, fontSize: 12),
               ),
             ),
-            if (isGroup(n.code))
+            if (n.group)
               const Padding(
                 padding: EdgeInsetsDirectional.only(end: 4),
                 child: Icon(Icons.folder_outlined, size: 16, color: C.muted),
@@ -211,7 +212,7 @@ class _Chart extends ConsumerState<ChartTab> {
   List<ChartNode> _groups() {
     final out = <ChartNode>[];
     void walk(ChartNode n) {
-      if (isGroup(n.code)) out.add(n);
+      if (n.group) out.add(n);
       n.children.forEach(walk);
     }
 
@@ -304,6 +305,36 @@ class _Chart extends ConsumerState<ChartTab> {
     );
   }
 
+  /// Which activity of the cash flow statement this account's money is.
+  Future<void> _classify(ChartNode node) async {
+    final sv = ref.read(servicesProvider);
+    final now = (await cashClasses(sv.db))[node.code] ?? '';
+    if (!mounted) return;
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        title: Text('تصنيف «${node.name}» في التدفقات النقدية'),
+        children: [
+          for (final (key, label) in const [
+            ('operating', 'تشغيلي'),
+            ('investing', 'استثماري (أصول)'),
+            ('financing', 'تمويلي (قروض والتزامات)'),
+            ('', 'غير مصنف'),
+          ])
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(c, key),
+              child: Text(key == now ? '● $label' : label),
+            ),
+        ],
+      ),
+    );
+    if (chosen == null) return;
+    await _change(
+      () => sv.accounts.setCashClass(node.code, chosen.isEmpty ? null : chosen),
+      'حُفظ التصنيف',
+    );
+  }
+
   /// The card of the picked account: where it closes and what may be done.
   Widget _card(ChartNode node) {
     final sv = ref.read(servicesProvider);
@@ -311,7 +342,7 @@ class _Chart extends ConsumerState<ChartTab> {
     final may = ref.read(sessionProvider)?.can('settings:edit') ?? false;
     final own =
         !code.contains('-') && !code.startsWith('33') && node.system == false;
-    final group = isGroup(code);
+    final group = node.group;
     final renames =
         !code.contains('-') && !code.startsWith('33') && code.length >= 4;
     final note = switch (code.split('-').first) {
@@ -362,7 +393,7 @@ class _Chart extends ConsumerState<ChartTab> {
               label: const Text('نقل تحت…'),
               onPressed: () => _move(node),
             ),
-          if (may && parentFor(code) != null)
+          if (may && parentFor(code, group: group) != null)
             OutlinedButton.icon(style: Act.add.quiet, 
               icon: const Icon(Icons.add, size: 18),
               label: const Text('إضافة حساب فرعي'),
@@ -385,6 +416,13 @@ class _Chart extends ConsumerState<ChartTab> {
                   'عُدّل الحساب',
                 );
               },
+            ),
+          if (may && own && !group && (code[0] == '1' || code[0] == '2'))
+            OutlinedButton.icon(
+              style: Act.edit.quiet,
+              icon: const Icon(Icons.swap_vert, size: 18),
+              label: const Text('تصنيف التدفق النقدي'),
+              onPressed: () => _classify(node),
             ),
           if (may && own) ...[
             if (node.expenseType)
@@ -779,6 +817,8 @@ class _Report extends ConsumerState<ReportTab> {
   final from = TextEditingController(text: _yearStart());
   final to = TextEditingController(text: _today());
   RData? data;
+  /// Why the report could not be read: never shown as an empty table.
+  String? failure;
   String account = '';
   var _ask = 0;
 
@@ -797,13 +837,25 @@ class _Report extends ConsumerState<ReportTab> {
   Future<void> _load() async {
     if (!(ref.read(sessionProvider)?.can(def.needs) ?? false)) return;
     final mine = ++_ask;
-    await guard(context, () async {
+    try {
       final r = await def.build(
         ref.read(servicesProvider),
         RParams(from: from.text, to: to.text, account: account),
       );
-      if (mounted && mine == _ask) setState(() => data = r);
-    });
+      if (mounted && mine == _ask) {
+        setState(() {
+          data = r;
+          failure = null;
+        });
+      }
+    } catch (e) {
+      if (mounted && mine == _ask) {
+        setState(() {
+          data = null;
+          failure = '$e';
+        });
+      }
+    }
   }
 
   TableDoc? _doc() {
@@ -866,7 +918,14 @@ class _Report extends ConsumerState<ReportTab> {
           ),
         gap(),
         Expanded(
-          child: d == null
+          child: failure != null
+              ? Center(
+                  child: Text(
+                    'تعذّر تحميل التقرير: $failure',
+                    style: const TextStyle(color: C.danger),
+                  ),
+                )
+              : d == null
               ? const Center(child: CircularProgressIndicator())
               : DataGrid(
                   ruled: true,
@@ -877,7 +936,19 @@ class _Report extends ConsumerState<ReportTab> {
                       Col(
                         d.headers[i],
                         '$i',
-                        flex: d.numeric.contains(i) ? 2 : 4,
+                        flex: d.headers[i] == 'الرمز'
+                            ? 1
+                            : d.numeric.contains(i)
+                            ? 2
+                            : 4,
+                        // wide enough for the longest figure, so it is not
+                        // shrunk out of reading; the table scrolls if it must
+                        width: d.numeric.contains(i)
+                            ? [...d.rows, ?d.totals].fold<double>(
+                                96,
+                                (w, r) => math.max(w, r[i].length * 8.0 + 20),
+                              )
+                            : null,
                         // a number column shrinks its figure, never cuts it
                         type: d.numeric.contains(i) ? CT.int_ : CT.text,
                         fmt: (r) => '${r['$i'] ?? ''}',

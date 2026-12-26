@@ -399,9 +399,21 @@ class _SV extends ConsumerState<StatementView> {
 
     // documents whose cancellation also falls in the period: the pair adds to
     // nothing, so neither line is worth reading
+    // one cancelled from an earlier period stays visible: the opening balance
+    // holds the original, and the reversal is what closed it
+    final began = <String, String>{};
+    for (final e in entries) {
+      if (e['kind'] != 'reversal') {
+        began.putIfAbsent('${e['st']}:${e['sid']}', () => '${e['date']}');
+      }
+    }
     final undone = {
       for (final e in entries)
-        if (e['kind'] == 'reversal') '${e['st']}:${e['sid']}',
+        if (e['kind'] == 'reversal' &&
+            !((began['${e['st']}:${e['sid']}'] ?? '').compareTo(from.text) <
+                    0 &&
+                '${e['date']}'.compareTo(from.text) >= 0))
+          '${e['st']}:${e['sid']}',
     };
     final session = sv.session!;
     for (final e in entries) {

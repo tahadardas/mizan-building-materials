@@ -98,7 +98,7 @@ class _Line {
   final TextEditingController qty, price;
   List<Opt> units = [];
   Map<int, int> factors = {};
-  int? stockBase;
+  int? stockBase, stockValue; // on hand, and what it cost in the base currency
   String baseUnit = '';
   ({int lt, int disc})? ret; // what a return line will post
   /// Late answers of an older product/unit/currency choice are ignored.
@@ -527,7 +527,9 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
       ))
         r['unit_id'] as int: r['factor'] as int,
     };
-    l.stockBase = (await sv.inventory.balance(pid)).qty;
+    final stock = await sv.inventory.balance(pid);
+    l.stockBase = stock.qty;
+    l.stockValue = stock.value;
     final u = await sv.db.q1(
       'SELECT u.name FROM products p JOIN units u ON u.id=p.base_unit_id WHERE p.id=?',
       [pid],
@@ -1039,6 +1041,20 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
         ? ''
         : Fx.fmt(r['price'] as int, Fx.mScale, trim: true).replaceAll(',', '');
     setState(() {});
+  }
+
+  /// A sale price under what the stock on hand cost; nothing is said when the
+  /// cost or the rate is not known.
+  bool _belowCost(_Line l) {
+    final qty = l.stockBase, value = l.stockValue, f = l.factors[l.unitId];
+    if (!isSale || isReturn || f == null || l.price.text.trim().isEmpty) {
+      return false;
+    }
+    if (qty == null || value == null || qty <= 0 || value <= 0) return false;
+    final r = cur == base ? Fx.rScale : Fx.tryParse(rate.text, Fx.rScale);
+    if (r == null || r <= 0) return false;
+    final cost = Fx.mulDiv(value, Fx.toBaseQty(Fx.qScale, f), qty);
+    return moneyOf(l.price) < Fx.fromBase(cost, r);
   }
 
   int _lineTotal(_Line l) =>

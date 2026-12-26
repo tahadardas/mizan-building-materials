@@ -575,6 +575,8 @@ class TradingService {
     final lines = await db.q('SELECT * FROM invoice_items WHERE invoice_id=?', [
       id,
     ]);
+    // the entry as it stood, kept for the audit log
+    final was = await acc.entriesOf('invoice', id);
     Future<void> moveCosts() => recost.around(id, newProducts, () async {
       await db.upd(
         "DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type='invoice' AND source_id=?)",
@@ -619,7 +621,7 @@ class TradingService {
       'update',
       'invoice',
       result,
-      oldData: {...old, 'items': lines},
+      oldData: {...old, 'items': lines, 'entries': was},
     );
     return result;
   }

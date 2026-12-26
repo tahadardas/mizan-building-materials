@@ -1,5 +1,6 @@
 // Pictures of the real screens over test data, rendered by the test engine.
 //   flutter test tool/screenshots_test.dart
+import 'package:mizan/features/products/price_manager.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -127,6 +128,12 @@ void main() {
     final ctx = t.element(find.byType(Shell));
     void close() => Navigator.of(ctx, rootNavigator: true).pop();
     await shot('home');
+    showPriceManager(ctx);
+    await shot('prices');
+    close();
+    c.read(navProvider.notifier).go(Sec.accounting, 4);
+    await shot('trial');
+    c.read(navProvider.notifier).go(Sec.home);
     showInvoiceDialog(ctx, 'sale');
     await shot('sales-invoice');
     close();

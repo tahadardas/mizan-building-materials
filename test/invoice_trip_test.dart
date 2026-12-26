@@ -29,7 +29,7 @@ InvoiceInput doc(
 );
 
 void main() {
-  setUp(setup);
+  setUp(setupDeleting);
   tearDown(() => db.close());
 
   test('a purchase is logged once as a load in, stock untouched', () async {
