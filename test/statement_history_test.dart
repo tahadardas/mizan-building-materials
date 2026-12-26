@@ -8,6 +8,7 @@ import 'package:mizan/core/accounting/treasury_service.dart';
 import 'package:mizan/core/widgets/common.dart' show fmtMoney;
 import 'package:mizan/features/contacts/accounts_screen.dart';
 import 'core_test.dart' hide main;
+import 'support.dart';
 
 void main() {
   testWidgets('a later cancellation leaves the earlier period as it was', (
@@ -68,12 +69,7 @@ void main() {
       ),
     );
     Future<void> settle() async {
-      for (var i = 0; i < 8; i++) {
-        await tester.runAsync(
-          () => Future.delayed(const Duration(milliseconds: 120)),
-        );
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await settleUi(tester);
     }
 
     Future<void> upTo(String date) async {

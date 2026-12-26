@@ -1,3 +1,5 @@
+import 'printing/issue_service.dart';
+import 'printing/template_store.dart';
 import 'attachments.dart';
 import 'accounting/audit_center.dart';
 import 'accounting/cheques.dart';
@@ -72,6 +74,28 @@ class Services {
     products = ProductService(db, accounting, () => session);
     auth = AuthService(db);
     accounting.sessionValidator = auth.validate;
+    // each user's columns and saved filters; a viewing window cannot write
+    GridStore.session.clear();
+    GridStore.load = (table) async => session == null
+        ? ''
+        : accounting.setting('grid:${session!.userId}:$table');
+    GridStore.save = (table, value) async {
+      if (session == null || session!.readOnly) return;
+      await accounting.setSetting('grid:${session!.userId}:$table', value);
+    };
+    ExportService.sealer = (s) async =>
+        session == null ? const {} : issues.seal(s);
+    ExportService.printLog = (s) async {
+      if (session != null) await issues.printed(s);
+    };
+    ExportService.templateFor = (d, chosen) async =>
+        session == null ? null : templates.resolve(d, chosen);
+    ExportService.loadSettings = (key) async =>
+        session == null ? '' : accounting.setting(key);
+    ExportService.saveSettings = (key, value) async {
+      if (session == null || session!.readOnly) return;
+      await accounting.setSetting(key, value);
+    };
     DataGrid.copyAuthorizer = (module, needs) async {
       final s = session;
       if (s == null) throw AppException('سجّل الدخول أولاً');
@@ -125,6 +149,8 @@ class Services {
   );
   late final delivery = DeliveryService(db, accounting);
   late final attachments = Attachments(db, accounting);
+  late final templates = TemplateStore(db, accounting);
+  late final issues = IssueService(db, accounting);
   late final cheques = ChequeService(db, accounting, treasury);
   late final depreciation = DepreciationService(db, accounting);
   late final AccountService accounts;

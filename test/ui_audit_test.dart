@@ -13,6 +13,7 @@ import 'package:mizan/core/widgets/common.dart';
 import 'package:mizan/core/widgets/grid.dart';
 import 'package:mizan/features/settings/audit_view.dart';
 import 'core_test.dart' hide main;
+import 'support.dart';
 
 Future<ProviderContainer> pumpShell(WidgetTester t) async {
   t.view.physicalSize = const Size(1366, 768);
@@ -44,10 +45,7 @@ Future<ProviderContainer> pumpShell(WidgetTester t) async {
 }
 
 Future<void> settle(WidgetTester t) async {
-  for (var i = 0; i < 5; i++) {
-    await t.runAsync(() => Future.delayed(const Duration(milliseconds: 100)));
-    await t.pump(const Duration(milliseconds: 100));
-  }
+  await settleUi(t);
 }
 
 Future<void> close(WidgetTester t) async {

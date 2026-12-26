@@ -10,6 +10,7 @@ import 'package:mizan/core/services.dart';
 import 'package:mizan/core/accounting/treasury_service.dart';
 import 'package:mizan/core/fixed.dart';
 import 'package:mizan/features/treasury/treasury_screen.dart';
+import 'support.dart';
 
 void main() {
   testWidgets(
@@ -76,12 +77,7 @@ void main() {
         ),
       );
       Future<void> settle() async {
-        for (var i = 0; i < 6; i++) {
-          await tester.runAsync(
-            () => Future.delayed(const Duration(milliseconds: 120)),
-          );
-          await tester.pump(const Duration(milliseconds: 50));
-        }
+        await settleUi(tester);
       }
 
       await settle();

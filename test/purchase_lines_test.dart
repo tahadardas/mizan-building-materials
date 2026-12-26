@@ -7,6 +7,7 @@ import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/core/widgets/common.dart' show stripBidi, today;
 import 'package:mizan/features/purchases/invoices_screen.dart';
 import 'core_test.dart' hide main;
+import 'support.dart';
 
 void main() {
   for (final type in ['purchase', 'sale']) {
@@ -70,12 +71,7 @@ void main() {
           ),
         ),
       );
-      for (var i = 0; i < 6; i++) {
-        await tester.runAsync(
-          () => Future.delayed(const Duration(milliseconds: 100)),
-        );
-        await tester.pump(const Duration(milliseconds: 80));
-      }
+      await settleUi(tester);
       Finder text(String s) => find.textContaining(s, findRichText: true);
       expect(text('الرمل'), findsOneWidget);
       expect(text('البحص'), findsOneWidget);

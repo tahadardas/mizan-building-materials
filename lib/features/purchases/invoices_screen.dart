@@ -54,7 +54,9 @@ class _S extends ConsumerState<InvoicesScreen> {
     final rows = await _query();
     more = rows.length > _ps;
     // pages go from the newest back; a page reads from oldest to newest
-    final shown = (more ? rows.sublist(0, _ps) : rows).reversed.toList();
+    final cut = more ? rows.sublist(0, _ps) : rows;
+    // newest page first, oldest line first; a chosen order is kept as chosen
+    final shown = model.sorts.isEmpty ? cut.reversed.toList() : cut;
     return _withLines(shown);
   }
 
@@ -110,10 +112,35 @@ class _S extends ConsumerState<InvoicesScreen> {
     );
   }
 
-  Future<List<DRow>> _query() => ref.read(servicesProvider).db.q(
-    "SELECT v.id,v.fiscal_year,v.number,v.date,v.status,v.currency_code cur,v.total,v.paid,v.remaining,v.doc_type,c.name party FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.number>0 AND v.doc_type=? AND v.date BETWEEN ? AND ? AND (COALESCE(c.name,'نقدي') LIKE ? OR CAST(v.number AS TEXT) LIKE ?) ORDER BY v.date DESC, v.id DESC LIMIT ${_ps + 1} OFFSET ${page * _ps}",
-    [type, from.text, to.text, '%${q.text.trim()}%', '%${q.text.trim()}%'],
+  late final GridModel model = GridStore.session.putIfAbsent(
+    'invoices:${widget.docType}',
+    GridModel.new,
   );
+  Map<String, GridColumn> columns = const {};
+
+  /// The documents the screen's filters and the table's own ones ask for.
+  (String, List<Object?>) _asked() {
+    final (sql, args) = model.wrap(
+      "SELECT v.id,v.fiscal_year,v.number,v.date,v.status,v.currency_code cur,v.total,v.paid,v.remaining,v.doc_type,c.name party FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.number>0 AND v.doc_type=? AND v.date BETWEEN ? AND ? AND (has(COALESCE(c.name,'نقدي'),?) OR has(CAST(v.number AS TEXT),?))",
+      [type, from.text, to.text, '%${q.text.trim()}%', '%${q.text.trim()}%'],
+      columns,
+      tie: 'id',
+    );
+    return (
+      model.sorts.isEmpty
+          ? 'SELECT * FROM ($sql) ORDER BY date DESC, id DESC'
+          : sql,
+      args,
+    );
+  }
+
+  Future<List<DRow>> _query() {
+    final (sql, args) = _asked();
+    return ref
+        .read(servicesProvider)
+        .db
+        .q('$sql LIMIT ${_ps + 1} OFFSET ${page * _ps}', args);
+  }
 
   /// Every document matching the filters (not only this page), per currency.
   /// Drafts and cancelled documents are not sales; returns are netted.
@@ -124,7 +151,7 @@ class _S extends ConsumerState<InvoicesScreen> {
     "COALESCE(SUM(CASE WHEN v.doc_type=? AND v.status='posted' THEN v.paid END),0) paid, "
     "COALESCE(SUM(CASE WHEN v.doc_type=? AND v.status='posted' THEN v.remaining END),0) rem, "
     "COALESCE(SUM(CASE WHEN v.doc_type<>? AND v.status='posted' THEN v.total END),0) ret "
-    "FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.doc_type IN (?,?) AND v.date BETWEEN ? AND ? AND (COALESCE(c.name,'نقدي') LIKE ? OR CAST(v.number AS TEXT) LIKE ?) GROUP BY v.currency_code ORDER BY v.currency_code",
+    "FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.doc_type IN (?,?) AND v.date BETWEEN ? AND ? AND (has(COALESCE(c.name,'نقدي'),?) OR has(CAST(v.number AS TEXT),?)) GROUP BY v.currency_code ORDER BY v.currency_code",
     [
       ...List.filled(6, widget.docType),
       widget.docType,
@@ -332,7 +359,17 @@ class _S extends ConsumerState<InvoicesScreen> {
           ),
           gap(),
           Expanded(
-            child: AsyncBox<List<DRow>>(
+            child: GridHost(
+              model: model,
+              changed: (c) {
+                columns = c;
+                _go(0);
+              },
+              all: () {
+                final (sql, args) = _asked();
+                return ref.read(servicesProvider).db.q(sql, args);
+              },
+              child: AsyncBox<List<DRow>>(
               future: f,
               onRetry: reload,
               builder: (_, rows) => DataGrid(
@@ -426,6 +463,7 @@ class _S extends ConsumerState<InvoicesScreen> {
                     }, icon: Icons.delete_outline),
                 ],
               ),
+            ),
             ),
           ),
           PageBar(page: page, hasMore: more, onPage: _go),

@@ -11,6 +11,7 @@ import 'package:mizan/core/permissions/permissions.dart';
 import 'package:mizan/features/dashboard/monthly_chart.dart';
 import 'core_test.dart' hide main;
 import 'package:mizan/core/services.dart';
+import 'support.dart';
 
 void main() {
   late Directory dir;
@@ -84,12 +85,7 @@ void main() {
       ),
     );
     Future<void> settle() async {
-      for (var i = 0; i < 4; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 60)),
-        );
-        await tester.pump(const Duration(milliseconds: 300));
-      }
+      await settleUi(tester);
     }
 
     await settle();

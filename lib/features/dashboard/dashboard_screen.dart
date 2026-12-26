@@ -21,18 +21,27 @@ class DashboardScreen extends ConsumerWidget {
     final base = await sv.accounting.baseCurrency();
     String per(List<DRow> rows, [String key = 'v']) => rows.isEmpty
         ? '0'
+        // each currency on its own line, never added together
         : rows
               .map(
                 (r) =>
                     '${fmtMoney(r[key] as int, r['cur'] as String)} ${r['cur']}',
               )
-              .join('  |  ');
+              .join('\n');
     final sales = await db.q(
       "SELECT currency_code cur, SUM(total) v FROM invoices WHERE doc_type='sale' AND status='posted' AND date=? GROUP BY currency_code",
       [t],
     );
     final purch = await db.q(
       "SELECT currency_code cur, SUM(total) v FROM invoices WHERE doc_type='purchase' AND status='posted' AND date=? GROUP BY currency_code",
+      [t],
+    );
+    final returns = await db.q(
+      "SELECT currency_code cur, SUM(total) v FROM invoices WHERE doc_type='sale_return' AND status='posted' AND date=? GROUP BY currency_code",
+      [t],
+    );
+    final net = await db.q(
+      "SELECT currency_code cur, SUM(CASE doc_type WHEN 'sale' THEN total ELSE -total END) v FROM invoices WHERE doc_type IN ('sale','sale_return') AND status='posted' AND date=? GROUP BY currency_code",
       [t],
     );
     final boxes = await db.q(
@@ -63,7 +72,39 @@ class DashboardScreen extends ConsumerWidget {
     final adrift = await db.q(
       "SELECT p.name FROM products p LEFT JOIN stock_balances b ON b.product_id=p.id WHERE MAX(0,-COALESCE(b.qty,0))<>(SELECT COALESCE(SUM(remaining_negative_qty),0) FROM negative_stock_layers l WHERE l.product_id=p.id AND l.status IN ('open','partial')) ORDER BY p.name",
     );
+    final session = sv.session!;
+    final trips = await db.scalarInt(
+      "SELECT COALESCE(SUM(trips_count),0) FROM equipment_trips WHERE date=? AND stock_state<>'cancelled'",
+      [t],
+    );
+    // cubic metres sold this month, less what came back
+    final sold = await db.scalarInt(
+      "SELECT COALESCE(SUM(CASE v.doc_type WHEN 'sale' THEN i.qty ELSE -i.qty END),0) FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN units u ON u.id=i.unit_id WHERE u.symbol='م³' AND v.doc_type IN ('sale','sale_return') AND v.status='posted' AND v.date BETWEEN ? AND ?",
+      [ms, t],
+    );
+    final hours = await db.scalarInt(
+      "SELECT COALESCE(SUM(r.hours),0) FROM equipment_rentals r WHERE r.date BETWEEN ? AND ? AND EXISTS(SELECT 1 FROM journal_entries e WHERE e.source_type='rental' AND e.source_id=r.id) AND NOT EXISTS(SELECT 1 FROM journal_entries e WHERE e.source_type='rental' AND e.source_id=r.id AND e.kind='reversal')",
+      [ms, t],
+    );
+    final stockValue = session.can('cost.view')
+        ? await db.scalarInt(
+            'SELECT COALESCE(SUM(value_base),0) FROM stock_balances',
+          )
+        : 0;
+    final gross = session.canSeeProfit
+        ? (await sv.profit.byProduct(
+            from: ms,
+            to: t,
+          )).fold(0, (int a, r) => a + (r['profit'] as int))
+        : 0;
     return {
+      'returns': per(returns),
+      'net': per(net),
+      'trips': trips,
+      'sold': sold,
+      'hours': hours,
+      'stockValue': stockValue,
+      'gross': gross,
       'adrift': adrift.map((r) => r['name']).join('، '),
       'negCount': await sv.db.scalarInt(
         "SELECT COUNT(*) FROM negative_stock_layers WHERE status IN ('open','partial')",
@@ -88,55 +129,189 @@ class DashboardScreen extends ConsumerWidget {
     };
   }
 
-  Widget _tile(String title, String value, IconData icon, {Color? color}) =>
-      Expanded(
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  backgroundColor: (color ?? C.accent).withValues(alpha: .12),
-                  child: Icon(icon, color: color ?? C.accent),
-                ),
-                gap(12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: const TextStyle(color: C.muted, fontSize: 12),
-                      ),
-                      Directionality(
+  Widget _tile(
+    String title,
+    String value,
+    IconData icon, {
+    Color? color,
+    VoidCallback? onTap,
+  }) => Card(
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            CircleAvatar(
+              backgroundColor: (color ?? C.accent).withValues(alpha: .12),
+              child: Icon(icon, color: color ?? C.accent),
+            ),
+            gap(12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(color: C.muted, fontSize: 12),
+                  ),
+                  for (final line in value.split('\n'))
+                    // part of an amount is a wrong amount
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(
+                        line,
                         // numbers read left to right; a phrase like
                         // '0 من 3' keeps the Arabic order
-                        textDirection: value.contains(' من ')
+                        textDirection: RegExp('[\u0621-\u064A] ').hasMatch(line)
                             ? TextDirection.rtl
                             : TextDirection.ltr,
-                        child: Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: Text(
-                            value,
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              color: value.trimLeft().startsWith('-')
-                                  ? C.danger
-                                  : null,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: line.trimLeft().startsWith('-')
+                              ? C.danger
+                              : null,
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              ],
+                    ),
+                ],
+              ),
             ),
-          ),
+          ],
         ),
-      );
+      ),
+    ),
+  );
+
+  List<Widget> _tiles(
+    WidgetRef ref,
+    Session s,
+    Map<String, Object> d,
+    List<DRow> boxes,
+  ) {
+    // a tile leads only where the sidebar would
+    VoidCallback? to(int section, String need, [int tab = -1]) => s.can(need)
+        ? () => ref.read(navProvider.notifier).go(section, tab)
+        : null;
+    final sales = to(Sec.sales, 'sales:view');
+    final stock = to(Sec.products, 'products:view');
+    final gear = to(Sec.equipment, 'equipment:view');
+    final month = d['provisional'] == true ? ' (مؤقتة)' : '';
+    return [
+      _tile(
+        'مبيعات اليوم',
+        d['sales'] as String,
+        Icons.point_of_sale,
+        color: C.success,
+        onTap: sales,
+      ),
+      if (s.can('sales:view')) ...[
+        _tile(
+          'مرتجعات اليوم',
+          d['returns'] as String,
+          Icons.undo,
+          color: C.danger,
+          onTap: sales,
+        ),
+        _tile(
+          'صافي مبيعات اليوم',
+          d['net'] as String,
+          Icons.functions,
+          color: C.success,
+          onTap: sales,
+        ),
+      ],
+      _tile(
+        'مشتريات اليوم',
+        d['purch'] as String,
+        Icons.shopping_cart_outlined,
+        onTap: to(Sec.purchases, 'purchases:view'),
+      ),
+      for (final b in boxes)
+        _tile(
+          b['name'] as String,
+          '${fmtMoney(b['v'] as int, b['cur'] as String)} ${b['cur']}',
+          Icons.account_balance_wallet_outlined,
+          color: C.primary,
+          onTap: to(Sec.treasury, 'treasury:view'),
+        ),
+      _tile(
+        'الديون لنا',
+        d['recv'] as String,
+        Icons.call_received,
+        color: C.success,
+        onTap: to(Sec.accounts, 'contacts:view'),
+      ),
+      _tile(
+        'الديون علينا',
+        d['pay'] as String,
+        Icons.call_made,
+        color: C.danger,
+        onTap: to(Sec.accounts, 'contacts:view'),
+      ),
+      if (s.canSeeProfit) ...[
+        _tile(
+          'مجمل ربح الشهر$month (${d['base']})',
+          Fx.money(d['gross'] as int),
+          Icons.stacked_line_chart,
+          color: C.success,
+          onTap: to(Sec.reports, 'reports:view'),
+        ),
+        _tile(
+          '${d['provisional'] == true ? 'أرباح الشهر (مؤقتة)' : 'أرباح الشهر'} (${d['base']})',
+          Fx.money(d['profit'] as int),
+          Icons.trending_up,
+          color: C.success,
+          onTap: to(Sec.reports, 'reports:view'),
+        ),
+      ],
+      if (s.can('cost.view'))
+        _tile(
+          'قيمة المخزون (${d['base']})',
+          Fx.money(d['stockValue'] as int),
+          Icons.warehouse_outlined,
+          color: C.primary,
+          onTap: stock,
+        ),
+      _tile(
+        'مواد تحت الحد الأدنى',
+        '${(d['low'] as List<DRow>).length}',
+        Icons.warning_amber_outlined,
+        color: C.warning,
+        onTap: stock,
+      ),
+      if (s.can('equipment:view')) ...[
+        _tile(
+          'نقلات اليوم',
+          '${d['trips']}',
+          Icons.local_shipping_outlined,
+          onTap: gear,
+        ),
+        _tile(
+          'ساعات التأجير هذا الشهر',
+          Fx.qty(d['hours'] as int),
+          Icons.construction,
+          onTap: gear,
+        ),
+      ],
+      if (s.can('sales:view'))
+        _tile(
+          'المباع بالمتر المكعب هذا الشهر',
+          '${Fx.qty(d['sold'] as int)} م³',
+          Icons.view_in_ar_outlined,
+          onTap: sales,
+        ),
+      _tile(
+        'العمال الحاضرون',
+        '${d['present']} من ${d['emps']}',
+        Icons.engineering_outlined,
+        onTap: to(Sec.workers, 'employees:view'),
+      ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -217,67 +392,19 @@ class DashboardScreen extends ConsumerWidget {
                     ),
                 ],
               ),
-              Row(
-                children: [
-                  _tile(
-                    'مبيعات اليوم',
-                    d['sales'] as String,
-                    Icons.point_of_sale,
-                    color: C.success,
-                  ),
-                  gap(),
-                  _tile(
-                    'مشتريات اليوم',
-                    d['purch'] as String,
-                    Icons.shopping_cart_outlined,
-                  ),
-                ],
-              ),
-              gap(),
-              Row(
-                children: [
-                  for (final b in boxes) ...[
-                    _tile(
-                      b['name'] as String,
-                      '${fmtMoney(b['v'] as int, b['cur'] as String)} ${b['cur']}',
-                      Icons.account_balance_wallet_outlined,
-                      color: C.primary,
-                    ),
-                    gap(),
-                  ],
-                  _tile(
-                    'العمال الحاضرون',
-                    '${d['present']} من ${d['emps']}',
-                    Icons.engineering_outlined,
-                  ),
-                ],
-              ),
-              gap(),
-              Row(
-                children: [
-                  _tile(
-                    'الديون لنا',
-                    d['recv'] as String,
-                    Icons.call_received,
-                    color: C.success,
-                  ),
-                  gap(),
-                  _tile(
-                    'الديون علينا',
-                    d['pay'] as String,
-                    Icons.call_made,
-                    color: C.danger,
-                  ),
-                  if (s.canSeeProfit) ...[
-                    gap(),
-                    _tile(
-                      '${d['provisional'] == true ? 'أرباح الشهر (مؤقتة)' : 'أرباح الشهر'} (${d['base']})',
-                      Fx.money(d['profit'] as int),
-                      Icons.trending_up,
-                      color: C.success,
-                    ),
-                  ],
-                ],
+              LayoutBuilder(
+                builder: (_, box) {
+                  final across = (box.maxWidth ~/ 250).clamp(1, 6);
+                  final width = (box.maxWidth - (across - 1) * 8) / across;
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (final t in _tiles(ref, s, d, boxes))
+                        SizedBox(width: width, child: t),
+                    ],
+                  );
+                },
               ),
               if (s.can('reports:view')) ...[
                 gap(12),

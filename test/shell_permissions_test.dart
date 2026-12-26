@@ -6,6 +6,7 @@ import 'package:mizan/app/providers.dart';
 import 'package:mizan/app/shell.dart';
 import 'package:mizan/app/theme.dart';
 import 'core_test.dart' hide main;
+import 'support.dart';
 
 void main() {
   testWidgets('a seller sees no button for work they may not do', (t) async {
@@ -44,10 +45,7 @@ void main() {
         ),
       ),
     );
-    for (var i = 0; i < 4; i++) {
-      await t.runAsync(() => Future.delayed(const Duration(milliseconds: 150)));
-      await t.pump(const Duration(milliseconds: 50));
-    }
+    await settleUi(t);
     expect(find.text('بيع جديد'), findsOneWidget);
     for (final hidden in ['شراء جديد', 'دوام', 'نقلة', 'تأجير تركس']) {
       expect(find.text(hidden), findsNothing, reason: hidden);

@@ -7,6 +7,7 @@ import 'busy.dart';
 import 'common.dart';
 import 'fields.dart';
 import 'grid.dart';
+import 'print_preview.dart';
 
 /// Read-only document view with Print / PDF / Excel and custom actions.
 Future<Object?> showDocPreview(
@@ -104,6 +105,11 @@ class DocPreview extends StatelessWidget {
                       }),
                       icon: Icons.print,
                       label: 'طباعة (Ctrl+P)',
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => showPrintPreview(context, doc),
+                      icon: const Icon(Icons.preview_outlined),
+                      label: const Text('معاينة وإعدادات الطباعة'),
                     ),
                     BusyButton(
                       kind: BusyKind.outlined,

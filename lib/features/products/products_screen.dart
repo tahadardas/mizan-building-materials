@@ -133,7 +133,7 @@ class _PL extends ConsumerState<_ProductsList> {
             child: PagedBox(
               query: ref.read(servicesProvider).db.q,
               sql:
-                  "SELECT p.id,p.code,p.name,p.active,p.barcode,c.name cat,u.name unit,COALESCE(b.qty,0) qty FROM products p LEFT JOIN product_categories c ON c.id=p.category_id JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE (p.name LIKE ? OR p.code LIKE ? OR p.barcode LIKE ?)${inactive ? '' : ' AND p.active=1'} ORDER BY p.code",
+                  "SELECT p.id,p.code,p.name,p.active,p.barcode,c.name cat,u.name unit,COALESCE(b.qty,0) qty FROM products p LEFT JOIN product_categories c ON c.id=p.category_id JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE (has(p.name,?) OR has(p.code,?) OR has(p.barcode,?))${inactive ? '' : ' AND p.active=1'} ORDER BY p.code",
               args: [
                 '%${q.text.trim()}%',
                 '%${q.text.trim()}%',

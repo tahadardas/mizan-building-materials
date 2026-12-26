@@ -613,8 +613,12 @@ class _ES extends ConsumerState<_EmpStatement> {
               },
             ),
           ),
-          const Spacer(),
-          ExportBar(doc: _doc),
+          Expanded(
+            child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: ExportBar(doc: _doc),
+            ),
+          ),
         ],
       ),
       gap(),

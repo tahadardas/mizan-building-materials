@@ -170,6 +170,11 @@ class DeliveryService {
       module: 'sales',
       needs: const {'sales:view'},
       title: 'إذن تسليم رقم ${n['fiscal_year']}-${n['number']}',
+      fields: {
+        'document.number': '${n['fiscal_year']}-${n['number']}',
+        'document.date': n['date'] as String,
+        'customer.name': (h['party'] as String?) ?? '',
+      },
       subtitle: await acc.setting('center_name'),
       signatures: const ['المستلم', 'السائق', 'أمين المستودع'],
       info: [

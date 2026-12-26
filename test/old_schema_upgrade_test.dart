@@ -247,7 +247,7 @@ void main() {
       raw.close();
 
       final db = await AppDatabase.open(f);
-      expect((await db.q1('PRAGMA user_version'))!.values.first, 8);
+      expect((await db.q1('PRAGMA user_version'))!.values.first, AppDatabase.currentVersion);
       for (final e in before.entries) {
         expect(
           (await db.q1('SELECT COUNT(*) c FROM ${e.key}'))!['c'],

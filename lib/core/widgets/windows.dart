@@ -4,6 +4,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'commands.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -444,7 +446,11 @@ class _Frame extends StatelessWidget {
                       child: FocusScope(
                         node: w.focus,
                         child: CallbackShortcuts(
-                          bindings: windows.shortcuts,
+                          bindings: {
+                            ...windows.shortcuts,
+                            once(LogicalKeyboardKey.keyW, control: true): () =>
+                                w.navigator.currentState?.maybePop(),
+                          },
                           child: HeroControllerScope.none(child: _navigator()),
                         ),
                       ),

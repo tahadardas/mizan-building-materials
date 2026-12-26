@@ -8,14 +8,12 @@ import 'package:mizan/app/theme.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/features/sales/invoice_dialog.dart';
 import 'core_test.dart' hide main;
+import 'support.dart';
 
 late WidgetTester _t;
 
 Future<void> settle() async {
-  for (var i = 0; i < 6; i++) {
-    await _t.runAsync(() => Future.delayed(const Duration(milliseconds: 120)));
-    await _t.pump(const Duration(milliseconds: 50));
-  }
+  await settleUi(_t);
 }
 
 Future<void> open(

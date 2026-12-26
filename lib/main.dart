@@ -5,6 +5,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'app/view_prefs.dart';
 import 'app/instance_lock.dart';
 import 'app/providers.dart';
 import 'app/recovery.dart';
@@ -219,7 +220,7 @@ class _MizanAppState extends ConsumerState<MizanApp> {
     ],
     builder: (c, child) => Directionality(
       textDirection: TextDirection.rtl,
-      child: WindowLayer(child: child!),
+      child: ZoomScope(child: WindowLayer(child: child!)),
     ),
     home: const RootGate(),
   );

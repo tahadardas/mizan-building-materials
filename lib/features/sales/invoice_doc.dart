@@ -18,9 +18,29 @@ Future<TableDoc> invoiceDoc(Services sv, int id) async {
   String m(int v) => fmtMoney(v, cur);
   final type = h['doc_type'] as String;
   final mod = type.startsWith('purchase') ? 'purchases' : 'sales';
+  final tax = await sv.accounting.setting('center_tax');
   return TableDoc(
     module: mod,
     needs: {'$mod:view'},
+    seal: mod != 'sales' || (h['number'] as int) < 0
+        ? null
+        : (
+            type: type,
+            ref: '$type:${h['fiscal_year']}:${h['number']}',
+            number: docNo(h),
+            year: h['fiscal_year'] as int,
+            body: null,
+          ),
+    fields: {
+      if (tax.isNotEmpty) 'company.tax': 'الرقم الضريبي: $tax',
+      'document.number': docNo(h),
+      'document.date': h['date'] as String,
+      'document.words': amountWords(h['total'] as int, cur),
+      'document.notes': (h['notes'] as String?) ?? '',
+      'document.total': '${m(h['total'] as int)} $cur',
+      'customer.name': (h['party'] as String?) ?? '',
+      'user.name': sv.session?.fullName ?? '',
+    },
     title: '${typeLabel(type)} رقم ${docNo(h)}',
     subtitle: center,
     signatures: type.startsWith('purchase')

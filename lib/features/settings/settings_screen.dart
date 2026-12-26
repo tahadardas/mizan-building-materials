@@ -1,3 +1,4 @@
+import '../designer/templates_page.dart';
 import 'recycle_bin.dart';
 import '../reports/year_close.dart';
 import '../../core/widgets/paged.dart';
@@ -35,6 +36,7 @@ class SettingsScreen extends ConsumerWidget {
         ('العملات وأسعار الصرف', const _Currencies()),
         ('الخدمات', MasterScreen(_svc)),
         ('إدارة الأنماط', const TemplatesTab()),
+        ('مصمم الفواتير والتقارير', const PrintTemplatesPage()),
         if (s.can('users:view')) ('المستخدمون والصلاحيات', const UsersTab()),
         if (s.can('backup:view')) ('النسخ الاحتياطي', const BackupTab()),
         ('الصيانة والفترات', const _System()),
@@ -81,7 +83,8 @@ class _Center extends ConsumerStatefulWidget {
 class _CS extends ConsumerState<_Center> {
   final name = TextEditingController(),
       phone = TextEditingController(),
-      addr = TextEditingController();
+      addr = TextEditingController(),
+      tax = TextEditingController();
   bool loaded = false;
 
   @override
@@ -92,6 +95,7 @@ class _CS extends ConsumerState<_Center> {
       name.text = await a.setting('center_name');
       phone.text = await a.setting('center_phone');
       addr.text = await a.setting('center_address');
+      tax.text = await a.setting('center_tax');
       if (mounted) setState(() => loaded = true);
     }();
   }
@@ -114,13 +118,15 @@ class _CS extends ConsumerState<_Center> {
                   TF(name, 'اسم المركز'),
                   gap(),
                   const Text(
-                    'ميزان — الإصدار 1.3.4 (قاعدة البيانات v7)',
+                    'ميزان — الإصدار 1.4.0 (قاعدة البيانات v9)',
                     style: TextStyle(fontSize: 12, color: Colors.black54),
                   ),
                   gap(),
                   TF(phone, 'الهاتف'),
                   gap(),
                   TF(addr, 'العنوان'),
+                  gap(),
+                  TF(tax, 'الرقم الضريبي (اختياري، يظهر في الطباعة)'),
                   gap(),
                   FilledButton(
                     onPressed: () => guard(context, () async {
@@ -136,6 +142,10 @@ class _CS extends ConsumerState<_Center> {
                       await sv.accounting.setSetting(
                         'center_address',
                         addr.text.trim(),
+                      );
+                      await sv.accounting.setSetting(
+                        'center_tax',
+                        tax.text.trim(),
                       );
                       await sv.accounting.audit('update', 'settings', 'center');
                       ref

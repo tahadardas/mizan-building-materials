@@ -7,15 +7,11 @@ import 'package:mizan/app/providers.dart';
 import 'package:mizan/app/theme.dart';
 import 'package:mizan/features/sales/invoice_dialog.dart';
 import 'core_test.dart' hide main;
+import 'support.dart';
 
 void main() {
   Future<void> Function() settleOf(WidgetTester tester) => () async {
-    for (var i = 0; i < 6; i++) {
-      await tester.runAsync(
-        () => Future.delayed(const Duration(milliseconds: 120)),
-      );
-      await tester.pump(const Duration(milliseconds: 50));
-    }
+    await settleUi(tester);
   };
 
   testWidgets('a price never follows the product or currency that left', (

@@ -10,6 +10,7 @@ import 'package:mizan/core/services.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/core/fixed.dart';
 import 'package:mizan/features/sales/invoice_dialog.dart';
+import 'support.dart';
 
 void main() {
   testWidgets('D03: trip quantities chosen in the dialog reach the invoice draft', (
@@ -103,12 +104,7 @@ void main() {
       ),
     );
     Future<void> settle() async {
-      for (var i = 0; i < 6; i++) {
-        await tester.runAsync(
-          () => Future.delayed(const Duration(milliseconds: 120)),
-        );
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await settleUi(tester);
     }
 
     await tester.tap(find.text('open'));

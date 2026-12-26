@@ -7,6 +7,7 @@ import 'package:mizan/core/accounting/treasury_service.dart';
 import 'package:mizan/core/widgets/common.dart' show monthStart;
 import 'package:mizan/features/dashboard/dashboard_screen.dart';
 import 'core_test.dart' hide main;
+import 'support.dart';
 
 Future<void> expense(String date, String amount) async => sv.treasury.create(
   VoucherInput(
@@ -36,12 +37,7 @@ Future<void> show(WidgetTester tester) async {
       ),
     ),
   );
-  for (var i = 0; i < 8; i++) {
-    await tester.runAsync(
-      () => Future.delayed(const Duration(milliseconds: 100)),
-    );
-    await tester.pump(const Duration(milliseconds: 80));
-  }
+  await settleUi(tester);
 }
 
 void main() {

@@ -371,7 +371,7 @@ class _VS extends ConsumerState<_Vouchers> {
   }
 
   Future<List<DRow>> _query() => ref.read(servicesProvider).db.q(
-    "SELECT v.*, c.name party, e.name emp FROM vouchers v LEFT JOIN contacts c ON c.id=v.contact_id LEFT JOIN employees e ON e.id=v.employee_id WHERE v.number>0 AND v.date BETWEEN ? AND ? AND (COALESCE(c.name,'') LIKE ? OR COALESCE(e.name,'') LIKE ? OR COALESCE(v.description,'') LIKE ?) ORDER BY v.date DESC, v.id DESC LIMIT ${_ps + 1} OFFSET ${page * _ps}",
+    "SELECT v.*, c.name party, e.name emp FROM vouchers v LEFT JOIN contacts c ON c.id=v.contact_id LEFT JOIN employees e ON e.id=v.employee_id WHERE v.number>0 AND v.date BETWEEN ? AND ? AND (has(COALESCE(c.name,''),?) OR has(COALESCE(e.name,''),?) OR has(COALESCE(v.description,''),?)) ORDER BY v.date DESC, v.id DESC LIMIT ${_ps + 1} OFFSET ${page * _ps}",
     [
       from.text,
       to.text,
@@ -384,7 +384,7 @@ class _VS extends ConsumerState<_Vouchers> {
   /// Totals of EVERY voucher matching the filters (not just this page), per
   /// currency: money in, money out, and how many documents.
   Future<List<DRow>> _totals() => ref.read(servicesProvider).db.q(
-    "SELECT v.currency_code cur, COUNT(*) n, COALESCE(SUM(CASE WHEN v.voucher_type IN ('receipt','capital') THEN v.amount ELSE 0 END),0) inn, COALESCE(SUM(CASE WHEN v.voucher_type IN ('payment','expense','advance','wage','drawing') THEN v.amount ELSE 0 END),0) out, COALESCE(SUM(v.voucher_type='transfer'),0) transfers, COALESCE(SUM(v.voucher_type='exchange'),0) exchanges, COALESCE(SUM(v.voucher_type='adjustment'),0) adjustments FROM vouchers v LEFT JOIN contacts c ON c.id=v.contact_id LEFT JOIN employees e ON e.id=v.employee_id WHERE v.status='posted' AND v.date BETWEEN ? AND ? AND (COALESCE(c.name,'') LIKE ? OR COALESCE(e.name,'') LIKE ? OR COALESCE(v.description,'') LIKE ?) GROUP BY v.currency_code ORDER BY v.currency_code",
+    "SELECT v.currency_code cur, COUNT(*) n, COALESCE(SUM(CASE WHEN v.voucher_type IN ('receipt','capital') THEN v.amount ELSE 0 END),0) inn, COALESCE(SUM(CASE WHEN v.voucher_type IN ('payment','expense','advance','wage','drawing') THEN v.amount ELSE 0 END),0) out, COALESCE(SUM(v.voucher_type='transfer'),0) transfers, COALESCE(SUM(v.voucher_type='exchange'),0) exchanges, COALESCE(SUM(v.voucher_type='adjustment'),0) adjustments FROM vouchers v LEFT JOIN contacts c ON c.id=v.contact_id LEFT JOIN employees e ON e.id=v.employee_id WHERE v.status='posted' AND v.date BETWEEN ? AND ? AND (has(COALESCE(c.name,''),?) OR has(COALESCE(e.name,''),?) OR has(COALESCE(v.description,''),?)) GROUP BY v.currency_code ORDER BY v.currency_code",
     [
       from.text,
       to.text,

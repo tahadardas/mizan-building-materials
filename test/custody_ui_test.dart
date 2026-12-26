@@ -8,6 +8,7 @@ import 'package:mizan/app/theme.dart';
 import 'package:mizan/core/database/app_database.dart';
 import 'package:mizan/core/services.dart';
 import 'package:mizan/features/treasury/custody_tab.dart';
+import 'support.dart';
 
 void main() {
   testWidgets('custody settle dialog renders incl. goods line', (tester) async {
@@ -55,12 +56,7 @@ void main() {
       ),
     );
     Future<void> settle() async {
-      for (var i = 0; i < 6; i++) {
-        await tester.runAsync(
-          () => Future.delayed(const Duration(milliseconds: 120)),
-        );
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await settleUi(tester);
     }
 
     await settle();

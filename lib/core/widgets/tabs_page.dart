@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
@@ -28,10 +29,26 @@ class _S extends ConsumerState<TabsPage> with TickerProviderStateMixin {
       initialIndex: last < widget.tabs.length ? last : 0,
     );
     _c.addListener(() => kept.set('tab', _c.index));
+    HardwareKeyboard.instance.addHandler(_key);
+  }
+
+  /// Ctrl+Tab and Ctrl+Shift+Tab go round the tabs, unless a dialog is above.
+  bool _key(KeyEvent e) {
+    final keys = HardwareKeyboard.instance;
+    if (e is! KeyDownEvent ||
+        e.logicalKey != LogicalKeyboardKey.tab ||
+        !keys.isControlPressed ||
+        !(ModalRoute.of(context)?.isCurrent ?? true)) {
+      return false;
+    }
+    final n = widget.tabs.length;
+    _c.animateTo((_c.index + (keys.isShiftPressed ? n - 1 : 1)) % n);
+    return true;
   }
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_key);
     _c.dispose();
     super.dispose();
   }

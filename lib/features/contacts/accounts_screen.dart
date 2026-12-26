@@ -1,3 +1,4 @@
+import '../reports/report_tools.dart' show asShown;
 import '../../core/widgets/doc_preview.dart';
 import '../../core/accounting/credit.dart';
 import 'package:flutter/material.dart';
@@ -260,6 +261,9 @@ class _SV extends ConsumerState<StatementView> {
   late bool showUndone = kept.get('undone', false);
   int _run_ = 0; // only the latest answer is shown
 
+  late bool showUser = kept.get('user', false);
+  final _grid = GridController();
+
   /// For a party with both sides: '1200', '2100' or 'net'.
   String? role;
   bool hasBoth = false;
@@ -309,7 +313,8 @@ class _SV extends ConsumerState<StatementView> {
       ..set('side', side)
       ..set('summary', summary)
       ..set('aging', showAging)
-      ..set('undone', showUndone);
+      ..set('undone', showUndone)
+      ..set('user', showUser);
     if (contact == null) return;
     final sv = ref.read(servicesProvider);
     final db = sv.db;
@@ -354,6 +359,7 @@ class _SV extends ConsumerState<StatementView> {
     // still listed, as two amounts that cancel out
     final entries = await db.q(
       'SELECT e.id,e.date,e.source_type st,e.source_id sid,e.kind,e.description,'
+      '(SELECT full_name FROM users u WHERE u.id=e.created_by) who,'
       'i.doc_type,i.fiscal_year iy,i.number inum,i.paid ipaid,i.remaining irem,i.contact_id icontact,i.currency_code icur,'
       'v.voucher_type,v.fiscal_year vy,v.number vnum,v.description vdesc,'
       'r.fiscal_year ry,r.number rnum,r.total rtotal,r.paid rpaid,r.hours,r.notes rnotes,r.hour_rate,r.contact_id rcontact,r.currency_code rcur '
@@ -381,6 +387,7 @@ class _SV extends ConsumerState<StatementView> {
       if (d == 0 && cr == 0) return;
       all.add({
         'items': items,
+        'who': e['who'],
         'date': e['date'],
         'kind': kind,
         'docno': no,
@@ -599,6 +606,7 @@ class _SV extends ConsumerState<StatementView> {
       'run': open.abs(),
       'side': _sideOf(open),
       'ref': '',
+      '_fixed': 'top',
     });
     name = contacts.where((o) => o.id == contact).firstOrNull?.label ?? '';
     final accId = await sv.accounting.accountId(account);
@@ -651,6 +659,17 @@ class _SV extends ConsumerState<StatementView> {
     'دائن',
     'الرصيد',
     'له/عليه',
+    'المستخدم',
+  ];
+  static const _keys = [
+    'date',
+    'doc',
+    'description',
+    'd',
+    'c',
+    'run',
+    'side',
+    'who',
   ];
 
   List<String> _cells(DRow r) {
@@ -663,6 +682,7 @@ class _SV extends ConsumerState<StatementView> {
       m(r['c']),
       m(r['run']),
       '${r['side'] ?? ''}',
+      '${r['who'] ?? ''}',
     ];
   }
 
@@ -677,18 +697,51 @@ class _SV extends ConsumerState<StatementView> {
   };
 
   TableDoc? _doc() {
+    final all = _fullDoc();
+    return all == null
+        ? null
+        : asShown(
+            all,
+            _grid.view,
+            index: (c) => _keys.indexOf(c.key),
+            cells: _cells,
+          );
+  }
+
+  TableDoc? _fullDoc() {
     if (rows.isEmpty) return null;
     String m(int v) => fmtMoney(v, cur);
     return TableDoc(
       needs: const {'contacts:view'},
       title: 'كشف حساب: $name',
+      seal: (
+        type: 'statement',
+        ref: '$contact/$account/$cur/${from.text}/${to.text}/$summary/$side',
+        number: '',
+        year: int.tryParse(to.text.split('-').first) ?? DateTime.now().year,
+        body: {
+          'party': name,
+          'cur': cur,
+          'from': from.text,
+          'to': to.text,
+          'headers': _heads.sublist(0, 7),
+          'rows': [for (final r in rows) _cells(r).sublist(0, 7)],
+          'closing': _balanceText(closing),
+        },
+      ),
+      fields: {
+        'customer.name': '$name',
+        'document.date': to.text,
+        'user.name': ref.read(sessionProvider)?.fullName ?? '',
+      },
       subtitle: [
         ref.read(centerNameProvider) ?? '',
         '${account == '1200' ? 'زبون' : 'مورد'} - العملة $cur - من ${from.text} إلى ${to.text}',
       ].where((x) => x.isNotEmpty).join(' • '),
-      headers: _heads,
+      // the user's column is last, and left out unless asked for
+      headers: _heads.sublist(0, showUser ? 8 : 7),
       numeric: const {3, 4, 5},
-      totals: _cells(_sum),
+      totals: _cells(_sum).sublist(0, showUser ? 8 : 7),
       footer: [
         'الرصيد النهائي: ${_balanceText(closing)}',
         if (owesUs != 0 && weOwe != 0)
@@ -696,7 +749,7 @@ class _SV extends ConsumerState<StatementView> {
         if (showAging && aging != null)
           'أعمار الدين حتى ${to.text}: ${[for (var i = 0; i < 5; i++) '${Aging.labels[i]}: ${m(aging!.values[i])}'].join(' | ')} | الإجمالي المستحق: ${m(aging!.total)}',
       ],
-      rows: [for (final r in rows) _cells(r)],
+      rows: [for (final r in rows) _cells(r).sublist(0, showUser ? 8 : 7)],
     );
   }
 
@@ -781,6 +834,12 @@ class _SV extends ConsumerState<StatementView> {
                   subtitle: const Text('القيد الملغى وقيد عكسه'),
                   value: showUndone,
                   onChanged: (v) => set(() => showUndone = v == true),
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('إظهار المستخدم الذي سجّل الحركة'),
+                  value: showUser,
+                  onChanged: (v) => set(() => showUser = v == true),
                 ),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
@@ -926,6 +985,7 @@ class _SV extends ConsumerState<StatementView> {
         gap(),
         Expanded(
           child: DataGrid(
+            controller: _grid,
             ruled: true,
             copyModule: 'contacts',
             rowColor: (r) => r['ref'] == '' ? C.stripe : null,
@@ -953,6 +1013,7 @@ class _SV extends ConsumerState<StatementView> {
                       r[key] == null ? '' : fmtMoney(r[key] as int, cur),
                 ),
               const Col('له/عليه', 'side', width: 70),
+              if (showUser) const Col('المستخدم', 'who', width: 130),
             ],
             footer: rows.isEmpty ? null : _sum,
             rows: rows,

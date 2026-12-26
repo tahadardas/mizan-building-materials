@@ -1,3 +1,4 @@
+import '../features/verification/verification_screen.dart';
 import '../core/accounting/templates.dart';
 import '../core/widgets/commands.dart';
 import '../core/widgets/common.dart';
@@ -19,6 +20,7 @@ import '../features/treasury/voucher_dialog.dart';
 import '../features/sales/invoice_dialog.dart';
 import '../features/employees/attendance_dialogs.dart';
 import '../features/equipment/equipment_dialogs.dart';
+import 'view_prefs.dart';
 import 'providers.dart';
 import 'secondary_window.dart';
 import '../features/accounting/accounting_screen.dart';
@@ -144,6 +146,8 @@ class Shell extends ConsumerWidget {
       once(LogicalKeyboardKey.f7): () => go(Sec.workers, 1),
       once(LogicalKeyboardKey.f8): () => go(Sec.equipment, 1),
       once(LogicalKeyboardKey.f9): () => go(Sec.treasury),
+      if (s.can('sales:view') || s.can('contacts:view'))
+        once(LogicalKeyboardKey.f10): () => showVerification(context),
     };
     // the same keys work while the keyboard is inside a window
     Windows.i.shortcuts = keys;
@@ -262,6 +266,15 @@ class Shell extends ConsumerWidget {
                           color: Colors.white,
                         ),
                       ),
+                    if (s.can('sales:view') || s.can('contacts:view'))
+                      IconButton(
+                        tooltip: 'التحقق من المستندات (F10)',
+                        onPressed: () => showVerification(context),
+                        icon: const Icon(
+                          Icons.verified_user_outlined,
+                          color: Colors.white,
+                        ),
+                      ),
                     IconButton(
                       tooltip: 'تسجيل الخروج',
                       onPressed: () async {
@@ -373,6 +386,7 @@ class Shell extends ConsumerWidget {
                   ],
                 ),
               ),
+              const ZoomBar(),
             ],
           ),
         ),

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/app/providers.dart';
 import 'package:mizan/features/equipment/equipment_dialogs.dart';
 import 'core_test.dart' hide main;
+import 'support.dart';
 
 void main() {
   testWidgets('length, width, height and price give volume and total', (
@@ -37,12 +38,7 @@ void main() {
       ),
     );
     Future<void> settle() async {
-      for (var i = 0; i < 5; i++) {
-        await tester.runAsync(
-          () => Future.delayed(const Duration(milliseconds: 80)),
-        );
-        await tester.pump(const Duration(milliseconds: 80));
-      }
+      await settleUi(tester);
     }
 
     await tester.tap(find.text('افتح'));

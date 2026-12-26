@@ -36,9 +36,20 @@ Future<TableDoc> voucherDoc(Services sv, int id) async {
             as String?;
   final debtCur = v['debt_currency'] as String?;
   final desc = (v['description'] as String?)?.trim() ?? '';
+  final tax = await sv.accounting.setting('center_tax');
   return TableDoc(
     module: 'treasury',
     needs: const {'treasury:view'},
+    fields: {
+      if (tax.isNotEmpty) 'company.tax': 'الرقم الضريبي: $tax',
+      'document.number': docNo(v),
+      'document.date': v['date'] as String,
+      'document.words': amountWords(v['amount'] as int, cur),
+      'document.notes': desc,
+      'document.total': '${m(v['amount'] as int)} $cur',
+      'customer.name': (v['party'] ?? v['emp'] ?? '') as String,
+      'user.name': sv.session?.fullName ?? '',
+    },
     title: '${typeLabel(type)} رقم ${docNo(v)}',
     subtitle: await sv.accounting.setting('center_name'),
     signatures: v['cashbox_id'] == null

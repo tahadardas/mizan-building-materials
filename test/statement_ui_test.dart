@@ -9,6 +9,7 @@ import 'package:mizan/core/widgets/common.dart' show fmtMoney;
 import 'package:mizan/features/contacts/accounts_screen.dart';
 import 'package:mizan/features/sales/invoice_dialog.dart';
 import 'core_test.dart' hide main;
+import 'support.dart';
 
 void main() {
   testWidgets('statement lists items and double-click opens the editable doc', (
@@ -72,12 +73,7 @@ void main() {
       ),
     );
     Future<void> settle() async {
-      for (var i = 0; i < 8; i++) {
-        await tester.runAsync(
-          () => Future.delayed(const Duration(milliseconds: 120)),
-        );
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await settleUi(tester);
     }
 
     await settle();

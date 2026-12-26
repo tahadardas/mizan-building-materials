@@ -31,7 +31,10 @@ void main() {
         (await d.q1("SELECT name FROM products WHERE code='PX'"))!['name'],
         'رمل قديم',
       );
-      expect((await d.q1('PRAGMA user_version'))!.values.first, 8);
+      expect(
+        (await d.q1('PRAGMA user_version'))!.values.first,
+        AppDatabase.currentVersion,
+      );
       await d.q('SELECT account FROM cost_adjustments');
       await d.q('SELECT request_key,request_hash FROM equipment_trips');
       await d.q('SELECT request_key,request_hash FROM equipment_expenses');

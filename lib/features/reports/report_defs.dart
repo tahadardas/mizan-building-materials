@@ -344,7 +344,7 @@ Future<RData> _partyBalances(
   bool recv,
 ) async {
   final rows = await sv.db.q(
-    "SELECT c.name,l.currency_code cur,SUM(l.debit_orig-l.credit_orig) b FROM journal_lines l JOIN accounts a ON a.id=l.account_id JOIN contacts c ON c.id=l.contact_id JOIN journal_entries e ON e.id=l.entry_id WHERE a.code=? AND e.date<=? AND c.name LIKE ?${_cur(p, 'l.currency_code')} GROUP BY c.id,cur HAVING b<>0 ORDER BY c.name",
+    "SELECT c.name,l.currency_code cur,SUM(l.debit_orig-l.credit_orig) b FROM journal_lines l JOIN accounts a ON a.id=l.account_id JOIN contacts c ON c.id=l.contact_id JOIN journal_entries e ON e.id=l.entry_id WHERE a.code=? AND e.date<=? AND has(c.name,?)${_cur(p, 'l.currency_code')} GROUP BY c.id,cur HAVING b<>0 ORDER BY c.name",
     [acct, p.to, _like(p)],
   );
   final sums = <String, List<int>>{};
@@ -389,14 +389,20 @@ Future<RData> _salesItems(
   final none = type == 'sale' ? 'نقدي' : 'بدون مورد';
   final docs = await _docs(sv, p, type);
   final lines = <({String date, int id, String kind, DRow v, DRow i})>[];
+  final byDoc = <int, List<DRow>>{};
+  if (docs.isNotEmpty) {
+    final ids = {for (final v in docs) v['id'] as int}.join(',');
+    for (final i in await sv.db.q(
+      'SELECT i.*, pr.name pname, u.name uname FROM invoice_items i JOIN products pr ON pr.id=i.product_id JOIN units u ON u.id=i.unit_id WHERE i.invoice_id IN ($ids)${p.productId > 0 ? ' AND i.product_id=${p.productId}' : ''} ORDER BY i.id',
+    )) {
+      byDoc.putIfAbsent(i['invoice_id'] as int, () => []).add(i);
+    }
+  }
   for (final v in docs) {
     final ret = (v['doc_type'] as String).endsWith('_return');
     // a sign opposite to the document's nature is its reversal
     final reversed = (v['sign'] as int) != (ret ? -1 : 1);
-    final its = await sv.db.q(
-      'SELECT i.*, pr.name pname, u.name uname FROM invoice_items i JOIN products pr ON pr.id=i.product_id JOIN units u ON u.id=i.unit_id WHERE i.invoice_id=?${p.productId > 0 ? ' AND i.product_id=${p.productId}' : ''} ORDER BY i.id',
-      [v['id']],
-    );
+    final its = byDoc[v['id'] as int] ?? const <DRow>[];
     for (final i in its) {
       lines.add((
         date: (reversed ? v['rev_date'] : v['date']) as String,
@@ -502,7 +508,7 @@ Future<RData> _salesItems(
 Future<RData> _openReport(Services sv, RParams p, bool recv) async {
   final accId = await sv.accounting.accountId(recv ? '1200' : '2100');
   final parties = await sv.db.q(
-    "SELECT c.id,c.name,l.currency_code cur FROM journal_lines l JOIN contacts c ON c.id=l.contact_id WHERE l.account_id=? AND c.name LIKE ?${_cur(p, 'l.currency_code')} GROUP BY c.id,l.currency_code ORDER BY c.name",
+    "SELECT c.id,c.name,l.currency_code cur FROM journal_lines l JOIN contacts c ON c.id=l.contact_id WHERE l.account_id=? AND has(c.name,?)${_cur(p, 'l.currency_code')} GROUP BY c.id,l.currency_code ORDER BY c.name",
     [accId, _like(p)],
   );
   final rows = <List<String>>[];
@@ -561,7 +567,7 @@ Future<RData> _openReport(Services sv, RParams p, bool recv) async {
 Future<RData> _agingReport(Services sv, RParams p, bool recv) async {
   final accId = await sv.accounting.accountId(recv ? '1200' : '2100');
   final parties = await sv.db.q(
-    "SELECT c.id,c.name,l.currency_code cur FROM journal_lines l JOIN contacts c ON c.id=l.contact_id WHERE l.account_id=? AND c.name LIKE ?${_cur(p, 'l.currency_code')} GROUP BY c.id,l.currency_code ORDER BY c.name",
+    "SELECT c.id,c.name,l.currency_code cur FROM journal_lines l JOIN contacts c ON c.id=l.contact_id WHERE l.account_id=? AND has(c.name,?)${_cur(p, 'l.currency_code')} GROUP BY c.id,l.currency_code ORDER BY c.name",
     [accId, _like(p)],
   );
   final rows = <List<String>>[];
@@ -695,7 +701,7 @@ final reportDefs = <RDef>[
   ),
   RDef('stock_balances', 'جرد المواد', 'تجارية ومخزنية', (sv, p) async {
     final rows = await sv.db.q(
-      "SELECT p.code,p.name,u.name unit,COALESCE(b.qty,0) q,p.min_stock mn FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 AND p.name LIKE ? ORDER BY p.code",
+      "SELECT p.code,p.name,u.name unit,COALESCE(b.qty,0) q,p.min_stock mn FROM products p JOIN units u ON u.id=p.base_unit_id LEFT JOIN stock_balances b ON b.product_id=p.id WHERE p.active=1 AND has(p.name,?) ORDER BY p.code",
       [_like(p)],
     );
     return RData(
@@ -723,7 +729,7 @@ final reportDefs = <RDef>[
   }, filters: {'q'}),
   RDef('product_moves', 'حركة مادة', 'تجارية ومخزنية', (sv, p) async {
     final rows = await sv.db.q(
-      "SELECT m.product_id pid,m.date,p.name,u.name unit,m.type,m.qty_base,m.doc_no,m.notes,m.source_type st,m.source_id sid FROM inventory_movements m JOIN products p ON p.id=m.product_id JOIN units u ON u.id=p.base_unit_id WHERE p.name LIKE ? AND m.date<=? AND NOT (m.source_type='invoice' AND m.source_id IN (SELECT id FROM invoices WHERE number<0)) ORDER BY p.name,m.product_id,m.date,m.id",
+      "SELECT m.product_id pid,m.date,p.name,u.name unit,m.type,m.qty_base,m.doc_no,m.notes,m.source_type st,m.source_id sid FROM inventory_movements m JOIN products p ON p.id=m.product_id JOIN units u ON u.id=p.base_unit_id WHERE has(p.name,?) AND m.date<=? AND NOT (m.source_type='invoice' AND m.source_id IN (SELECT id FROM invoices WHERE number<0)) ORDER BY p.name,m.product_id,m.date,m.id",
       [_like(p), p.to],
     );
     final byItem = <int, List<DRow>>{};
@@ -803,7 +809,7 @@ final reportDefs = <RDef>[
   }, filters: {'range', 'q'}),
   RDef('stock_counts', 'جرد المخزون', 'تجارية ومخزنية', (sv, p) async {
     final rows = await sv.db.q(
-      "SELECT c.date,c.fiscal_year||'-'||c.number no,pr.name,i.book_qty,i.actual_qty,i.diff_qty,i.diff_value,i.reason FROM stock_count_items i JOIN stock_counts c ON c.id=i.count_id JOIN products pr ON pr.id=i.product_id WHERE c.number>0 AND c.date BETWEEN ? AND ? AND pr.name LIKE ? ORDER BY c.date,c.id",
+      "SELECT c.date,c.fiscal_year||'-'||c.number no,pr.name,i.book_qty,i.actual_qty,i.diff_qty,i.diff_value,i.reason FROM stock_count_items i JOIN stock_counts c ON c.id=i.count_id JOIN products pr ON pr.id=i.product_id WHERE c.number>0 AND c.date BETWEEN ? AND ? AND has(pr.name,?) ORDER BY c.date,c.id",
       [p.from, p.to, _like(p)],
     );
     return RData(
@@ -845,7 +851,7 @@ final reportDefs = <RDef>[
     'تجارية ومخزنية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT pr.name,b.qty,b.value_base v FROM stock_balances b JOIN products pr ON pr.id=b.product_id WHERE b.qty<>0 AND pr.name LIKE ? ORDER BY pr.name",
+        "SELECT pr.name,b.qty,b.value_base v FROM stock_balances b JOIN products pr ON pr.id=b.product_id WHERE b.qty<>0 AND has(pr.name,?) ORDER BY pr.name",
         [_like(p)],
       );
       final base = await sv.accounting.baseCurrency();
@@ -1009,7 +1015,7 @@ Future<RData> _ledger(
   List<Object?> args,
 ) async {
   final rows = await sv.db.q(
-    "SELECT e.date,e.source_type st,e.source_id sid,e.description,a.name acc,l.currency_code cur,l.debit_orig d,l.credit_orig c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE $where AND e.date BETWEEN ? AND ? AND COALESCE(e.description,'') LIKE ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
+    "SELECT e.date,e.source_type st,e.source_id sid,e.description,a.name acc,l.currency_code cur,l.debit_orig d,l.credit_orig c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE $where AND e.date BETWEEN ? AND ? AND has(COALESCE(e.description,''),?)${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
     [...args, p.from, p.to, _like(p)],
   );
   final sums = <String, List<int>>{};
@@ -1322,7 +1328,7 @@ final reportDefs2 = <RDef>[
     'تشغيلية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT e.name,SUM(a.status='full') f,SUM(a.status='half') h,SUM(a.status='absent') x,SUM(a.overtime_hours) ot,SUM(a.late_hours+a.short_hours) sh FROM attendance a JOIN employees e ON e.id=a.employee_id WHERE a.date BETWEEN ? AND ? AND e.name LIKE ? GROUP BY e.id ORDER BY e.name",
+        "SELECT e.name,SUM(a.status='full') f,SUM(a.status='half') h,SUM(a.status='absent') x,SUM(a.overtime_hours) ot,SUM(a.late_hours+a.short_hours) sh FROM attendance a JOIN employees e ON e.id=a.employee_id WHERE a.date BETWEEN ? AND ? AND has(e.name,?) GROUP BY e.id ORDER BY e.name",
         [p.from, p.to, _like(p)],
       );
       return RData(
@@ -1366,7 +1372,7 @@ final reportDefs2 = <RDef>[
     'تشغيلية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT v.id,e.name,v.currency_code cur,v.start_date,v.end_date,sgn.sg*v.earned earned,sgn.sg*v.advance_deducted advance_deducted,sgn.sg*v.net net FROM payroll_entries v JOIN employees e ON e.id=v.employee_id ${_signed('v', 'payroll', 'end_date')} WHERE e.name LIKE ?${_cur(p, 'v.currency_code')} ORDER BY v.end_date,v.id",
+        "SELECT v.id,e.name,v.currency_code cur,v.start_date,v.end_date,sgn.sg*v.earned earned,sgn.sg*v.advance_deducted advance_deducted,sgn.sg*v.net net FROM payroll_entries v JOIN employees e ON e.id=v.employee_id ${_signed('v', 'payroll', 'end_date')} WHERE has(e.name,?)${_cur(p, 'v.currency_code')} ORDER BY v.end_date,v.id",
         [..._signedArgs(p), _like(p)],
       );
       final sums = <String, List<int>>{};
@@ -1435,7 +1441,7 @@ final reportDefs2 = <RDef>[
     'تشغيلية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT r.id,r.date,e.name en,COALESCE(c.name,'نقدي') party,r.site,sgn.sg*r.hours hours,r.notes,r.hour_rate,r.currency_code cur,sgn.sg*r.total total,sgn.sg*r.paid paid FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id ${_signed('r', 'rental', 'date')} WHERE COALESCE(c.name,'نقدي') LIKE ?${_cur(p, 'r.currency_code')} ORDER BY r.date,r.id",
+        "SELECT r.id,r.date,e.name en,COALESCE(c.name,'نقدي') party,r.site,sgn.sg*r.hours hours,r.notes,r.hour_rate,r.currency_code cur,sgn.sg*r.total total,sgn.sg*r.paid paid FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id ${_signed('r', 'rental', 'date')} WHERE has(COALESCE(c.name,'نقدي'),?)${_cur(p, 'r.currency_code')} ORDER BY r.date,r.id",
         [..._signedArgs(p), _like(p)],
       );
       return RData(
@@ -1511,7 +1517,7 @@ final reportDefs2 = <RDef>[
     'تشغيلية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT e.name,x.kind,x.currency_code cur,SUM(sgn.sg*x.amount) amt,SUM(sgn.sg*x.liters) lit FROM equipment_expenses x JOIN equipment e ON e.id=x.equipment_id ${_signed('x', 'equip_exp', 'date')} WHERE e.name LIKE ?${_cur(p, 'x.currency_code')} GROUP BY e.id,x.kind,x.currency_code ORDER BY e.name",
+        "SELECT e.name,x.kind,x.currency_code cur,SUM(sgn.sg*x.amount) amt,SUM(sgn.sg*x.liters) lit FROM equipment_expenses x JOIN equipment e ON e.id=x.equipment_id ${_signed('x', 'equip_exp', 'date')} WHERE has(e.name,?)${_cur(p, 'x.currency_code')} GROUP BY e.id,x.kind,x.currency_code ORDER BY e.name",
         [..._signedArgs(p), _like(p)],
       );
       return RData(
@@ -1571,7 +1577,7 @@ final reportDefs2 = <RDef>[
         "SELECT e.name,COALESCE(SUM(CASE WHEN a.code IN ('4300','4900','5390') THEN l.credit_base-l.debit_base END),0) rev,COALESCE(SUM(CASE WHEN a.code NOT IN ('4300','4900','5390') THEN l.debit_base-l.credit_base END),0) exp "
         "FROM journal_lines l JOIN accounts a ON a.id=l.account_id JOIN journal_entries j ON j.id=l.entry_id LEFT JOIN invoices i ON j.source_type='invoice' AND i.id=j.source_id "
         "JOIN equipment e ON e.id=COALESCE(l.equipment_id, i.freight_equipment_id) "
-        "WHERE (substr(a.code,1,4) IN ('4300','5300','5350') OR a.code IN ('4900','5390') OR (a.code='5200' AND i.doc_type='purchase')) AND j.date BETWEEN ? AND ? AND e.name LIKE ? GROUP BY e.id ORDER BY e.name",
+        "WHERE (substr(a.code,1,4) IN ('4300','5300','5350') OR a.code IN ('4900','5390') OR (a.code='5200' AND i.doc_type='purchase')) AND j.date BETWEEN ? AND ? AND has(e.name,?) GROUP BY e.id ORDER BY e.name",
         [p.from, p.to, _like(p)],
       );
       return RData(
@@ -1672,7 +1678,7 @@ Future<RData> _auditCenter(Services sv, RParams p) async {
 /// period and what is still owed to them today.
 Future<RData> _driverTrips(Services sv, RParams p) async {
   final rows = await sv.db.q(
-    "SELECT i.id,i.date,i.number,c.name sup,e.name en,d.id did,d.name dn,i.driver_trips n,i.driver_rate r,COALESCE(i.driver_currency,i.currency_code) cur,i.driver_area area FROM invoices i JOIN employees d ON d.id=i.driver_id LEFT JOIN contacts c ON c.id=i.contact_id LEFT JOIN equipment e ON e.id=i.freight_equipment_id WHERE i.status='posted' AND i.date BETWEEN ? AND ? AND d.name LIKE ? ORDER BY d.name,d.id,i.date,i.id",
+    "SELECT i.id,i.date,i.number,c.name sup,e.name en,d.id did,d.name dn,i.driver_trips n,i.driver_rate r,COALESCE(i.driver_currency,i.currency_code) cur,i.driver_area area FROM invoices i JOIN employees d ON d.id=i.driver_id LEFT JOIN contacts c ON c.id=i.contact_id LEFT JOIN equipment e ON e.id=i.freight_equipment_id WHERE i.status='posted' AND i.date BETWEEN ? AND ? AND has(d.name,?) ORDER BY d.name,d.id,i.date,i.id",
     [p.from, p.to, _like(p)],
   );
   final out = <List<String>>[];
@@ -1748,8 +1754,8 @@ Future<RData> _driverTrips(Services sv, RParams p) async {
 
 Future<RData> _trips(Services sv, RParams p, String kind) async {
   final rows = await sv.db.q(
-    "SELECT t.id,t.date,e.name en,t.quarry,pr.name pn,t.trips_count n,t.qty_actual q,t.trip_cost c,t.currency_code cur,t.driver FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products pr ON pr.id=t.product_id WHERE t.stock_state<>'cancelled' AND t.kind=? AND t.date BETWEEN ? AND ? AND (COALESCE(pr.name,'') LIKE ? OR COALESCE(t.quarry,'') LIKE ?) ORDER BY t.date,t.id",
-    [kind, p.from, p.to, _like(p), _like(p)],
+    "SELECT t.id,t.date,e.name en,t.quarry,pr.name pn,t.trips_count n,t.qty_actual q,t.trip_cost c,t.currency_code cur,t.driver FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products pr ON pr.id=t.product_id WHERE t.stock_state<>'cancelled' AND t.kind=? AND t.date BETWEEN ? AND ? AND (has(COALESCE(pr.name,''),?) OR has(COALESCE(t.quarry,''),?) OR has(COALESCE(t.driver,''),?) OR has(e.name,?))${_cur(p, 't.currency_code')} ORDER BY t.date,t.id",
+    [kind, p.from, p.to, _like(p), _like(p), _like(p), _like(p)],
   );
   return RData(
     [

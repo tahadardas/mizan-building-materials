@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:excel/excel.dart' as xl;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/core/printing/export_service.dart';
+import 'package:mizan/core/printing/print_settings.dart';
 
 TableDoc sample({int count = 3}) => TableDoc(
   module: 'sales',
@@ -77,5 +78,28 @@ void main() {
       expect(bytes.length, greaterThan(1000));
       File('${dir.path}/sample_$n.pdf').writeAsBytesSync(bytes);
     }
+  });
+
+  test('the paper chosen shapes the pages, in colour or not', () async {
+    Future<int> pages(PrintSettings p) async {
+      final bytes = await ExportService.pdf(sample(count: 60), p);
+      return RegExp(
+        r'/Type\s*/Page\b',
+      ).allMatches(String.fromCharCodes(bytes)).length;
+    }
+
+    final a4 = await pages(PrintSettings(landscape: false));
+    expect(a4, greaterThan(1));
+    expect(await pages(PrintSettings(paper: Paper.a5)), greaterThanOrEqualTo(a4));
+    expect(await pages(PrintSettings(paper: Paper.roll80)), greaterThan(0));
+    expect(await pages(PrintSettings(paper: Paper.roll58)), greaterThan(0));
+    expect(await pages(PrintSettings(grayscale: true, landscape: false)), a4);
+    final kept = PrintSettings.decode(
+      PrintSettings(paper: Paper.a5, copies: 3, printer: 'x').encode(),
+    );
+    expect([kept.paper, kept.copies, kept.printer], [Paper.a5, 3, 'x']);
+    expect(PrintSettings(pages: '2-3, 1، 9').selected(4), [0, 1, 2]);
+    expect(PrintSettings(pages: 'x').selected(4), isNull);
+    expect(printKind(sample()), 'سند قبض');
   });
 }

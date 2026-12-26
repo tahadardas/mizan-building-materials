@@ -21,6 +21,11 @@ import '../../core/widgets/fields.dart';
 import '../../core/widgets/windows.dart';
 import 'invoice_doc.dart';
 import '../../core/accounting/invoice_calc.dart';
+import '../../core/widgets/grid_model.dart' show fold, shownNumber;
+
+part 'invoice_footer.dart';
+part 'invoice_lines.dart';
+part 'invoice_transport.dart';
 
 /// New invoice form (sale / purchase / returns). Existing documents open in view mode.
 Future<bool?> showInvoiceDialog(
@@ -164,6 +169,11 @@ class InvoiceDialog extends ConsumerStatefulWidget {
 }
 
 class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
+  /// The transport section stays as the user left it.
+  static bool transportOpen = true;
+
+  void _update(VoidCallback change) => setState(change);
+
   @override
   void dispose() {
     _linesScroll.dispose();
@@ -644,6 +654,14 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     if (original != null || cur == base) return;
     if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date.text)) return;
     final r = await ref.read(servicesProvider).currency.rateOn(cur, date.text);
+    if (r == null && mounted) {
+      toast(
+        context,
+        'لا يوجد سعر صرف مسجَّل لهذا التاريخ: بقي السعر السابق، فراجعه',
+        error: true,
+      );
+      return;
+    }
     if (r != null && mounted) {
       setState(
         () => rate.text = Fx.fmt(r, Fx.rScale, trim: true).replaceAll(',', ''),
@@ -1508,440 +1526,6 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
 
   /// Always visible under the lines: what will be posted and where the party
   /// stands before and after it.
-  Widget _totalsBar() {
-    final filled = lines.where((l) => qtyOf(l.qty) > 0).toList();
-    final perUnit = <String, int>{};
-    for (final l in filled) {
-      final u = l.units.where((o) => o.id == l.unitId).firstOrNull?.label;
-      if (u != null) perUnit[u] = (perUnit[u] ?? 0) + qtyOf(l.qty);
-    }
-    Widget item(String label, String value, {bool big = false, Color? color}) =>
-        Text.rich(
-          TextSpan(
-            text: '$label: ',
-            style: const TextStyle(color: C.muted, fontSize: 13),
-            children: [
-              TextSpan(
-                // isolated so a minus sign stays on its number
-                text: '\u2068$value\u2069',
-                style: TextStyle(
-                  color: color ?? C.text,
-                  fontSize: big ? 18 : 14,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
-          ),
-        );
-    final shipping = widget.docType == 'sale' && transportMode == 'separate';
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      color: C.bg,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            spacing: 18,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              item('البنود', '${filled.length}'),
-              for (final e in perUnit.entries) item(e.key, Fx.qty(e.value)),
-              item('المجموع', fmtMoney(subtotal, cur)),
-              item('الخصم', fmtMoney(discountV, cur)),
-              if (shipping) item('النقل', fmtMoney(transportV, cur)),
-              // the carrier is paid and owed apart from the supplier
-              if (totals.freightExternal > 0) ...[
-                item('أجرة الناقل', fmtMoney(totals.freightExternal, cur)),
-                item('المدفوع للناقل', fmtMoney(totals.freightPaid, cur)),
-                item('المتبقي للناقل', fmtMoney(totals.carrierRemaining, cur)),
-              ],
-              if (totals.freightInternal > 0)
-                item('نقل داخلي', fmtMoney(totals.freightInternal, cur)),
-              if (totals.materialCost != total)
-                item(
-                  'تكلفة المواد النهائية',
-                  fmtMoney(totals.materialCost, cur),
-                ),
-              item(
-                'الإجمالي',
-                '${fmtMoney(total, cur)} $cur',
-                big: true,
-                color: C.primary,
-              ),
-              item('المدفوع', fmtMoney(paidV, cur)),
-              item(
-                'المتبقي',
-                fmtMoney(remaining, cur),
-                color: remaining > 0 ? C.danger : C.success,
-              ),
-            ],
-          ),
-          if (contactId != null) _partyLine(),
-        ],
-      ),
-    );
-  }
-
-  Widget _partyLine() {
-    final sales = widget.docType.startsWith('sale');
-    final delta = isReturn ? -remaining : remaining;
-    final r = receivable + (sales ? delta : 0);
-    final p = payable + (sales ? 0 : delta);
-    // each account keeps its own side; they are never netted silently
-    String side(int v, {required bool ours}) => v == 0
-        ? 'لا يوجد رصيد'
-        : '${fmtMoney(v.abs(), cur)} ${(v > 0) == ours ? 'لنا' : 'علينا'}';
-    return Text(
-      [
-        if (sales || receivable != 0)
-          'كزبون: السابق ${side(receivable, ours: true)}، المتوقع ${side(r, ours: true)}',
-        if (!sales || payable != 0)
-          'كمورد: السابق ${side(payable, ours: false)}، المتوقع ${side(p, ours: false)}',
-        'العملة $cur',
-      ].join('   •   '),
-      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-    );
-  }
-
-  static const _numW = 26.0,
-      _unitW = 132.0,
-      _fieldW = 110.0,
-      _stockW = 88.0,
-      _delW = 36.0;
-
-  Widget _linesTable() {
-    final stock = !isReturn;
-    Widget head(String t, double w, {String? tip}) => SizedBox(
-      width: w,
-      child: _tipped(
-        tip,
-        Text(
-          t,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.w700,
-            fontSize: 13,
-          ),
-        ),
-      ),
-    );
-    final table = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          color: C.primary,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          child: Row(
-            children: [
-              head('#', _numW),
-              const Expanded(
-                child: Text(
-                  'المادة',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
-              gap(6),
-              head('الوحدة', _unitW),
-              gap(6),
-              head('الكمية', _fieldW),
-              gap(6),
-              head('السعر', _fieldW),
-              gap(6),
-              head('الإجمالي', _fieldW),
-              if (stock) ...[
-                head('المتوفر', _stockW, tip: 'الرصيد قبل هذه الفاتورة'),
-                head('المتوقع', _stockW, tip: 'الرصيد بعد حفظ هذه الفاتورة'),
-              ],
-              const SizedBox(width: _delW),
-            ],
-          ),
-        ),
-        Expanded(
-          child: Builder(
-            builder: (context) => Theme(
-              data: Theme.of(context).copyWith(
-                inputDecorationTheme: Theme.of(context).inputDecorationTheme
-                    .copyWith(
-                      floatingLabelBehavior: FloatingLabelBehavior.never,
-                      filled: true,
-                      fillColor: C.surface,
-                    ),
-              ),
-              child: ListView(
-                controller: _linesScroll,
-                padding: const EdgeInsets.all(8),
-                children: [
-                  for (var i = 0; i < lines.length; i++) _lineRow(i),
-                  if (!isReturn)
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: TextButton.icon(
-                        onPressed: _addLine,
-                        icon: const Icon(Icons.add),
-                        label: const Text('إضافة بند (Insert)'),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(6),
-      child: ColoredBox(
-        color: C.bg,
-        child: LayoutBuilder(
-          builder: (_, box) {
-            // a narrow window scrolls sideways instead of crushing columns
-            const min = 900.0;
-            if (box.maxWidth >= min) return table;
-            return SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: SizedBox(width: min, child: table),
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  /// A title-row action: with its words when there is room, an icon with a
-  /// tooltip on a narrow window, so the title is never cut.
-  Widget _barButton(String label, IconData icon, VoidCallback? onPressed) =>
-      MediaQuery.sizeOf(context).width < 1400
-      ? IconButton(
-          tooltip: label,
-          onPressed: onPressed,
-          icon: Icon(icon, size: 20),
-        )
-      : TextButton.icon(
-          onPressed: onPressed,
-          icon: Icon(icon, size: 18),
-          label: Text(label),
-        );
-
-  Widget _status() {
-    final (label, color) = widget.correct
-        ? ('مرحّلة', C.success)
-        : ('مسودة', C.accent);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        border: Border.all(color: color),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: color,
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-  }
-
-  static Widget _tipped(String? tip, Widget child) =>
-      tip == null ? child : Tooltip(message: tip, child: child);
-
-  Widget _stockCell(int? v, {bool warn = false}) => SizedBox(
-    width: _stockW,
-    child: Padding(
-      padding: const EdgeInsets.only(top: 12),
-      child: Text(
-        v == null ? '' : bidi(Fx.qty(v)),
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: warn ? C.danger : C.muted,
-          fontWeight: warn ? FontWeight.w800 : null,
-        ),
-      ),
-    ),
-  );
-
-  Widget _lineRow(int i) {
-    final l = lines[i];
-    final pname =
-        products.where((p) => p.id == l.productId).firstOrNull?.label ?? '';
-    final note = isReturn ? null : _stockNote(l);
-    return _LineMark(
-      i,
-      key: ObjectKey(l),
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: _numW,
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text('${i + 1}'),
-                  ),
-                ),
-                Expanded(
-                  flex: 4,
-                  child: isReturn
-                      ? Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: Text(pname),
-                        )
-                      : Picker(
-                          label: 'المادة',
-                          options: products,
-                          value: l.productId,
-                          autofocus: i == 0 && lines.length == 1,
-                          focusNode: l.focus,
-                          onChanged: (o) {
-                            _onProduct(l, o);
-                            if (o == null) return;
-                            // the quantity comes next; after the picker's own
-                            // move the keyboard would land further on
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              if (mounted) l.qtyFocus.requestFocus();
-                            });
-                          },
-                        ),
-                ),
-                gap(6),
-                SizedBox(
-                  width: _unitW,
-                  child: isReturn
-                      ? Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: Text(l.units.firstOrNull?.label ?? ''),
-                        )
-                      : DD(
-                          label: 'الوحدة',
-                          options: l.units,
-                          value: l.unitId,
-                          onChanged: (v) async {
-                            l.unitId = v as int?;
-                            l.gen++;
-                            l.manualPrice = false;
-                            l.price.clear();
-                            await _refreshPrice(l);
-                            setState(() {});
-                          },
-                        ),
-                ),
-                gap(6),
-                SizedBox(
-                  width: _fieldW,
-                  child: TF(
-                    l.qty,
-                    isReturn ? 'الكمية (≤${Fx.qty(l.maxQty ?? 0)})' : 'الكمية',
-                    num: true,
-                    focusNode: l.qtyFocus,
-                    onChanged: (_) {
-                      setState(() {});
-                      _previewReturn(l);
-                    },
-                  ),
-                ),
-                gap(6),
-                SizedBox(
-                  width: _fieldW,
-                  child: TF(
-                    l.price,
-                    'السعر',
-                    error: l.productId != null && l.price.text.trim().isEmpty
-                        ? 'السعر غير محدد'
-                        : null,
-                    num: true,
-                    focusNode: l.priceFocus,
-                    readOnly: isReturn,
-                    onChanged: (_) => setState(() => l.manualPrice = true),
-                    // Enter on a complete line goes to the next line's product
-                    onSubmit: () {
-                      if (isReturn) {
-                        FocusScope.of(context).nextFocus();
-                      } else if (l.productId == null) {
-                        l.focus.requestFocus();
-                      } else if (qtyOf(l.qty) <= 0) {
-                        l.qtyFocus.requestFocus();
-                      } else if (l.price.text.trim().isEmpty) {
-                        l.priceFocus.requestFocus();
-                      } else if (i == lines.length - 1) {
-                        _addLine();
-                      } else {
-                        _focusLine(i + 1, lines[i + 1].focus);
-                      }
-                    },
-                  ),
-                ),
-                gap(6),
-                SizedBox(
-                  width: _fieldW,
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Directionality(
-                      textDirection: TextDirection.ltr,
-                      child: Text(
-                        fmtMoney(_lineTotal(l), cur),
-                        textAlign: TextAlign.end,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                ),
-                if (!isReturn) ...[
-                  _stockCell(l.productId == null ? null : l.stockBase),
-                  _stockCell(
-                    note == null ? null : _expected(l),
-                    warn: note?.$2 ?? false,
-                  ),
-                ],
-                SizedBox(
-                  width: _delW,
-                  child: isReturn
-                      ? null
-                      : ExcludeFocus(
-                          child: IconButton(
-                            tooltip: 'حذف البند (Ctrl+Delete)',
-                            onPressed: lines.length > 1
-                                ? () => _removeLine(i)
-                                : null,
-                            icon: const Icon(
-                              Icons.close,
-                              size: 18,
-                              color: C.danger,
-                            ),
-                          ),
-                        ),
-                ),
-              ],
-            ),
-            // the columns show the figures; a shortage is also spelled out
-            if (note != null && note.$2)
-              Padding(
-                padding: const EdgeInsetsDirectional.only(start: 26, top: 2),
-                child: Text(
-                  note.$1,
-                  style: const TextStyle(
-                    color: C.danger,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final titleType = typeLabel(widget.docType);
@@ -1974,6 +1558,9 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
             },
           },
           once(LogicalKeyboardKey.delete, control: true): _removeFocusedLine,
+          if (!isReturn)
+            once(LogicalKeyboardKey.keyV, control: true, shift: true):
+                _pasteLines,
         },
         child: Dialog(
           insetPadding: const EdgeInsets.all(16),
@@ -2184,185 +1771,20 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                                   onChanged: (_) => setState(() {}),
                                 ),
                               ),
-                            if (widget.docType == 'sale') ...[
-                              SizedBox(
-                                width: 190,
-                                child: DD(
-                                  label: 'النقل للزبون',
-                                  options: const [
-                                    Opt('none', 'بدون نقل'),
-                                    Opt('included', 'مشمول بالسعر'),
-                                    Opt('separate', 'أجرة منفصلة'),
-                                  ],
-                                  value: transportMode,
-                                  onChanged: (v) => setState(
-                                    () => transportMode = v as String,
-                                  ),
+                            if (widget.docType == 'sale' ||
+                                isPurchase && !isReturn) ...[
+                              TextButton.icon(
+                                onPressed: () => setState(
+                                  () => _S.transportOpen = !_S.transportOpen,
                                 ),
+                                icon: Icon(
+                                  _S.transportOpen
+                                      ? Icons.expand_less
+                                      : Icons.expand_more,
+                                ),
+                                label: Text(_transportSummary),
                               ),
-                              if (transportMode == 'separate')
-                                SizedBox(
-                                  width: 120,
-                                  child: TF(
-                                    transport,
-                                    'أجرة النقل',
-                                    num: true,
-                                    onChanged: (_) => setState(() {}),
-                                  ),
-                                ),
-                            ],
-                            if (isPurchase && !isReturn) ...[
-                              SizedBox(
-                                width: 190,
-                                child: DD(
-                                  label: 'نقل المشتريات',
-                                  options: const [
-                                    Opt('none', 'بدون'),
-                                    Opt('own', 'تريلا المركز'),
-                                    Opt('external', 'متعهد خارجي'),
-                                  ],
-                                  value: freightMode,
-                                  onChanged: (v) {
-                                    setState(() => freightMode = v as String);
-                                    _loadReceived();
-                                  },
-                                ),
-                              ),
-                              if (freightMode != 'none')
-                                SizedBox(
-                                  width: 120,
-                                  child: TF(
-                                    transport,
-                                    'أجرة النقل',
-                                    num: true,
-                                    onChanged: (_) => setState(() {}),
-                                  ),
-                                ),
-                              if (freightMode == 'own') ...[
-                                SizedBox(
-                                  width: 150,
-                                  child: DD(
-                                    label: 'الآلية',
-                                    options: equips,
-                                    value: equipId,
-                                    onChanged: (v) => _onTruck(v as int?),
-                                  ),
-                                ),
-                                OutlinedButton(
-                                  onPressed: _fillFromTrips,
-                                  child: const Text('احتساب من النقلات'),
-                                ),
-                                SizedBox(
-                                  width: 180,
-                                  child: Picker(
-                                    label: 'السائق',
-                                    options: drivers,
-                                    value: driverId,
-                                    noResults:
-                                        'غير موجود: أضفه بزر «سائق جديد»',
-                                    onChanged: (o) => _onDriver(o?.id as int?),
-                                  ),
-                                ),
-                                TextButton.icon(
-                                  onPressed: _newDriver,
-                                  icon: const Icon(Icons.person_add_alt),
-                                  label: const Text('سائق جديد'),
-                                ),
-                                if (driverId != null) ...[
-                                  SizedBox(
-                                    width: 110,
-                                    child: TF(
-                                      driverTrips,
-                                      'عدد النقلات',
-                                      num: true,
-                                      onChanged: (_) => setState(() {}),
-                                    ),
-                                  ),
-                                  if (driverByTrip ||
-                                      driverRate.text.isNotEmpty) ...[
-                                    SizedBox(
-                                      width: 170,
-                                      child: TF(
-                                        driverArea,
-                                        'المنطقة',
-                                        onChanged: _onArea,
-                                      ),
-                                    ),
-                                    SizedBox(
-                                      width: 140,
-                                      child: TF(
-                                        driverRate,
-                                        'أجرة النقلة',
-                                        num: true,
-                                        onChanged: (_) => setState(() {}),
-                                      ),
-                                    ),
-                                    SizedBox(
-                                      width: 110,
-                                      child: DD(
-                                        label: 'عملة الأجرة',
-                                        options: [
-                                          for (final c in currencies)
-                                            Opt(
-                                              c['code'] as String,
-                                              '${c['code']}',
-                                            ),
-                                        ],
-                                        value: driverCur ?? cur,
-                                        onChanged: (v) => setState(
-                                          () => driverCur = v as String,
-                                        ),
-                                      ),
-                                    ),
-                                    Text(
-                                      'للسائق: ${Fx.fmt((int.tryParse(driverTrips.text.trim()) ?? 0) * moneyOf(driverRate), Fx.mScale, trim: true)} ${driverCur ?? cur}',
-                                    ),
-                                    for (final a in areas)
-                                      ActionChip(
-                                        label: Text(
-                                          '${a['a']} · ${Fx.fmt(a['r'] as int, Fx.mScale, trim: true)} ${a['c']}',
-                                        ),
-                                        onPressed: () => _useArea(a),
-                                      ),
-                                  ] else
-                                    const Text(
-                                      'ليس أجره بالنقلة: تُعدّ نقلاته فقط',
-                                    ),
-                                ],
-                              ],
-                              if (freightMode == 'external') ...[
-                                SizedBox(
-                                  width: 180,
-                                  child: Picker(
-                                    label: 'الناقل',
-                                    options: carriers,
-                                    value: carrierId,
-                                    onChanged: (o) => carrierId = o?.id as int?,
-                                  ),
-                                ),
-                                SizedBox(
-                                  width: 120,
-                                  child: TF(
-                                    freightPaid,
-                                    'المدفوع للناقل',
-                                    num: true,
-                                  ),
-                                ),
-                              ],
-                              if (freightMode != 'none')
-                                SizedBox(
-                                  width: 150,
-                                  child: DD(
-                                    label: 'توزيع النقل',
-                                    options: const [
-                                      Opt('value', 'حسب القيمة'),
-                                      Opt('qty', 'حسب الكمية'),
-                                    ],
-                                    value: alloc,
-                                    onChanged: (v) =>
-                                        setState(() => alloc = v as String),
-                                  ),
-                                ),
+                              if (_S.transportOpen) ..._transportFields(),
                             ],
                           ],
                         ),

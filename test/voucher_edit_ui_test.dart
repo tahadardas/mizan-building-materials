@@ -9,7 +9,9 @@ import 'package:mizan/core/database/app_database.dart';
 import 'package:mizan/core/services.dart';
 import 'package:mizan/core/accounting/treasury_service.dart';
 import 'package:mizan/core/fixed.dart';
+import 'package:mizan/core/tafqeet.dart';
 import 'package:mizan/features/reports/doc_opener.dart';
+import 'support.dart';
 
 void main() {
   testWidgets('a posted voucher opens as the editable form and saves', (
@@ -82,12 +84,7 @@ void main() {
       ),
     );
     Future<void> settle() async {
-      for (var i = 0; i < 6; i++) {
-        await tester.runAsync(
-          () => Future.delayed(const Duration(milliseconds: 120)),
-        );
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await settleUi(tester);
     }
 
     await tester.tap(find.text('open'));
@@ -97,6 +94,21 @@ void main() {
       tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
       isTrue,
     );
+    // the amount is spelled out under its field
+    expect(find.text(amountWords(500 * Fx.mScale, 'USD')), findsOneWidget);
+    // copying opens a new voucher filled like this one, storing nothing
+    await tester.tap(find.text('نسخ إلى سند جديد'));
+    await settle();
+    expect(find.text('جديد'), findsOneWidget);
+    expect(find.textContaining('تعديل: '), findsNothing);
+    expect(find.text(amountWords(500 * Fx.mScale, 'USD')), findsOneWidget);
+    await tester.tap(find.text('إغلاق (Esc)'));
+    await settle();
+    // the copy is not stored yet, so leaving it asks first
+    await tester.tap(find.text('تأكيد'));
+    await settle();
+    await tester.tap(find.text('open'));
+    await settle();
     await tester.tap(find.textContaining('Ctrl+S'));
     await settle();
     await tester.runAsync(() async {

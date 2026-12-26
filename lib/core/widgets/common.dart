@@ -266,3 +266,85 @@ String bidi(String t) => t.replaceAllMapped(
 
 /// Screen-only direction marks never leave the program through the clipboard.
 String stripBidi(String t) => t.replaceAll(RegExp('[\u2066-\u2069]'), '');
+
+/// The shared "nothing to show" face: empty, filtered out, not set up or
+/// failed, each with its way out.
+class StateView extends StatelessWidget {
+  const StateView({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.detail = '',
+    this.action,
+    this.onAction,
+  });
+  final IconData icon;
+  final String title, detail;
+  final String? action;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 36, color: C.muted),
+            gap(),
+            Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+            if (detail.isNotEmpty) ...[
+              gap(6),
+              Text(
+                bidi(detail),
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: C.muted),
+              ),
+            ],
+            if (action != null) ...[
+              gap(14),
+              OutlinedButton(onPressed: onAction, child: Text(action!)),
+            ],
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// A document's state as a coloured word: cancelled and draft stand out.
+class StatusBadge extends StatelessWidget {
+  const StatusBadge(this.status, {super.key, this.size = 12});
+  final String status;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = switch (status) {
+      'cancelled' => C.danger,
+      'draft' => C.warning,
+      'posted' || 'active' || 'paid' => C.success,
+      _ => C.muted,
+    };
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: .10),
+        borderRadius: BorderRadius.circular(D.radius),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Text(
+          statusLabel(status),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: color,
+            fontSize: size,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+  }
+}

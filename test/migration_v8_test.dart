@@ -52,7 +52,7 @@ void main() {
   test('a V7 file becomes V8 and gets the new indexes', () async {
     raw('PRAGMA user_version = 7');
     await openIt();
-    expect(one('PRAGMA user_version'), 8);
+    expect(one('PRAGMA user_version'), AppDatabase.currentVersion);
     expect(
       one("SELECT COUNT(*) FROM sqlite_master WHERE name='idx_je_source'"),
       1,

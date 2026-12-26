@@ -5,7 +5,8 @@ on:
   pull_request:
   workflow_call:
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # a push and its pull request are one run, not two
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 jobs:
   analyze-test:

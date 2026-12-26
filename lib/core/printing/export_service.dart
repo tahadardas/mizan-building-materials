@@ -10,9 +10,24 @@ import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import 'print_settings.dart';
+import 'template.dart';
+
+part 'template_pdf.dart';
 
 /// What a column holds; export decides by this, never by how a cell looks.
 enum ColType { text, identifier, phone, date, number }
+
+/// What makes a document one that can be signed. [number] may be empty for the
+/// next one of its type; [body] is what the signature covers, null to read it
+/// from the books.
+typedef DocSeal = ({
+  String type,
+  String ref,
+  String number,
+  int year,
+  Map<String, Object?>? body,
+});
 
 /// Tabular document used for printing / PDF / Excel (invoices, statements, reports).
 class TableDoc {
@@ -31,7 +46,33 @@ class TableDoc {
     this.types = const {},
     this.strong = const {},
     this.signatures = const [],
+    this.fields = const {},
+    this.seal,
   });
+
+  final DocSeal? seal;
+
+  TableDoc withFields(Map<String, String> extra) => TableDoc(
+    title: title,
+    subtitle: subtitle,
+    info: info,
+    headers: headers,
+    rows: rows,
+    totals: totals,
+    footer: footer,
+    numeric: numeric,
+    landscape: landscape,
+    module: module,
+    needs: needs,
+    types: types,
+    strong: strong,
+    signatures: signatures,
+    fields: {...fields, ...extra},
+    seal: seal,
+  );
+
+  /// Named values of this document for a print template.
+  final Map<String, String> fields;
 
   /// Who signs the printed page, e.g. the receiver and the accountant.
   final List<String> signatures;
@@ -68,6 +109,14 @@ class TableDoc {
   final String? module;
   final Set<String> needs;
 }
+
+/// The kind of a document, from its title without its number or name: print
+/// choices are remembered for each.
+String printKind(TableDoc d) => d.title
+    .split(RegExp(r'[:#0-9]| - '))
+    .first
+    .replaceFirst(RegExp(r'\s*رقم\s*$'), '')
+    .trim();
 
 /// The center's name, phone and address, at the head of every file.
 typedef Letterhead = ({String name, String phone, String address});
@@ -209,13 +258,31 @@ double _weight(TableDoc d, int i) {
   return w.clamp(w <= 3 ? 3 : min, 32).toDouble();
 }
 
-Future<Uint8List> _buildPdf((Uint8List, TableDoc, Letterhead) a) async {
+Future<Uint8List> _buildPdf((Uint8List, TableDoc, Letterhead, String) a) async {
   final font = pw.Font.ttf(a.$1.buffer.asByteData());
   final d = a.$2;
   final head = a.$3;
+  final set = PrintSettings.decode(a.$4);
+  // black and white keeps each colour's lightness
+  PdfColor tone(PdfColor c) {
+    if (!set.grayscale) return c;
+    final l = .3 * c.red + .59 * c.green + .11 * c.blue;
+    return PdfColor(l, l, l);
+  }
+
+  final navy = tone(_navy),
+      muted = tone(_muted),
+      rule = tone(_line),
+      band = tone(_band),
+      strong = tone(_strong),
+      total = tone(_total);
+  final format = set.format(wide: d.landscape);
+  // narrow paper needs smaller letters
+  final mm = format.width / PdfPageFormat.mm;
+  final size = mm < 70 ? 6.0 : (mm < 100 ? 7.0 : (mm < 160 ? 8.0 : 9.0));
   final doc = pw.Document(title: d.title, author: head.name);
-  final base = pw.TextStyle(font: font, fontSize: 9);
-  final small = base.copyWith(fontSize: 8, color: _muted);
+  final base = pw.TextStyle(font: font, fontSize: size);
+  final small = base.copyWith(fontSize: size - 1, color: muted);
   final printed = _stamp();
   final n = d.headers.length;
   // RTL: first column must appear at the right => reverse physical order.
@@ -223,7 +290,10 @@ Future<Uint8List> _buildPdf((Uint8List, TableDoc, Letterhead) a) async {
 
   pw.Widget cell(String t, int col, {bool bold = false, bool header = false}) =>
       pw.Padding(
-        padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 1.8),
+        padding: pw.EdgeInsets.symmetric(
+          horizontal: size < 8 ? 2 : 6,
+          vertical: 1.8,
+        ),
         child: bold || header
             ? _boldText(
                 t,
@@ -263,8 +333,8 @@ Future<Uint8List> _buildPdf((Uint8List, TableDoc, Letterhead) a) async {
     width: double.infinity,
     padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 6),
     decoration: pw.BoxDecoration(
-      color: _band,
-      border: pw.Border.all(color: _line, width: .6),
+      color: band,
+      border: pw.Border.all(color: rule, width: .6),
       borderRadius: pw.BorderRadius.circular(3),
     ),
     child: pw.Column(children: [for (final l in lines) right(l, style)]),
@@ -282,10 +352,10 @@ Future<Uint8List> _buildPdf((Uint8List, TableDoc, Letterhead) a) async {
             children: [
               if (head.name.isNotEmpty)
                 pw.SizedBox(
-                  width: 320,
+                  width: format.availableWidth * .7,
                   child: _boldText(
                     head.name,
-                    base.copyWith(fontSize: 15, color: _navy),
+                    base.copyWith(fontSize: size + 6, color: navy),
                   ),
                 ),
               if (head.address.isNotEmpty) _pdfText(head.address, style: small),
@@ -306,16 +376,16 @@ Future<Uint8List> _buildPdf((Uint8List, TableDoc, Letterhead) a) async {
         ],
       ),
       pw.SizedBox(height: 5),
-      pw.Container(height: 1.6, color: _navy),
+      pw.Container(height: 1.6, color: navy),
       pw.SizedBox(height: 8),
     ],
   );
 
   doc.addPage(
     pw.MultiPage(
+      maxPages: 500,
       pageTheme: pw.PageTheme(
-        pageFormat: d.landscape ? PdfPageFormat.a4.landscape : PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.fromLTRB(30, 26, 30, 24),
+        pageFormat: format,
         textDirection: pw.TextDirection.rtl,
         theme: pw.ThemeData.withFont(base: font),
       ),
@@ -325,7 +395,7 @@ Future<Uint8List> _buildPdf((Uint8List, TableDoc, Letterhead) a) async {
           width: double.infinity,
           child: _boldText(
             d.title,
-            base.copyWith(fontSize: 15, color: _navy),
+            base.copyWith(fontSize: size + 6, color: navy),
             align: pw.WrapAlignment.center,
           ),
         ),
@@ -334,13 +404,13 @@ Future<Uint8List> _buildPdf((Uint8List, TableDoc, Letterhead) a) async {
         pw.SizedBox(height: 8),
         if (d.info.isNotEmpty) ...[box(d.info, base), pw.SizedBox(height: 8)],
         pw.Table(
-          border: const pw.TableBorder(
-            top: pw.BorderSide(color: _navy, width: .8),
-            bottom: pw.BorderSide(color: _navy, width: .8),
-            left: pw.BorderSide(color: _line, width: .5),
-            right: pw.BorderSide(color: _line, width: .5),
-            horizontalInside: pw.BorderSide(color: _line, width: .5),
-            verticalInside: pw.BorderSide(color: _line, width: .5),
+          border: pw.TableBorder(
+            top: pw.BorderSide(color: navy, width: .8),
+            bottom: pw.BorderSide(color: navy, width: .8),
+            left: pw.BorderSide(color: rule, width: .5),
+            right: pw.BorderSide(color: rule, width: .5),
+            horizontalInside: pw.BorderSide(color: rule, width: .5),
+            verticalInside: pw.BorderSide(color: rule, width: .5),
           ),
           // by content: a wide name column, narrow numbers; index is physical
           // (the columns are mirrored for right-to-left)
@@ -351,28 +421,49 @@ Future<Uint8List> _buildPdf((Uint8List, TableDoc, Letterhead) a) async {
           children: [
             pw.TableRow(
               repeat: true, // column titles on every page
-              decoration: const pw.BoxDecoration(color: _navy),
+              decoration: pw.BoxDecoration(color: navy),
               children: rowCells(d.headers, bold: true, header: true),
             ),
             for (var i = 0; i < d.rows.length; i++)
               pw.TableRow(
                 decoration: pw.BoxDecoration(
                   color: d.strong.contains(i)
-                      ? _strong
-                      : (i.isOdd ? _band : PdfColors.white),
+                      ? strong
+                      : (i.isOdd ? band : PdfColors.white),
                 ),
                 children: rowCells(d.rows[i], bold: d.strong.contains(i)),
               ),
             if (d.totals != null)
               pw.TableRow(
-                decoration: const pw.BoxDecoration(color: _total),
+                decoration: pw.BoxDecoration(color: total),
                 children: rowCells(d.totals!, bold: true),
               ),
           ],
         ),
         if (d.footer.isNotEmpty) ...[
           pw.SizedBox(height: 10),
-          box(d.footer, base.copyWith(fontSize: 10)),
+          box(d.footer, base.copyWith(fontSize: size + 1)),
+        ],
+        if ((d.fields['document.qr'] ?? '').isNotEmpty ||
+            (d.fields['document.code'] ?? '').isNotEmpty) ...[
+          pw.SizedBox(height: 10),
+          pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.end,
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children: [
+              _pdfText(d.fields['document.code'] ?? '', style: small),
+              if ((d.fields['document.qr'] ?? '').isNotEmpty) ...[
+                pw.SizedBox(width: 10),
+                pw.BarcodeWidget(
+                  barcode: pw.Barcode.qrCode(),
+                  data: d.fields['document.qr']!,
+                  drawText: false,
+                  width: 30 * PdfPageFormat.mm,
+                  height: 30 * PdfPageFormat.mm,
+                ),
+              ],
+            ],
+          ),
         ],
         if (d.signatures.isNotEmpty) ...[
           pw.SizedBox(height: 36),
@@ -382,7 +473,7 @@ Future<Uint8List> _buildPdf((Uint8List, TableDoc, Letterhead) a) async {
               for (final who in d.signatures)
                 pw.Column(
                   children: [
-                    pw.Container(width: 120, height: .6, color: _muted),
+                    pw.Container(width: 120, height: .6, color: muted),
                     pw.SizedBox(height: 3),
                     _pdfText(who, style: small),
                   ],
@@ -394,7 +485,7 @@ Future<Uint8List> _buildPdf((Uint8List, TableDoc, Letterhead) a) async {
       footer: (c) => pw.Column(
         children: [
           pw.SizedBox(height: 6),
-          pw.Container(height: .6, color: _line),
+          pw.Container(height: .6, color: rule),
           pw.SizedBox(height: 3),
           pw.Center(
             child: pw.Text(
@@ -670,10 +761,50 @@ Uint8List _finishSheet(
 
 class ExportService {
   /// Heavy encoding runs in a background isolate so the UI never freezes.
-  static Future<Uint8List> pdf(TableDoc d) async {
+  /// The template [d] prints with: [chosen] by id, else the default of its
+  /// kind; null prints the built-in layout. Wired by Services.
+  static Future<PrintTemplate?> Function(TableDoc d, int? chosen)? templateFor;
+
+  /// Wired by Services: signs a document and records that one was printed.
+  static Future<Map<String, String>> Function(DocSeal s)? sealer;
+  static Future<void> Function(DocSeal s)? printLog;
+
+  static Future<void> _logPrint(TableDoc d, bool sent) async {
+    if (sent && d.seal != null) await printLog?.call(d.seal!);
+  }
+
+  static Future<Uint8List> pdf(
+    TableDoc d, [
+    PrintSettings? settings,
+    PrintTemplate? unsaved,
+  ]) async {
+    // the isolate takes the settings as text
+    if (d.seal != null && sealer != null && unsaved == null) {
+      // a paper that could not be signed says so; it never claims otherwise
+      Map<String, String> signed;
+      try {
+        signed = await sealer!(d.seal!);
+      } catch (_) {
+        signed = const {'document.code': 'نسخة غير موثّقة'};
+      }
+      d = d.withFields(signed);
+    }
+    final options = (settings ?? PrintSettings()).encode();
+    final template = unsaved ?? await templateFor?.call(d, settings?.template);
     final font = await _loadFont();
     final head = await _head();
-    return Isolate.run(() => _buildPdf((font, d, head)));
+    return Isolate.run(
+      () => template == null
+          ? _buildPdf((font, d, head, options))
+          : _buildTemplate((
+              font,
+              d,
+              head,
+              options,
+              template.json,
+              template.assets,
+            )),
+    );
   }
 
   /// Wired by Services: the center's name, phone and address.
@@ -707,16 +838,83 @@ class ExportService {
   }
 
   /// False when the print dialog was cancelled or the job was refused.
-  static Future<bool> print(TableDoc d) async {
+  /// Where print choices are kept; wired by Services.
+  static Future<String> Function(String key)? loadSettings;
+  static Future<void> Function(String key, String value)? saveSettings;
+
+  static Future<PrintSettings> settingsFor(TableDoc d) async =>
+      PrintSettings.decode(
+        await loadSettings?.call('print:${printKind(d)}') ?? '',
+      );
+
+  static Future<void> remember(TableDoc d, PrintSettings s) async =>
+      saveSettings?.call('print:${printKind(d)}', s.encode());
+
+  static Future<bool> print(TableDoc d, [PrintSettings? settings]) async {
     await _auth(d, 'print');
-    final bytes = await pdf(d);
-    return Printing.layoutPdf(onLayout: (_) async => bytes, name: d.title);
+    final bytes = await pdf(d, settings ?? await settingsFor(d));
+    final sent = await Printing.layoutPdf(
+      onLayout: (_) async => bytes,
+      name: d.title,
+    );
+    await _logPrint(d, sent);
+    return sent;
   }
 
   /// Returns saved path or null if cancelled.
+  static Future<List<Printer>> printers() => Printing.listPrinters();
+
+  /// Sends [d] to [printer] as set. Printing only reads: it posts nothing.
+  static Future<bool> printDirect(
+    TableDoc d,
+    PrintSettings settings,
+    Printer printer,
+  ) async {
+    await _auth(d, 'print');
+    var bytes = await pdf(d, settings);
+    if (settings.pages.trim().isNotEmpty) {
+      bytes = await _onlyPages(bytes, settings);
+    }
+    var ok = true;
+    for (var i = 0; i < settings.copies && ok; i++) {
+      ok = await Printing.directPrintPdf(
+        printer: printer,
+        onLayout: (_) async => bytes,
+        name: d.title,
+        format: settings.format(wide: d.landscape),
+      );
+    }
+    await _logPrint(d, ok);
+    return ok;
+  }
+
+  /// The chosen pages, redrawn at printing resolution.
+  static Future<Uint8List> _onlyPages(Uint8List bytes, PrintSettings s) async {
+    final drawn = await Printing.raster(bytes, dpi: 200).toList();
+    final wanted = s.selected(drawn.length);
+    if (wanted == null || wanted.isEmpty) {
+      throw const FormatException('نطاق الصفحات غير صالح: مثل 1-3 أو 2');
+    }
+    final out = pw.Document();
+    for (final i in wanted) {
+      final page = drawn[i];
+      final image = pw.MemoryImage(await page.toPng());
+      out.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat(
+            page.width * 72 / 200,
+            page.height * 72 / 200,
+          ),
+          build: (_) => pw.Image(image),
+        ),
+      );
+    }
+    return out.save();
+  }
+
   static Future<String?> savePdf(TableDoc d, String fileName) async {
     await _auth(d, 'export');
-    final bytes = await pdf(d);
+    final bytes = await pdf(d, await settingsFor(d));
     return _save(bytes, fileName, 'pdf');
   }
 

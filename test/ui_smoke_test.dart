@@ -11,6 +11,7 @@ import 'package:mizan/core/services.dart';
 import 'package:mizan/features/sales/invoice_dialog.dart';
 import 'package:mizan/features/treasury/voucher_dialog.dart';
 import 'package:mizan/features/products/product_card.dart';
+import 'support.dart';
 
 void main() {
   /// Logical sizes of the supported screens: 1366×768 and 1920×1080 at Windows
@@ -71,23 +72,20 @@ void main() {
         ),
       );
       Future<void> settle() async {
-        for (var i = 0; i < 6; i++) {
-          await tester.runAsync(
-            () => Future.delayed(const Duration(milliseconds: 120)),
-          );
-          await tester.pump(const Duration(milliseconds: 50));
-        }
+        await settleUi(tester);
       }
 
       await settle();
       expect(tester.takeException(), isNull);
-      for (var sec = 0; sec < 11; sec++) {
+      for (var sec = 0; sec <= Sec.settings; sec++) {
         container.read(navProvider.notifier).go(sec);
         await settle();
         final ex = tester.takeException();
         expect(ex, isNull, reason: 'section $sec');
-        // cycle through tabs of this section
-        for (var tab = 1; tab < 6; tab++) {
+        // every tab the section really has, read from its own tab bar
+        final bars = tester.widgetList<TabBar>(find.byType(TabBar));
+        final tabs = bars.isEmpty ? 1 : bars.first.tabs.length;
+        for (var tab = 1; tab < tabs; tab++) {
           container.read(navProvider.notifier).go(sec, tab);
           await settle();
           final e2 = tester.takeException();

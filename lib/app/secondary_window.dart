@@ -19,6 +19,7 @@ import '../features/dashboard/monthly_chart.dart';
 import '../features/reports/reports_screen.dart';
 import 'providers.dart';
 import 'theme.dart';
+import 'view_prefs.dart';
 import 'window_title.dart';
 
 /// What the main window tells a new one: who is signed in.
@@ -119,8 +120,10 @@ class _ExtraWindowAppState extends ConsumerState<ExtraWindowApp> {
       GlobalWidgetsLocalizations.delegate,
       GlobalCupertinoLocalizations.delegate,
     ],
-    builder: (c, child) =>
-        Directionality(textDirection: TextDirection.rtl, child: child!),
+    builder: (c, child) => Directionality(
+      textDirection: TextDirection.rtl,
+      child: ZoomScope(child: child!),
+    ),
     home: _home(ref.watch(sessionProvider)),
   );
 

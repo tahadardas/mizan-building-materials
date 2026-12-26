@@ -1,4 +1,5 @@
 #include "flutter_window.h"
+#include "window_state.h"
 
 #include <desktop_multi_window/desktop_multi_window_plugin.h>
 #include <flutter/method_channel.h>
@@ -115,7 +116,9 @@ bool FlutterWindow::OnCreate() {
   DesktopMultiWindowSetWindowCreatedCallback(SetUpExtraWindow);
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+    if (!window_state::Restore(this->GetHandle())) {
+      this->Show();
+    }
   });
 
   // Flutter can complete the first frame before the "show window" callback is
@@ -139,6 +142,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
   if (message == WM_CLOSE) {
+    window_state::Save(hwnd);
     CloseExtraWindows();
   }
 

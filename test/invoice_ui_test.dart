@@ -7,6 +7,7 @@ import 'package:mizan/app/providers.dart';
 import 'package:mizan/app/theme.dart';
 import 'package:mizan/features/sales/invoice_dialog.dart';
 import 'core_test.dart' hide main;
+import 'support.dart';
 
 void main() {
   testWidgets('a sale by keyboard: stock, totals, next line, guarded close', (
@@ -46,12 +47,7 @@ void main() {
       ),
     );
     Future<void> settle() async {
-      for (var i = 0; i < 6; i++) {
-        await tester.runAsync(
-          () => Future.delayed(const Duration(milliseconds: 120)),
-        );
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await settleUi(tester);
     }
 
     Future<void> key(LogicalKeyboardKey k) async {
@@ -101,6 +97,35 @@ void main() {
     await key(LogicalKeyboardKey.escape);
     expect(find.textContaining('غير محفوظة'), findsNothing);
     expect(find.text('إغلاق (Esc)'), findsOneWidget);
+
+    // rows copied from a spreadsheet: material, quantity, price
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async => call.method == 'Clipboard.getData'
+          ? <String, dynamic>{'text': 'بحص\t3\t7\r\nمجهول\t1'}
+          : null,
+    );
+    await key(LogicalKeyboardKey.escape);
+    await tester.ensureVisible(find.text('لصق من Excel'));
+    await settle();
+    await tester.tap(find.text('لصق من Excel'));
+    await settle();
+    expect(find.textContaining('مجهول'), findsOneWidget);
+    // 2 × 15 and 3 × 7
+    expect(find.textContaining('51.00 USD'), findsWidgets);
+    final qty = find.widgetWithText(TextField, 'الكمية');
+    expect(qty, findsNWidgets(2));
+    // the arrows move between lines within a column
+    await tester.tap(qty.last);
+    await settle();
+    await key(LogicalKeyboardKey.arrowUp);
+    String focusedText() => FocusManager.instance.primaryFocus!.context!
+        .findAncestorWidgetOfExactType<TextField>()!
+        .controller!
+        .text;
+    expect(focusedText(), '2');
+    await key(LogicalKeyboardKey.arrowDown);
+    expect(focusedText(), '3');
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 10));

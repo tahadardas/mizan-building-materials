@@ -26,7 +26,7 @@ class ProfitService {
         'i.qty_base qb, i.line_total lt, i.alloc_discount ad, i.cost_value cv, i.unit_cost_base uc '
         'FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN products pr ON pr.id=i.product_id '
         "WHERE v.doc_type IN ('sale','sale_return') AND v.status IN ('posted','cancelled') AND v.number>0 AND EXISTS(SELECT 1 FROM journal_entries o WHERE o.source_type='invoice' AND o.source_id=v.id AND o.kind='orig') "
-        'AND EXISTS(SELECT 1 FROM invoice_items x JOIN products y ON y.id=x.product_id WHERE x.invoice_id=v.id AND (? IS NULL OR x.product_id=?) AND y.name LIKE ?) ';
+        'AND EXISTS(SELECT 1 FROM invoice_items x JOIN products y ON y.id=x.product_id WHERE x.invoice_id=v.id AND (? IS NULL OR x.product_id=?) AND has(y.name,?)) ';
     final acc = <int, Map<String, Object>>{};
     Map<String, Object> slot(int pid, Object name) =>
         acc.putIfAbsent(pid, () => {'name': name, 'q': 0, 'rev': 0, 'cost': 0});
@@ -97,11 +97,11 @@ class ProfitService {
     // cost adjustments (kept apart from the original item cost)
     final adj = adjusted
         ? await db.q(
-            "SELECT ca.product_id pid, pr.name name, COALESCE(SUM(ca.amount),0) a FROM cost_adjustments ca JOIN invoice_items i ON i.id=ca.invoice_item_id JOIN invoices v ON v.id=i.invoice_id JOIN products pr ON pr.id=ca.product_id WHERE ca.account='5100' AND v.doc_type='sale' AND v.status='posted' AND v.date BETWEEN ? AND ? AND ca.date<=? AND (? IS NULL OR ca.product_id=?) AND pr.name LIKE ? GROUP BY ca.product_id",
+            "SELECT ca.product_id pid, pr.name name, COALESCE(SUM(ca.amount),0) a FROM cost_adjustments ca JOIN invoice_items i ON i.id=ca.invoice_item_id JOIN invoices v ON v.id=i.invoice_id JOIN products pr ON pr.id=ca.product_id WHERE ca.account='5100' AND v.doc_type='sale' AND v.status='posted' AND v.date BETWEEN ? AND ? AND ca.date<=? AND (? IS NULL OR ca.product_id=?) AND has(pr.name,?) GROUP BY ca.product_id",
             [from, to, to, productId, productId, like],
           )
         : await db.q(
-            'SELECT ca.product_id pid, pr.name name, COALESCE(SUM(ca.amount),0) a FROM cost_adjustments ca JOIN products pr ON pr.id=ca.product_id WHERE ca.account=\'5100\' AND ca.date BETWEEN ? AND ? AND (? IS NULL OR ca.product_id=?) AND pr.name LIKE ? GROUP BY ca.product_id',
+            'SELECT ca.product_id pid, pr.name name, COALESCE(SUM(ca.amount),0) a FROM cost_adjustments ca JOIN products pr ON pr.id=ca.product_id WHERE ca.account=\'5100\' AND ca.date BETWEEN ? AND ? AND (? IS NULL OR ca.product_id=?) AND has(pr.name,?) GROUP BY ca.product_id',
             [from, to, productId, productId, like],
           );
     for (final r in adj) {

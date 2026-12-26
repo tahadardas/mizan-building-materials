@@ -79,7 +79,7 @@ class _S extends ConsumerState<MasterScreen> {
     final where = <String>[];
     final args = <Object?>[];
     if (q.text.trim().isNotEmpty) {
-      where.add('(${c.searchCols.map((s) => '$s LIKE ?').join(' OR ')})');
+      where.add('(${c.searchCols.map((s) => 'has($s,?)').join(' OR ')})');
       args.addAll(c.searchCols.map((_) => '%${q.text.trim()}%'));
     }
     if (!showInactive) where.add('active=1');

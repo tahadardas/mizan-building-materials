@@ -1,3 +1,5 @@
+import 'package:sqlite3/sqlite3.dart' show AllowedArgumentCount, Database;
+import '../widgets/grid_model.dart' show fold;
 import 'dart:convert';
 import 'dart:io';
 import 'package:drift/drift.dart';
@@ -15,7 +17,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e, {this.file});
   final File? file;
 
-  static const currentVersion = 8;
+  static const currentVersion = 9;
 
   static Future<AppDatabase> open(File f) async {
     await f.parent.create(recursive: true);
@@ -25,12 +27,37 @@ class AppDatabase extends _$AppDatabase {
         raw.execute('PRAGMA journal_mode = WAL;');
         raw.execute('PRAGMA synchronous = NORMAL;');
         raw.execute('PRAGMA busy_timeout = 5000;');
+        _functions(raw);
       },
     );
     return AppDatabase(exec, file: f);
   }
 
-  factory AppDatabase.memory() => AppDatabase(NativeDatabase.memory());
+  factory AppDatabase.memory() =>
+      AppDatabase(NativeDatabase.memory(setup: _functions));
+
+  /// SQL functions the lists search with.
+  static void _functions(Database raw) {
+    raw.createFunction(
+      functionName: 'fold',
+      argumentCount: const AllowedArgumentCount(1),
+      deterministic: true,
+      function: (args) => args[0] == null ? '' : fold('${args[0]}'),
+    );
+    // a screen's search box: has(name,'%احمد%') finds أحمد too
+    raw.createFunction(
+      functionName: 'has',
+      argumentCount: const AllowedArgumentCount(2),
+      deterministic: true,
+      function: (args) {
+        if (args[0] == null) return 0;
+        var p = '${args[1] ?? ''}';
+        if (p.startsWith('%')) p = p.substring(1);
+        if (p.endsWith('%')) p = p.substring(0, p.length - 1);
+        return fold('${args[0]}').contains(fold(p)) ? 1 : 0;
+      },
+    );
+  }
 
   /// Structural damage that makes the file unsafe for business use (empty
   /// list = sound). Checked on every start, before anything may be written.
@@ -203,8 +230,9 @@ class AppDatabase extends _$AppDatabase {
           await _migrateV7();
         }
         // V8 adds what _ensureColumns makes: wage history, the transport cost
-        // account and the indexes of the party ledgers
-        if (from < 8) {
+        // account and the indexes of the party ledgers. V9 adds the tables of
+        // print templates and of issued, signed documents; no row is changed.
+        if (from < 9) {
           await _ensureColumns();
         }
       });
@@ -328,7 +356,27 @@ class AppDatabase extends _$AppDatabase {
 
   /// Self-healing for columns added after a user's database was created
   /// (idempotent; runs on every open, never touches data).
+  /// Print templates and their pictures, and what was issued and signed. An
+  /// issued record's content never changes: a later edit is a new version.
+  Future<void> _ensurePrintTables() async {
+    for (final sql in const [
+      'CREATE TABLE IF NOT EXISTS print_templates (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, kind TEXT NOT NULL, json TEXT NOT NULL, is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(kind, name))',
+      'CREATE TABLE IF NOT EXISTS print_template_versions (id INTEGER PRIMARY KEY AUTOINCREMENT, template_id INTEGER NOT NULL REFERENCES print_templates(id) ON DELETE CASCADE, json TEXT NOT NULL, saved_at TEXT NOT NULL)',
+      'CREATE TABLE IF NOT EXISTS print_assets (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL)',
+      // the private key is sealed by Windows for this account; null for a key
+      // that is only known to verify with
+      'CREATE TABLE IF NOT EXISTS signing_keys (key_id TEXT PRIMARY KEY, issuer_id TEXT NOT NULL, public_key BLOB NOT NULL, private_sealed BLOB, created_at TEXT NOT NULL, retired_at TEXT)',
+      'CREATE TABLE IF NOT EXISTS document_issues (id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT NOT NULL UNIQUE, doc_type TEXT NOT NULL, ref TEXT NOT NULL, number TEXT NOT NULL, fiscal_year INTEGER NOT NULL, version INTEGER NOT NULL, key_id TEXT NOT NULL REFERENCES signing_keys(key_id), payload TEXT NOT NULL, hash TEXT NOT NULL, signature BLOB NOT NULL, short_code TEXT NOT NULL, issued_at TEXT NOT NULL, issued_by INTEGER, superseded_by INTEGER, cancelled_at TEXT, print_count INTEGER NOT NULL DEFAULT 0, UNIQUE(doc_type, ref, version))',
+      'CREATE INDEX IF NOT EXISTS idx_issue_code ON document_issues(short_code)',
+      "CREATE TRIGGER IF NOT EXISTS issue_content_fixed BEFORE UPDATE OF uuid, doc_type, ref, number, fiscal_year, version, key_id, payload, hash, signature, short_code, issued_at ON document_issues BEGIN SELECT RAISE(ABORT, 'issued document is immutable'); END",
+      "CREATE TRIGGER IF NOT EXISTS issue_kept BEFORE DELETE ON document_issues BEGIN SELECT RAISE(ABORT, 'issued document is immutable'); END",
+    ]) {
+      await customStatement(sql);
+    }
+  }
+
   Future<void> _ensureColumns() async {
+    await _ensurePrintTables();
     // own transport charged into stock, against the truck's expenses
     await customStatement(
       "INSERT INTO accounts(code,name,type) SELECT '5390','أجرة نقل داخلي محمّلة على المخزون','expense' WHERE EXISTS(SELECT 1 FROM accounts) AND NOT EXISTS(SELECT 1 FROM accounts WHERE code='5390')",

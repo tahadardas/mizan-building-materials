@@ -1,3 +1,5 @@
+import '../../core/tafqeet.dart';
+import '../../core/widgets/attachments_dialog.dart';
 import '../../core/widgets/commands.dart';
 import '../../core/widgets/unsaved.dart';
 import 'package:flutter/material.dart';
@@ -28,6 +30,7 @@ Future<bool?> showVoucherDialog(
   int? editId,
   String? date,
   VoucherKeep? keep,
+  Map<String, Object?>? copy,
 }) async {
   if (editId != null) {
     final sv = ProviderScope.containerOf(c).read(servicesProvider);
@@ -66,6 +69,7 @@ Future<bool?> showVoucherDialog(
       editId: editId,
       date: date,
       keep: keep,
+      copy: copy,
     ),
   );
 }
@@ -111,6 +115,7 @@ class VoucherDialog extends ConsumerStatefulWidget {
     this.editId,
     this.date,
     this.keep,
+    this.copy,
   });
   final String type;
   final int? contactId, employeeId, editId;
@@ -120,6 +125,9 @@ class VoucherDialog extends ConsumerStatefulWidget {
 
   /// Everything else it carries: all but the amounts and the statement.
   final VoucherKeep? keep;
+
+  /// A voucher to start a new one from, as a pattern holds it.
+  final Map<String, Object?>? copy;
   @override
   ConsumerState<VoucherDialog> createState() => _S();
 }
@@ -149,6 +157,9 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
   String hint = '';
   bool prepay = false;
   String docLabel = '';
+
+  /// What the chosen party owes (or is owed) before this voucher.
+  int? owed;
   List<Map<String, Object?>> templates = [];
   int stamp = 0; // rebuilds the fields after a template fills them
 
@@ -217,24 +228,39 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
     );
     if (ok != true || !mounted) return;
     await guard(context, () async {
-      await _tpl.save(name.text, {
-        'type': type,
-        'box': boxId,
-        'toBox': toBoxId,
-        'contact': contactId,
-        'employee': employeeId,
-        'expType': expType,
-        'equip': equipId,
-        'partner': partner,
-        'account': account,
-        'direction': direction,
-        'debtCur': debtCur,
-        'desc': desc.text.trim(),
-        if (withAmount) 'amount': amount.text.trim(),
-      });
+      await _tpl.save(name.text, _fields(amount: withAmount));
       final all = await _tpl.list();
       if (mounted) setState(() => templates = all);
     }, ok: 'تم حفظ النمط');
+  }
+
+  Map<String, Object?> _fields({required bool amount}) => {
+    'type': type,
+    'box': boxId,
+    'toBox': toBoxId,
+    'contact': contactId,
+    'employee': employeeId,
+    'expType': expType,
+    'equip': equipId,
+    'partner': partner,
+    'account': account,
+    'direction': direction,
+    'debtCur': debtCur,
+    'desc': desc.text.trim(),
+    if (amount) 'amount': this.amount.text.trim(),
+  };
+
+  /// A new voucher filled like this one; nothing is stored until saved.
+  Future<void> _copyToNew() async {
+    if (isDirty) {
+      toast(context, 'احفظ التعديل قبل النسخ', error: true);
+      return;
+    }
+    final fields = _fields(amount: true);
+    final nav = Navigator.of(context, rootNavigator: true);
+    final ctx = Windows.i.stable(nav.context);
+    nav.pop(false);
+    if (ctx.mounted) await showVoucherDialog(ctx, type, copy: fields);
   }
 
   Future<void> _removeTemplate(String name) async {
@@ -431,6 +457,10 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
     if (!mounted) return;
     setState(() => loading = false);
     markClean();
+    if (widget.copy != null) {
+      _useTemplate(widget.copy!);
+      await _hint();
+    }
   }
 
   String get boxCur =>
@@ -471,6 +501,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
   Future<void> _hint() async {
     final sv = ref.read(servicesProvider);
     hint = '';
+    owed = null;
     if (isDebt && contactId != null) {
       final b = await sv.accounting.partyBalance(
         type == 'receipt' ? '1200' : '2100',
@@ -478,6 +509,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
         debtCur,
       );
       hint = 'الرصيد المستحق ($debtCur): ${fmtMoney(b.abs(), debtCur)}';
+      owed = b.abs();
       // a party may be customer and supplier: show how this meets the statement
       final other = await sv.accounting.partyBalance(
         type == 'receipt' ? '2100' : '1200',
@@ -784,6 +816,26 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                                     ],
                                   ],
                                 ),
+                                // only the words are redrawn while typing
+                                ValueListenableBuilder(
+                                  valueListenable: amount,
+                                  builder: (_, _, _) => moneyOf(amount) <= 0
+                                      ? const SizedBox.shrink()
+                                      : Align(
+                                          alignment:
+                                              AlignmentDirectional.centerStart,
+                                          child: Text(
+                                            amountWords(
+                                              moneyOf(amount),
+                                              boxCur,
+                                            ),
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              color: C.muted,
+                                            ),
+                                          ),
+                                        ),
+                                ),
                                 gap(),
                                 if (type == 'receipt' || type == 'payment') ...[
                                   Picker(
@@ -978,6 +1030,25 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                                   gap(),
                                 ],
                                 TF(desc, 'البيان', lines: 2),
+                                // a saved voucher is already in the balance
+                                if (widget.editId == null && owed != null)
+                                  ValueListenableBuilder(
+                                    valueListenable: debtAmt,
+                                    builder: (_, _, _) => Align(
+                                      alignment:
+                                          AlignmentDirectional.centerStart,
+                                      child: Text(
+                                        bidi(
+                                          owed! >= moneyOf(debtAmt)
+                                              ? 'المتبقي بعد السند: ${fmtMoney(owed! - moneyOf(debtAmt), debtCur)}'
+                                              : 'يزيد عن المستحق بمقدار: ${fmtMoney(moneyOf(debtAmt) - owed!, debtCur)}',
+                                        ),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 if (hint.isNotEmpty)
                                   Padding(
                                     padding: const EdgeInsets.only(top: 8),
@@ -1008,12 +1079,29 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                               icon: Icons.check,
                               label: 'حفظ (Ctrl+S)',
                             ),
-                            if (widget.editId != null)
+                            if (widget.editId != null) ...[
                               OutlinedButton.icon(
                                 onPressed: busy ? null : _print,
                                 icon: const Icon(Icons.print),
                                 label: const Text('طباعة (Ctrl+P)'),
                               ),
+                              OutlinedButton.icon(
+                                onPressed: () => showAttachments(
+                                  context,
+                                  kind: 'voucher:$stored',
+                                  ref: docLabel,
+                                  title: 'السند $docLabel',
+                                  canChange: s.can('treasury:edit'),
+                                ),
+                                icon: const Icon(Icons.attach_file),
+                                label: const Text('المرفقات'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: busy ? null : _copyToNew,
+                                icon: const Icon(Icons.copy_all_outlined),
+                                label: const Text('نسخ إلى سند جديد'),
+                              ),
+                            ],
                             if (widget.editId == null) ...[
                               OutlinedButton.icon(
                                 onPressed: busy

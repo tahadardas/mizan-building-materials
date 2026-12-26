@@ -1,3 +1,4 @@
+import 'print_preview.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
@@ -5,7 +6,6 @@ import '../permissions/permissions.dart';
 import '../printing/export_service.dart';
 import 'busy.dart';
 import 'common.dart';
-import 'fields.dart';
 
 class ExportBar extends ConsumerWidget {
   const ExportBar({super.key, required this.doc});
@@ -40,9 +40,26 @@ class ExportBar extends ConsumerWidget {
     final canPrint = s.allows('reports:print'),
         canExport = s.allows('reports:export');
     if (!canPrint && !canExport) return const SizedBox.shrink();
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    // the buttons wrap when the window is narrow or enlarged
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
+        if (canPrint)
+          IconButton(
+            tooltip: 'معاينة وإعدادات الطباعة',
+            icon: const Icon(Icons.preview_outlined),
+            onPressed: () => _run(
+              context,
+              (d) async {
+                await showPrintPreview(context, d);
+                return null;
+              },
+              'reports:print',
+              s,
+            ),
+          ),
         if (canPrint)
           BusyButton(
             kind: BusyKind.outlined,
@@ -58,7 +75,6 @@ class ExportBar extends ConsumerWidget {
             icon: Icons.print,
             label: 'طباعة',
           ),
-        if (canPrint && canExport) gap(6),
         if (canExport)
           BusyButton(
             kind: BusyKind.outlined,
@@ -71,7 +87,6 @@ class ExportBar extends ConsumerWidget {
             icon: Icons.picture_as_pdf,
             label: 'PDF',
           ),
-        if (canExport) gap(6),
         if (canExport)
           BusyButton(
             kind: BusyKind.outlined,
