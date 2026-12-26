@@ -63,6 +63,56 @@ class Col {
   bool get numeric => type == CT.money || type == CT.qty || type == CT.int_;
 }
 
+/// The sums of the columns [total] already sums, over [rows] only. Nothing is
+/// added across currencies, and a column with an unreadable figure stays empty.
+DRow filteredTotals(List<Col> cols, DRow total, List<DRow> rows) {
+  final currency = cols
+      .where((c) => c.title == 'العملة' || c.key == 'currency_code')
+      .firstOrNull;
+  final mixed =
+      currency != null &&
+      {for (final r in rows) '${r[currency.key]}'}.length > 1;
+  final out = <String, Object?>{'_strong': true};
+  var labelled = false;
+  for (final c in cols) {
+    if ('${total[c.key] ?? ''}'.isEmpty) continue;
+    final cells = [for (final r in rows) r[c.key]];
+    if (cells.every((v) => v == null || v is int)) {
+      if (c.type != CT.money && c.type != CT.qty) continue;
+      out[c.key] = mixed && c.type == CT.money
+          ? null
+          : cells.fold<int>(0, (a, v) => a + ((v as int?) ?? 0));
+      continue;
+    }
+    var sum = 0, places = 0, any = false, bad = false;
+    for (final v in cells) {
+      final t = stripBidi('${v ?? ''}').trim();
+      if (t.isEmpty) continue;
+      final n = Fx.tryParse(t.replaceAll(',', ''), Fx.mScale);
+      if (n == null) {
+        bad = true;
+        break;
+      }
+      final dot = t.indexOf('.');
+      if (dot >= 0 && t.length - dot - 1 > places) places = t.length - dot - 1;
+      sum += n;
+      any = true;
+    }
+    // the total's own words ("الإجمالي") are not a figure to add up
+    if (bad || !any) continue;
+    out[c.key] = mixed
+        ? 'عملات مختلفة'
+        : Fx.fmt(sum, Fx.mScale, decimals: places);
+  }
+  for (final c in cols) {
+    if (!labelled && !out.containsKey(c.key)) {
+      out[c.key] = 'مجموع المصفّى';
+      labelled = true;
+    }
+  }
+  return out;
+}
+
 class MenuAct {
   const MenuAct(this.label, this.run, {this.icon, this.when, this.cmd});
 

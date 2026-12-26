@@ -199,6 +199,17 @@ class _DataGridState extends State<DataGrid> {
     ];
   }
 
+  DRow? _footer() {
+    final given = widget.footer;
+    if (given == null || !(_model.filtering && _interactive)) return given;
+    // a paged list only holds one page: no sum of it is the sum of the match
+    if (_host != null) return null;
+    return filteredTotals(widget.cols, given, [
+      for (final r in _rows)
+        if (_record(r)) r,
+    ]);
+  }
+
   /// Sorting or filtering changed.
   void _changed() {
     final was = _rows;
@@ -488,13 +499,14 @@ class _DataGridState extends State<DataGrid> {
                   itemBuilder: (_, i) => _row(i),
                 ),
         ),
-        // a total given by the screen is of everything: not of a filtered view
-        if (widget.footer != null && !(_model.filtering && _interactive))
+        // a total given by the screen is of everything: a filtered view shows
+        // its own, of the same columns
+        if (_footer() case final footer?)
           Container(
             color: C.line,
             height: 36,
             child: _strip(
-              (c) => _cell(c, widget.footer!, bold: true),
+              (c) => _cell(c, footer, bold: true),
               background: C.line,
             ),
           ),

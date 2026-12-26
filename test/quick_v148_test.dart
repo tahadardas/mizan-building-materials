@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mizan/core/accounting/product_service.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/core/accounting/treasury_service.dart';
+import 'package:mizan/core/widgets/grid.dart';
 import 'package:mizan/features/reports/report_defs.dart';
 
 import 'core_test.dart' hide main;
@@ -195,5 +196,21 @@ void main() {
     final before = await report('product_profit');
     await sv.products.savePrices([change(null, d('999999'))]);
     expect(await report('product_profit'), before);
+  });
+
+  test('07 a filtered view totals its own rows, never across currencies', () {
+    const cols = [
+      Col('البيان', 'name'),
+      Col('العملة', 'currency_code'),
+      Col('المبلغ', 'amount'),
+    ];
+    final total = <String, Object?>{'name': 'الإجمالي', 'amount': '9,999'};
+    final rows = <Map<String, Object?>>[
+      {'name': 'أ', 'currency_code': 'USD', 'amount': '1,000.50'},
+      {'name': 'ب', 'currency_code': 'USD', 'amount': '-0.25'},
+    ];
+    expect(filteredTotals(cols, total, rows)['amount'], '1,000.25');
+    rows[1]['currency_code'] = 'SYP';
+    expect(filteredTotals(cols, total, rows)['amount'], 'عملات مختلفة');
   });
 }
