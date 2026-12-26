@@ -28,6 +28,17 @@ class CurrencyService {
     return r?['rate_to_base'] as int?;
   }
 
+  /// Rate in force on [date] (latest entry dated on or before it).
+  /// Null when no rate was recorded yet for that date.
+  Future<int?> rateOn(String cur, String date) async {
+    if (cur == await acc.baseCurrency()) return Fx.rScale;
+    final r = await db.q1(
+      'SELECT rate_to_base FROM exchange_rates WHERE currency_code=? AND date<=? ORDER BY date DESC, id DESC LIMIT 1',
+      [cur, date],
+    );
+    return r?['rate_to_base'] as int?;
+  }
+
   Future<void> setRate(String cur, int rate, String date) async {
     if (rate <= 0) throw AppException('سعر الصرف يجب أن يكون موجباً');
     if (cur == await acc.baseCurrency())
@@ -43,6 +54,34 @@ class CurrencyService {
       newData: {'rate': rate, 'date': date},
     );
   }
+
+  /// Corrects a rate typed wrong. Documents already saved keep their own.
+  Future<void> updateRate(int id, int rate, String date) async {
+    if (rate <= 0) throw AppException('سعر الصرف يجب أن يكون موجباً');
+    final old = await _rateRow(id);
+    await db.upd('UPDATE exchange_rates SET rate_to_base=?,date=? WHERE id=?', [
+      rate,
+      date,
+      id,
+    ]);
+    await acc.audit(
+      'update',
+      'exchange_rates',
+      id,
+      oldData: old,
+      newData: {'rate': rate, 'date': date},
+    );
+  }
+
+  Future<void> deleteRate(int id) async {
+    final old = await _rateRow(id);
+    await db.upd('DELETE FROM exchange_rates WHERE id=?', [id]);
+    await acc.audit('delete', 'exchange_rates', id, oldData: old);
+  }
+
+  Future<Map<String, Object?>> _rateRow(int id) async =>
+      (await db.q1('SELECT * FROM exchange_rates WHERE id=?', [id])) ??
+      (throw AppException('السعر غير موجود'));
 
   /// User-facing quote "1 USD = n X". Returns stored rate (base per 1 [cur], scale 1e10).
   static int rateFromQuote(String cur, String base, int n) {

@@ -1,3 +1,4 @@
+import 'policies.dart';
 import '../database/app_database.dart';
 import '../fixed.dart';
 import '../permissions/permissions.dart';
@@ -22,12 +23,47 @@ class VoucherInput {
     this.direction = 1,
     this.description,
     this.requestKey,
+    this.prepayment = false,
+    this.partnerCode,
+    this.accountCode,
   });
+  final bool prepayment;
+
+  /// Current account of the partner who adds capital or draws; null for the
+  /// shared capital and drawings accounts.
+  final String? partnerCode;
+
+  /// For «سند على حساب»: the account of the chart the cash is received from
+  /// or paid to; null is the cashbox differences account.
+  final String? accountCode;
   final String type, date;
   final int cashboxId, amount, rate;
   final int? contactId, employeeId, expenseTypeId, equipmentId, toCashboxId;
   final int toAmount, toRate, debtAmount, direction;
   final String? debtCurrency, description, requestKey;
+
+  /// Stable digest of every business field (used with requestKey).
+  String get hash => [
+    type,
+    date,
+    cashboxId,
+    amount,
+    rate,
+    contactId,
+    employeeId,
+    expenseTypeId,
+    equipmentId,
+    toCashboxId,
+    toAmount,
+    toRate,
+    debtCurrency,
+    debtAmount,
+    direction,
+    (description ?? '').trim(),
+    prepayment,
+    ?partnerCode,
+    ?accountCode,
+  ].join('|');
 }
 
 class TreasuryService {
@@ -43,43 +79,127 @@ class TreasuryService {
     return r;
   }
 
-  /// Carrying base value of settling [amt] (orig) of a party's balance in [cur].
-  Future<int> _carry(
-    String account,
-    int contactId,
-    String cur,
-    int amt,
-    int fallbackRate, {
-    int? employeeId,
-  }) async {
-    final col = employeeId != null ? 'employee_id' : 'contact_id';
-    final r = await db.q1(
-      'SELECT COALESCE(SUM(debit_orig-credit_orig),0) o, COALESCE(SUM(debit_base-credit_base),0) b FROM journal_lines WHERE account_id=? AND $col=? AND currency_code=?',
-      [await acc.accountId(account), employeeId ?? contactId, cur],
-    );
-    final o = (r!['o'] as int).abs(), b = (r['b'] as int).abs();
-    if (o == 0) return Fx.toBase(amt, fallbackRate);
-    if (amt > o)
-      throw AppException('المبلغ يتجاوز الرصيد المستحق (${Fx.money(o)} $cur)');
-    return amt == o ? b : Fx.mulDiv(amt, b, o);
+  /// Multi-line voucher: every line becomes its own ledger voucher, all inside
+  /// ONE transaction (all saved or none).
+  Future<List<int>> createBatch(List<VoucherInput> lines) async {
+    if (lines.isEmpty) throw AppException('أضف سطراً واحداً على الأقل');
+    return db.transaction(() async {
+      final ids = <int>[];
+      for (final v in lines) {
+        ids.add(await create(v));
+      }
+      return ids;
+    });
   }
 
-  Future<int> create(VoucherInput v) async {
-    final perm =
-        {'receipt': 'treasury:add', 'payment': 'treasury:add'}[v.type] ??
-        'treasury:add';
-    session()?.require(perm);
-    if (v.type == 'capital' || v.type == 'drawing' || v.type == 'adjustment')
-      session()?.require('treasury:edit');
-    if (v.requestKey != null) {
-      final ex = await db.q1('SELECT id FROM vouchers WHERE request_key=?', [
-        v.requestKey,
-      ]);
-      if (ex != null) return ex['id'] as int;
+  /// Edit a posted voucher as itself (same number, nothing reversed left to
+  /// see), in one transaction: nothing changes if the new data is rejected.
+  /// The cash rule is checked on the end state (correcting a receipt that was
+  /// already spent stays possible).
+  Future<int> replace(int oldId, VoucherInput v) => db.transaction(() async {
+    final old = await db.q1('SELECT * FROM vouchers WHERE id=?', [oldId]);
+    if (old == null) throw AppException('السند غير موجود');
+    if (await db.q1(
+          'SELECT 1 FROM cheques WHERE voucher_id=? OR settle_voucher_id=?',
+          [oldId, oldId],
+        ) !=
+        null) {
+      throw AppException(
+        'هذا السند تابع لشيك؛ غيّره من دفتر الشيكات (ألغِه ثم سجّل الشيك من جديد)',
+      );
     }
+    final boxes = await acc.cashLows([
+      ?(old['cashbox_id'] as int?),
+      ?(old['to_cashbox_id'] as int?),
+      v.cashboxId,
+      ?v.toCashboxId,
+    ]);
+    final id = await acc.rewriting(() => acc.editInPlace(
+      table: 'vouchers',
+      source: 'voucher',
+      docType: old['voucher_type'] as String,
+      id: oldId,
+      cancelOld: () => cancel(
+        oldId,
+        'تعديل',
+        reverseDate: old['date'] as String,
+        checkCash: false,
+      ),
+      create: () => create(v),
+    ));
+    if (old['voucher_type'] == 'advance') {
+      await _advanceLeft(
+        old['employee_id'] as int,
+        old['currency_code'] as String,
+      );
+    }
+    await acc.assertCash([
+      ?(old['cashbox_id'] as int?),
+      ?(old['to_cashbox_id'] as int?),
+      v.cashboxId,
+      ?v.toCashboxId,
+    ], boxes);
+    return id;
+  });
+
+  /// Removes a voucher as if it was never recorded; it goes to the bin.
+  Future<void> delete(int id) => db.transaction(() async {
+    final v = await db.q1('SELECT * FROM vouchers WHERE id=?', [id]);
+    if (v == null) throw AppException('السند غير موجود');
+    session().need('treasury:cancel');
+    final boxes = await acc.cashLows([
+      ?(v['cashbox_id'] as int?),
+      ?(v['to_cashbox_id'] as int?),
+    ]);
+    await acc.discard(
+      table: 'vouchers',
+      source: 'voucher',
+      id: id,
+      cancelOld: () =>
+          cancel(id, 'حذف', reverseDate: v['date'] as String, checkCash: false),
+    );
+    await acc.assertCash([
+      ?(v['cashbox_id'] as int?),
+      ?(v['to_cashbox_id'] as int?),
+    ], boxes);
+  });
+
+  Future<int> create(VoucherInput v) async {
+    session().need('treasury.${v.type}');
     if (v.amount <= 0) throw AppException('المبلغ يجب أن يكون أكبر من صفر');
     return db.transaction(() async {
+      if (v.requestKey != null) {
+        final ex = await db.q1(
+          'SELECT id,request_hash FROM vouchers WHERE request_key=?',
+          [v.requestKey],
+        );
+        if (ex != null) {
+          if (ex['request_hash'] != null && ex['request_hash'] != v.hash) {
+            throw AppException('مفتاح الطلب مستخدم سابقاً ببيانات مختلفة');
+          }
+          return ex['id'] as int;
+        }
+      }
       await acc.checkPeriodOpen(v.date);
+      if (v.partnerCode != null &&
+          await db.q1(
+                "SELECT 1 FROM accounts WHERE code=? AND type='equity' AND code LIKE '33__'",
+                [v.partnerCode],
+              ) ==
+              null) {
+        throw AppException('حساب الشريك غير موجود');
+      }
+      // only accounts added to the chart by hand: the others carry parties,
+      // stock or wages that a bare voucher would leave out of step
+      if (v.accountCode != null &&
+          (v.type != 'adjustment' ||
+              await db.q1(
+                    "SELECT 1 FROM accounts WHERE code=? AND is_system=0 AND type<>'expense' AND code NOT LIKE '33%'",
+                    [v.accountCode],
+                  ) ==
+                  null)) {
+        throw AppException('هذا الحساب لا يقبل سنداً مباشراً');
+      }
       final box = await _box(v.cashboxId);
       final cur = box['currency_code'] as String;
       final base = await acc.baseCurrency();
@@ -88,12 +208,13 @@ class TreasuryService {
       final year = acc.fiscalYear(v.date);
       final no = await acc.nextNumber(v.type, year);
       final dcur = v.debtCurrency ?? cur;
-      final damt = (v.type == 'receipt' || v.type == 'payment')
+      final damt = (v.type == 'receipt' && v.contactId != null ||
+              v.type == 'payment')
           ? (dcur == cur ? v.amount : v.debtAmount)
           : 0;
       final id = await db.ins(
-        'INSERT INTO vouchers(voucher_type,number,fiscal_year,date,status,cashbox_id,currency_code,amount,rate,contact_id,employee_id,expense_type_id,equipment_id,to_cashbox_id,to_amount,to_rate,debt_currency,debt_amount,direction,description,request_key,created_by,created_at) '
-        "VALUES(?,?,?,?,'posted',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        'INSERT INTO vouchers(voucher_type,number,fiscal_year,date,status,cashbox_id,currency_code,amount,rate,contact_id,employee_id,expense_type_id,equipment_id,to_cashbox_id,to_amount,to_rate,debt_currency,debt_amount,direction,description,request_key,request_hash,created_by,created_at) '
+        "VALUES(?,?,?,?,'posted',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         [
           v.type,
           no,
@@ -115,6 +236,7 @@ class TreasuryService {
           v.direction,
           v.description,
           v.requestKey,
+          v.requestKey == null ? null : v.hash,
           acc.userId,
           DateTime.now().toIso8601String(),
         ],
@@ -137,17 +259,44 @@ class TreasuryService {
         cashboxId: v.cashboxId,
       );
       switch (v.type) {
+        case 'receipt' when v.contactId == null && v.employeeId != null:
+          // a worker hands back part of an advance, at what it cost
+          final back = await acc.carry(
+            account: '1300',
+            employeeId: v.employeeId,
+            cur: cur,
+            amt: v.amount,
+            debitNormal: true,
+            what: 'سلفة',
+            asOf: v.date,
+          );
+          lines.addAll([
+            cashDr(),
+            JLine.cr(
+              '1300',
+              v.amount,
+              currency: cur,
+              baseOverride: back,
+              employeeId: v.employeeId,
+              rate: Fx.mulDiv(back, Fx.rScale, v.amount),
+            ),
+          ]);
+          _fx(lines, cashBase - back, base);
         case 'receipt':
           if (v.contactId == null) throw AppException('حدد الزبون');
           if (damt <= 0) throw AppException('حدد مبلغ الدين المسدد');
-          final carry = await _carry(
-            '1200',
-            v.contactId!,
-            dcur,
-            damt,
-            v.rate,
-            employeeId: null,
-          );
+          final carry = v.prepayment
+              ? cashBase
+              : await acc.carry(
+                  account: '1200',
+                  contactId: v.contactId,
+                  cur: dcur,
+                  amt: damt,
+                  debitNormal: true,
+                  what: 'دين للزبون',
+                  asOf: v.date,
+                  excessBase: cashBase,
+                );
           lines.addAll([
             cashDr(),
             JLine.cr(
@@ -165,7 +314,18 @@ class TreasuryService {
         case 'payment':
           if (v.contactId == null) throw AppException('حدد المورد');
           if (damt <= 0) throw AppException('حدد مبلغ الدين المسدد');
-          final carry = await _carry('2100', v.contactId!, dcur, damt, v.rate);
+          final carry = v.prepayment
+              ? cashBase
+              : await acc.carry(
+                  account: '2100',
+                  contactId: v.contactId,
+                  cur: dcur,
+                  amt: damt,
+                  debitNormal: false,
+                  what: 'دين للمورد',
+                  asOf: v.date,
+                  excessBase: cashBase,
+                );
           lines.addAll([
             cashCr(),
             JLine.dr(
@@ -186,8 +346,10 @@ class TreasuryService {
             'SELECT category FROM expense_types WHERE id=?',
             [v.expenseTypeId],
           );
-          final code =
-              {'labor': '5200', 'equipment': '5300'}[et!['category']] ?? '5400';
+          final code = await acc.expenseAccount(
+            v.expenseTypeId!,
+            et!['category'] as String,
+          );
           lines.addAll([
             JLine.dr(
               code,
@@ -213,43 +375,107 @@ class TreasuryService {
           ]);
         case 'wage':
           if (v.employeeId == null) throw AppException('حدد العامل');
-          final due = -(await db.scalarInt(
-            'SELECT COALESCE(SUM(debit_orig-credit_orig),0) FROM journal_lines WHERE account_id=? AND employee_id=? AND currency_code=?',
-            [await acc.accountId('2200'), v.employeeId, cur],
-          ));
-          if (v.amount > due)
-            throw AppException(
-              'المبلغ أكبر من المستحق للعامل (${Fx.money(due)} $cur)',
+          // What is paid beyond everything the worker has earned is earned by
+          // this payment: a wage expense, credited and settled at once. Wages
+          // dated after the voucher are already booked, so paying them early
+          // adds no expense.
+          final capped = await acc.allows(Policy.wageCap);
+          var excess = 0;
+          if (!capped) {
+            final owed = await db.scalarInt(
+              'SELECT COALESCE(SUM(l.credit_orig-l.debit_orig),0) FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.code=? AND l.employee_id=? AND l.currency_code=?',
+              ['2200', v.employeeId, cur],
             );
+            excess = v.amount - (owed < 0 ? 0 : owed);
+            if (excess < 0) excess = 0;
+          }
+          final excessBase = Fx.mulDiv(cashBase, excess, v.amount);
+          var carry = excessBase;
+          if (v.amount > excess) {
+            try {
+              carry += await acc.carry(
+                account: '2200',
+                employeeId: v.employeeId,
+                cur: cur,
+                amt: v.amount - excess,
+                debitNormal: false,
+                what: 'أجر للعامل',
+                asOf: v.date,
+                excessBase: capped ? null : cashBase - excessBase,
+                overpay: !capped,
+              );
+            } on AppException catch (e) {
+              throw AppException(
+                '${e.message}\nدفع أكثر من الأجر المستحق ممنوع من «السياسات».',
+              );
+            }
+          }
           lines.addAll([
+            if (excess > 0) ...[
+              JLine.dr(
+                '5200',
+                excess,
+                currency: cur,
+                baseOverride: excessBase,
+                employeeId: v.employeeId,
+              ),
+              JLine.cr(
+                '2200',
+                excess,
+                currency: cur,
+                baseOverride: excessBase,
+                employeeId: v.employeeId,
+              ),
+            ],
             JLine.dr(
               '2200',
               v.amount,
               currency: cur,
-              rate: v.rate,
+              baseOverride: carry,
               employeeId: v.employeeId,
             ),
             cashCr(),
           ]);
+          _fx(lines, carry - cashBase, base);
         case 'capital':
           lines.addAll([
             cashDr(),
-            JLine.cr('3100', v.amount, currency: cur, rate: v.rate),
+            JLine.cr(
+              v.partnerCode ?? '3100',
+              v.amount,
+              currency: cur,
+              rate: v.rate,
+            ),
           ]);
         case 'drawing':
           lines.addAll([
-            JLine.dr('3200', v.amount, currency: cur, rate: v.rate),
+            JLine.dr(
+              v.partnerCode ?? '3200',
+              v.amount,
+              currency: cur,
+              rate: v.rate,
+            ),
             cashCr(),
           ]);
         case 'adjustment':
           if (v.direction >= 0) {
             lines.addAll([
               cashDr(),
-              JLine.cr('5700', v.amount, currency: cur, rate: v.rate),
+              JLine.cr(
+                v.accountCode ?? '5700',
+                v.amount,
+                currency: cur,
+                rate: v.rate,
+              ),
             ]);
           } else {
             lines.addAll([
-              JLine.dr('5700', v.amount, currency: cur, rate: v.rate),
+              JLine.dr(
+                v.accountCode ?? '5700',
+                v.amount,
+                currency: cur,
+                rate: v.rate,
+              ),
               cashCr(),
             ]);
           }
@@ -261,15 +487,30 @@ class TreasuryService {
             );
           if (v.toCashboxId == v.cashboxId)
             throw AppException('اختر صندوقاً مختلفاً');
+          // same currency: the box's book value moves as is (no gain/loss)
+          final moved = await acc.cashBookValue(
+            v.cashboxId,
+            cur,
+            v.amount,
+            v.date,
+          );
           lines.addAll([
             JLine.dr(
               '1010',
               v.amount,
               currency: cur,
               rate: v.rate,
+              baseOverride: moved,
               cashboxId: v.toCashboxId,
             ),
-            cashCr(),
+            JLine.cr(
+              '1010',
+              v.amount,
+              currency: cur,
+              rate: v.rate,
+              baseOverride: moved,
+              cashboxId: v.cashboxId,
+            ),
           ]);
         case 'exchange':
           final to = await _box(v.toCashboxId ?? -1);
@@ -277,17 +518,34 @@ class TreasuryService {
           if (tcur == cur) throw AppException('الصرافة بين عملتين مختلفتين');
           if (v.toAmount <= 0) throw AppException('حدد المبلغ المستلم');
           final inBase = Fx.toBase(v.toAmount, v.toRate);
+          final outBook = await acc.carry(
+            account: '1010',
+            cashboxId: v.cashboxId,
+            cur: cur,
+            amt: v.amount,
+            debitNormal: true,
+            what: 'رصيد الصندوق',
+            asOf: v.date,
+          );
           lines.addAll([
             JLine.dr(
               '1010',
               v.toAmount,
               currency: tcur,
               rate: v.toRate,
+              baseOverride: inBase,
               cashboxId: v.toCashboxId,
             ),
-            cashCr(),
+            JLine.cr(
+              '1010',
+              v.amount,
+              currency: cur,
+              baseOverride: outBook,
+              cashboxId: v.cashboxId,
+            ),
           ]);
-          _fx(lines, cashBase - inBase, base);
+          // Book value of the outgoing foreign cash vs value received.
+          _fx(lines, inBase - outBook, base);
         default:
           throw AppException('نوع سند غير معروف');
       }
@@ -343,22 +601,76 @@ class TreasuryService {
         'exchange': 'صرافة',
         'capital': 'إضافة رأس مال',
         'drawing': 'مسحوبات',
-        'adjustment': 'تسوية صندوق',
+        'adjustment': 'سند على حساب',
       }[t] ??
       t;
 
-  Future<void> cancel(int id, String reason) async {
-    session()?.require('treasury:cancel');
+  Future<int> _advanceBalance(int employee, String cur) async => db.scalarInt(
+    "SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.code='1300' AND l.employee_id=? AND l.currency_code=?",
+    [employee, cur],
+  );
+
+  Future<void> _advanceLeft(int employee, String cur) async {
+    if (await _advanceBalance(employee, cur) < 0) {
+      throw AppException(
+        'لا يمكن إلغاء السلفة: خُصمت من الأجور أو استُردت. ألغِ ذلك أولاً.',
+      );
+    }
+  }
+
+  Future<void> cancel(
+    int id,
+    String reason, {
+    String? reverseDate,
+    bool viaClosing = false,
+    bool viaCheque = false,
+    bool checkCash = true,
+  }) async {
+    session().need('treasury:cancel');
     await db.transaction(() async {
       final v = await db.q1('SELECT * FROM vouchers WHERE id=?', [id]);
       if (v == null) throw AppException('السند غير موجود');
       if (v['status'] == 'cancelled') throw AppException('السند ملغى مسبقاً');
+      if (!viaClosing &&
+          await db.scalarInt(
+                "SELECT COUNT(*) FROM cash_closings WHERE adjustment_voucher_id=? AND status='active'",
+                [id],
+              ) >
+              0) {
+        throw AppException(
+          'هذا السند مرتبط بإغلاق صندوق فعّال؛ ألغِ الإغلاق من شاشة الصندوق',
+        );
+      }
+      final cheque = viaCheque
+          ? null
+          : await db.q1(
+              'SELECT * FROM cheques WHERE voucher_id=? OR settle_voucher_id=?',
+              [id, id],
+            );
+      if (cheque != null) {
+        if (cheque['settle_voucher_id'] == id) {
+          // taking back the collection or payment: it is waiting again
+          await db.upd(
+            "UPDATE cheques SET status='pending', settle_voucher_id=NULL WHERE id=?",
+            [cheque['id']],
+          );
+        } else if (cheque['status'] != 'pending') {
+          throw AppException(
+            'هذا السند لشيك تم تحصيله أو صرفه؛ ألغِ سند التحصيل أولاً',
+          );
+        }
+      }
       await acc.reverse(
         'voucher',
         id,
-        DateTime.now().toIso8601String().substring(0, 10),
+        reverseDate ?? await acc.reversalDate('voucher', id),
         'إلغاء ${_label(v['voucher_type'] as String)} ${v['fiscal_year']}-${v['number']}',
+        checkCash: checkCash,
       );
+      // an advance already taken out of wages cannot be taken back
+      if (v['voucher_type'] == 'advance' && !acc.isRewriting) {
+        await _advanceLeft(v['employee_id'] as int, v['currency_code'] as String);
+      }
       await db.upd(
         "UPDATE vouchers SET status='cancelled', cancelled_at=? WHERE id=?",
         [DateTime.now().toIso8601String(), id],
@@ -367,29 +679,54 @@ class TreasuryService {
     });
   }
 
-  /// Daily cashbox closing: compares book vs actual; posts adjustment for any difference.
+  /// Cashbox closing as of [date]: compares the book balance up to the END of
+  /// that date with the counted cash; any difference becomes a linked
+  /// adjustment voucher (with a mandatory reason). A closed date can only be
+  /// re-closed after [cancelClosing].
   Future<int> closeCashbox(
     String date,
     int cashboxId,
     int actual, {
     String? notes,
+    String? reason,
   }) async {
-    session()?.require('treasury:add');
+    session().need('treasury.close');
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
+      throw AppException('تاريخ غير صالح');
+    }
+    if (actual < 0) throw AppException('الرصيد الفعلي لا يمكن أن يكون سالباً');
     return db.transaction(() async {
-      final book = await acc.cashboxBalance(cashboxId);
+      await acc.checkPeriodOpen(date);
+      final box = await _box(cashboxId);
+      final old = await db.q1(
+        'SELECT * FROM cash_closings WHERE date=? AND cashbox_id=?',
+        [date, cashboxId],
+      );
+      if (old != null && old['status'] == 'active') {
+        throw AppException(
+          'تم إغلاق هذا الصندوق بتاريخ $date مسبقاً. ألغِ الإغلاق السابق أولاً ثم أعد الإغلاق.',
+        );
+      }
+      final book = await acc.cashboxBalance(cashboxId, asOf: date);
       final diff = actual - book;
+      if (diff != 0 && (reason == null || reason.trim().isEmpty)) {
+        throw AppException('اكتب سبب الفرق بين الرصيد الدفتري والفعلي');
+      }
+      int? vid;
       if (diff != 0) {
-        final box = await _box(cashboxId);
         final base = await acc.baseCurrency();
-        final rate = box['currency_code'] == base
+        final cur = box['currency_code'] as String;
+        final rate = cur == base
             ? Fx.rScale
             : (await db.q1(
-                    'SELECT rate_to_base FROM exchange_rates WHERE currency_code=? ORDER BY date DESC,id DESC LIMIT 1',
-                    [box['currency_code']],
+                    'SELECT rate_to_base FROM exchange_rates WHERE currency_code=? AND date<=? ORDER BY date DESC,id DESC LIMIT 1',
+                    [cur, date],
                   ))?['rate_to_base']
                   as int?;
-        if (rate == null) throw AppException('أدخل سعر الصرف أولاً');
-        await create(
+        if (rate == null)
+          throw AppException('أدخل سعر صرف $cur بتاريخ $date أولاً');
+        acc.closingWork = true;
+        vid = await create(
           VoucherInput(
             type: 'adjustment',
             date: date,
@@ -397,28 +734,141 @@ class TreasuryService {
             amount: diff.abs(),
             rate: rate,
             direction: diff > 0 ? 1 : -1,
-            description: 'تسوية إغلاق الصندوق',
+            description: 'تسوية إغلاق الصندوق: ${reason!.trim()}',
           ),
+        ).whenComplete(() => acc.closingWork = false);
+      }
+      final now = DateTime.now().toIso8601String();
+      int id;
+      if (old != null) {
+        id = old['id'] as int;
+        await db.upd(
+          "UPDATE cash_closings SET book_balance=?,actual_balance=?,diff=?,notes=?,reason=?,adjustment_voucher_id=?,status='active',user_id=?,ts=? WHERE id=?",
+          [book, actual, diff, notes, reason, vid, acc.userId, now, id],
+        );
+      } else {
+        id = await db.ins(
+          'INSERT INTO cash_closings(date,cashbox_id,book_balance,actual_balance,diff,notes,reason,adjustment_voucher_id,user_id,ts) VALUES(?,?,?,?,?,?,?,?,?,?)',
+          [
+            date,
+            cashboxId,
+            book,
+            actual,
+            diff,
+            notes,
+            reason,
+            vid,
+            acc.userId,
+            now,
+          ],
         );
       }
-      final id = await db.ins(
-        'INSERT INTO cash_closings(date,cashbox_id,book_balance,actual_balance,diff,notes,user_id,ts) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(date,cashbox_id) DO UPDATE SET book_balance=excluded.book_balance, actual_balance=excluded.actual_balance, diff=excluded.diff, notes=excluded.notes, ts=excluded.ts',
-        [
-          date,
-          cashboxId,
-          book,
-          actual,
-          diff,
-          notes,
-          acc.userId,
-          DateTime.now().toIso8601String(),
-        ],
+      await acc.audit(
+        'close',
+        'cash_closing',
+        id,
+        newData: {'date': date, 'diff': diff},
       );
       return id;
     });
   }
 
+  /// Cancels a closing and its adjustment voucher so the date can be closed again.
+  Future<void> cancelClosing(int closingId, String reason) async {
+    session().need('treasury.close');
+    if (reason.trim().isEmpty) throw AppException('اكتب سبب إلغاء الإغلاق');
+    await db.transaction(() async {
+      final c = await db.q1('SELECT * FROM cash_closings WHERE id=?', [
+        closingId,
+      ]);
+      if (c == null || c['status'] != 'active')
+        throw AppException('الإغلاق غير فعال');
+      final vid = c['adjustment_voucher_id'] as int?;
+      final cdate = c['date'] as String;
+      // The reversal is dated at the closing date so a re-closing of that date
+      // does not count the adjustment twice; a closed period is never edited.
+      try {
+        await acc.checkPeriodOpen(cdate);
+      } on AppException {
+        throw AppException(
+          'فترة الإغلاق $cdate مغلقة محاسبياً؛ لا يمكن إلغاء الإغلاق. أنشئ مستند تصحيح بتاريخ في فترة مفتوحة.',
+        );
+      }
+      if (vid != null) {
+        acc.closingWork = true;
+        await cancel(
+          vid,
+          'إلغاء إغلاق صندوق: $reason',
+          reverseDate: cdate,
+          viaClosing: true,
+        ).whenComplete(() => acc.closingWork = false);
+      }
+      await db.upd("UPDATE cash_closings SET status='cancelled' WHERE id=?", [
+        closingId,
+      ]);
+      await acc.audit(
+        'cancel',
+        'cash_closing',
+        closingId,
+        newData: {'reason': reason},
+      );
+    });
+  }
+
   // ---- opening balances ----
+  /// Takes back the opening balance of a cash box ('opening_cash') or a party
+  /// ('opening_contact'), so it can be entered again.
+  Future<void> removeOpening(String source, int id) async {
+    session().need(
+      source == 'opening_cash' ? 'treasury:cancel' : 'contacts:edit',
+    );
+    await db.transaction(() async {
+      final old = await db.q(
+        'SELECT date FROM journal_entries WHERE source_type=? AND source_id=?',
+        [source, id],
+      );
+      if (old.isEmpty) throw AppException('لا رصيد افتتاحي مسجل');
+      for (final e in old) {
+        await acc.checkPeriodOpen(e['date'] as String);
+      }
+      await db.upd(
+        'DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type=? AND source_id=?)',
+        [source, id],
+      );
+      await db.upd(
+        'DELETE FROM journal_entries WHERE source_type=? AND source_id=?',
+        [source, id],
+      );
+      if (source == 'opening_cash') {
+        await db.upd('UPDATE cashboxes SET opening_balance=0 WHERE id=?', [id]);
+      } else {
+        await db.upd('DELETE FROM contact_openings WHERE contact_id=?', [id]);
+      }
+      await acc.audit('delete', source, id);
+    });
+  }
+
+  /// Sets a cash box's opening balance, replacing the one it has; 0 removes it.
+  Future<void> setCashOpening(
+    int cashboxId,
+    int amount,
+    int rate,
+    String date,
+  ) async {
+    session().need('treasury:cancel');
+    await db.transaction(() async {
+      final boxes = await acc.cashLows([cashboxId]);
+      final has = await db.scalarInt(
+        "SELECT COUNT(*) FROM journal_entries WHERE source_type='opening_cash' AND source_id=?",
+        [cashboxId],
+      );
+      if (has > 0) await removeOpening('opening_cash', cashboxId);
+      await openCashbox(cashboxId, amount, rate, date);
+      // money already spent from the box must still be covered
+      await acc.assertCash([cashboxId], boxes);
+    });
+  }
+
   Future<void> openCashbox(
     int cashboxId,
     int amount,
@@ -427,6 +877,7 @@ class TreasuryService {
   ) async {
     if (amount <= 0) return;
     await db.transaction(() async {
+      await acc.checkPeriodOpen(date);
       final box = await _box(cashboxId);
       await db.upd('UPDATE cashboxes SET opening_balance=? WHERE id=?', [
         amount,
@@ -464,6 +915,14 @@ class TreasuryService {
     String date,
   ) async {
     await db.transaction(() async {
+      await acc.checkPeriodOpen(date);
+      if (await db.q1(
+            "SELECT 1 FROM journal_entries WHERE source_type='opening_contact' AND source_id=?",
+            [contactId],
+          ) !=
+          null) {
+        throw AppException('للطرف رصيد افتتاحي مسجل؛ احذفه أولاً ثم أدخله');
+      }
       final lines = <JLine>[];
       for (final e in bal.entries) {
         await db.ins(

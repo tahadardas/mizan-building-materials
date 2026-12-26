@@ -1,3 +1,5 @@
+import '../reports/delete_doc.dart';
+import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
@@ -7,6 +9,7 @@ import '../../core/accounting/payroll_service.dart';
 import '../../core/fixed.dart';
 import '../../core/printing/export_service.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/busy.dart';
 import '../../core/widgets/export_bar.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
@@ -40,29 +43,42 @@ const _cfg = MasterConfig(
     Col('الاسم', 'name', flex: 2),
     Col('الوظيفة', 'job_title'),
     Col('الهاتف', 'phone'),
-    Col('النظام', 'pay_system', fmt: _sys),
+    Col('النظام', 'pay_mode', fmt: _sys),
     Col('الأجر', 'wage', type: CT.money, curKey: 'currency_code'),
+    Col('أجرة النقلة', 'trip_rate', type: CT.money, curKey: 'currency_code'),
     Col('العملة', 'currency_code'),
   ],
   fields: [
-    FieldSpec('code', 'الرمز', required: true),
+    FieldSpec('code', 'الرمز (تلقائي إن تُرك فارغاً)'),
     FieldSpec('name', 'الاسم', required: true),
     FieldSpec('phone', 'الهاتف'),
     FieldSpec('job_title', 'الوظيفة'),
     FieldSpec('hire_date', 'تاريخ المباشرة', type: FT.date),
     FieldSpec(
-      'pay_system',
+      'pay_mode',
       'نظام الأجر',
       type: FT.select,
-      options: [Opt('daily', 'يومي'), Opt('weekly', 'أسبوعي')],
+      options: [
+        Opt('daily', 'يومي'),
+        Opt('weekly', 'أسبوعي'),
+        Opt('monthly', 'راتب شهري ثابت'),
+        Opt('trip', 'بالنقلة (سائق تريلا)'),
+      ],
       required: true,
       def: 'daily',
     ),
     FieldSpec(
       'wage',
-      'قيمة الأجر (يومي/أسبوعي)',
+      'قيمة الأجر (يومي/أسبوعي/شهري)',
       type: FT.money,
       required: true,
+      def: 0,
+    ),
+    FieldSpec(
+      'trip_rate',
+      'أجرة النقلة (لمن أجره بالنقلة)',
+      type: FT.money,
+      def: 0,
     ),
     FieldSpec(
       'currency_code',
@@ -78,12 +94,22 @@ const _cfg = MasterConfig(
       type: FT.int_,
       def: 6,
     ),
+    FieldSpec(
+      'off_days',
+      'أيام العطلة (1=الاثنين … 5=الجمعة … 7=الأحد، مفصولة بفاصلة)',
+      def: '5',
+    ),
     FieldSpec('hours_per_day', 'ساعات العمل اليومية', type: FT.qty, def: 80000),
     FieldSpec('notes', 'ملاحظات', type: FT.multiline),
   ],
 );
 
-String _sys(DRow r) => r['pay_system'] == 'weekly' ? 'أسبوعي' : 'يومي';
+String _sys(DRow r) => switch (r['pay_mode'] ?? r['pay_system']) {
+  'weekly' => 'أسبوعي',
+  'monthly' => 'شهري ثابت',
+  'trip' => 'بالنقلة',
+  _ => 'يومي',
+};
 
 class _Payroll extends ConsumerStatefulWidget {
   const _Payroll();
@@ -101,8 +127,31 @@ class _PS extends ConsumerState<_Payroll> {
       adv = TextEditingController();
   PayrollCalc? calc;
   DRow? e;
-  late Future<List<DRow>> list;
+  int listStamp = 0;
   bool busy = false;
+  DRow? editing; // the posted sheet being changed
+
+  Future<void> _edit(DRow r) async {
+    String money(Object? v) =>
+        Fx.fmt((v as int?) ?? 0, Fx.mScale, trim: true).replaceAll(',', '');
+    emp = r['employee_id'] as int;
+    from.text = r['start_date'] as String;
+    to.text = r['end_date'] as String;
+    bonus.text = money(r['bonus']);
+    other.text = money(r['other_deduction']);
+    editing = r;
+    await _calc();
+    // what it took from the advances then, not what is left of them now
+    adv.text = money(r['advance_deducted']);
+    if (mounted) setState(() {});
+  }
+
+  void _stopEditing() => setState(() {
+    editing = null;
+    calc = null;
+    bonus.clear();
+    other.clear();
+  });
 
   @override
   void initState() {
@@ -112,25 +161,20 @@ class _PS extends ConsumerState<_Payroll> {
     ref
         .read(servicesProvider)
         .db
-        .q('SELECT id,name FROM employees WHERE active=1 ORDER BY name')
+        .q("SELECT id,name FROM employees e WHERE active=1 OR EXISTS(SELECT 1 FROM attendance a WHERE a.employee_id=e.id AND a.date>COALESCE((SELECT MAX(p.end_date) FROM payroll_entries p WHERE p.employee_id=e.id AND p.status<>'cancelled'),'')) ORDER BY name")
         .then((r) {
           if (mounted)
             setState(
               () => emps = r.map((x) => Opt(x['id']!, '${x['name']}')).toList(),
             );
         });
-    list = _list();
   }
 
-  Future<List<DRow>> _list() => ref
-      .read(servicesProvider)
-      .db
-      .q(
-        "SELECT p.*, e.name FROM payroll_entries p JOIN employees e ON e.id=p.employee_id ORDER BY p.id DESC LIMIT 300",
-      );
-
   Future<void> _calc() async {
-    if (emp == null) return;
+    if (emp == null) {
+      toast(context, 'اختر العامل أولاً', error: true);
+      return;
+    }
     final sv = ref.read(servicesProvider);
     await guard(context, () async {
       e = await sv.db.q1('SELECT * FROM employees WHERE id=?', [emp]);
@@ -157,22 +201,38 @@ class _PS extends ConsumerState<_Payroll> {
       final r = await sv.currency.latestRate(cur);
       if (r == null)
         throw AppException('أدخل سعر الصرف للعملة $cur من الإعدادات');
-      await sv.payroll.post(
-        emp!,
-        from.text,
-        to.text,
-        bonus: moneyOf(bonus),
-        otherDeduction: moneyOf(other),
-        advanceDeduct: moneyOf(adv),
-        rate: r,
-      );
-    }, ok: 'تم احتساب الأجور وترحيلها');
+      final old = editing;
+      if (old != null) {
+        await sv.payroll.replace(
+          old['id'] as int,
+          emp!,
+          from.text,
+          to.text,
+          bonus: moneyOf(bonus),
+          otherDeduction: moneyOf(other),
+          advanceDeduct: moneyOf(adv),
+          // the sheet keeps the rate it was posted at
+          rate: old['rate'] as int,
+        );
+      } else {
+        await sv.payroll.post(
+          emp!,
+          from.text,
+          to.text,
+          bonus: moneyOf(bonus),
+          otherDeduction: moneyOf(other),
+          advanceDeduct: moneyOf(adv),
+          rate: r,
+        );
+      }
+    }, ok: editing != null ? 'تم تعديل الكشف' : 'تم احتساب الأجور وترحيلها');
     if (!mounted) return;
     setState(() {
       busy = false;
       if (ok) {
         calc = null;
-        list = _list();
+        editing = null;
+        listStamp++;
       }
     });
     if (ok) ref.read(tickProvider.notifier).bump();
@@ -215,12 +275,15 @@ class _PS extends ConsumerState<_Payroll> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text(
-                      'احتساب أجور فترة',
+                    if (editing != null) ...[const EditBanner(), gap(8)],
+                    Text(
+                      editing == null
+                          ? 'احتساب أجور فترة'
+                          : 'تعديل كشف الأجور ${docNo(editing!)}',
                       style: TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 16,
-                        color: C.primary,
+                        color: editing == null ? C.primary : C.danger,
                       ),
                     ),
                     gap(),
@@ -308,14 +371,25 @@ class _PS extends ConsumerState<_Payroll> {
                         color: C.success,
                       ),
                       gap(),
-                      if (s.can('payroll:add'))
-                        FilledButton(
+                      if (s.can('payroll.post'))
+                        BusyButton(
+                          busy: busy,
                           onPressed: busy ? null : _post,
-                          child: const Text('ترحيل كشف الأجور'),
+                          label: editing == null
+                              ? 'ترحيل كشف الأجور'
+                              : 'حفظ تعديل الكشف',
                         ),
                     ],
+                    if (editing != null) ...[
+                      gap(),
+                      OutlinedButton(
+                        onPressed: _stopEditing,
+                        child: const Text('إلغاء التعديل'),
+                      ),
+                    ],
                     gap(),
-                    if (emp != null && s.can('treasury:add'))
+                    if (emp != null &&
+                        (s.can('treasury.wage') || s.can('treasury.advance')))
                       Row(
                         children: [
                           Expanded(
@@ -339,6 +413,17 @@ class _PS extends ConsumerState<_Payroll> {
                               child: const Text('سلفة'),
                             ),
                           ),
+                          gap(),
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () => showVoucherDialog(
+                                context,
+                                'advance_return',
+                                employeeId: emp,
+                              ),
+                              child: const Text('استرداد سلفة'),
+                            ),
+                          ),
                         ],
                       ),
                   ],
@@ -349,9 +434,14 @@ class _PS extends ConsumerState<_Payroll> {
         ),
         gap(12),
         Expanded(
-          child: AsyncBox<List<DRow>>(
-            future: list,
+          child: PagedBox(
+            query: ref.read(servicesProvider).db.q,
+            sql:
+                "SELECT p.*, e.name FROM payroll_entries p JOIN employees e ON e.id=p.employee_id WHERE p.number>0 ORDER BY p.end_date DESC,p.id DESC",
+            upward: true,
+            stamp: listStamp,
             builder: (_, rows) => DataGrid(
+              copyModule: 'employees',
               cols: [
                 Col('الرقم', 'number', fmt: docNo),
                 const Col('العامل', 'name', flex: 2),
@@ -359,7 +449,7 @@ class _PS extends ConsumerState<_Payroll> {
                   'الفترة',
                   'start_date',
                   flex: 2,
-                  fmt: (r) => '${r['start_date']} → ${r['end_date']}',
+                  fmt: (r) => '${r['start_date']} إلى ${r['end_date']}',
                 ),
                 const Col(
                   'المستحق',
@@ -384,7 +474,14 @@ class _PS extends ConsumerState<_Payroll> {
               ],
               rows: rows,
               menu: [
-                if (s.can('payroll:cancel'))
+                if (s.can('payroll.post') && s.can('payroll.cancel'))
+                  MenuAct(
+                    'تعديل',
+                    _edit,
+                    icon: Icons.edit_outlined,
+                    when: (r) => r['status'] == 'posted',
+                  ),
+                if (s.can('payroll.cancel'))
                   MenuAct(
                     'إلغاء الكشف',
                     (r) async {
@@ -403,12 +500,24 @@ class _PS extends ConsumerState<_Payroll> {
                         ok: 'تم الإلغاء',
                       )) {
                         ref.read(tickProvider.notifier).bump();
-                        setState(() => list = _list());
+                        setState(() => listStamp++);
                       }
                     },
                     icon: Icons.block,
                     when: (r) => r['status'] == 'posted',
                   ),
+                if (s.can('payroll.cancel'))
+                  MenuAct('حذف', (r) async {
+                    if (await deleteDocument(
+                      context,
+                      ref,
+                      'payroll',
+                      r['id'] as int,
+                      docNo(r),
+                    )) {
+                      setState(() => listStamp++);
+                    }
+                  }, icon: Icons.delete_outline),
               ],
             ),
           ),
@@ -460,6 +569,8 @@ class _ES extends ConsumerState<_EmpStatement> {
   TableDoc? _doc() => rows.isEmpty
       ? null
       : TableDoc(
+          module: 'employees',
+          needs: const {'employees:view'},
           title: 'كشف حساب عامل: $name',
           headers: const [
             'التاريخ',
@@ -526,6 +637,7 @@ class _ES extends ConsumerState<_EmpStatement> {
       gap(),
       Expanded(
         child: DataGrid(
+          copyModule: 'employees',
           cols: [
             const Col('التاريخ', 'date'),
             Col(

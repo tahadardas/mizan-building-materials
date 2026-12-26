@@ -3,6 +3,8 @@ import '../fixed.dart';
 import '../permissions/permissions.dart';
 import 'accounting_service.dart';
 import 'inventory_service.dart';
+import 'goods_receipt_service.dart';
+import 'negative_stock_service.dart';
 
 /// One expense reported by an employee against his custody.
 class CustodyExpense {
@@ -39,10 +41,19 @@ class CustodyExpense {
 /// return (Dr cashbox / Cr 1310), reimburse (Dr 1310 / Cr cashbox, when the
 /// employee spent more than he received).
 class CustodyService {
-  CustodyService(this.db, this.acc, this.inv, this.session);
+  CustodyService(
+    this.db,
+    this.acc,
+    this.inv,
+    this.neg,
+    this.goods,
+    this.session,
+  );
+  final GoodsReceiptService goods;
   final AppDatabase db;
   final AccountingService acc;
   final InventoryService inv;
+  final NegativeStockService neg;
   final Session? Function() session;
 
   static const labels = {
@@ -74,6 +85,31 @@ class CustodyService {
     final r = await db.q1('SELECT * FROM cashboxes WHERE id=?', [id]);
     if (r == null || r['active'] != 1) throw AppException('صندوق غير صالح');
     return r;
+  }
+
+  /// Duplicate-click protection: same key + same data returns the original id,
+  /// same key + different data is refused. Runs inside the transaction.
+  Future<int?> _dup(String? key, String hash) async {
+    if (key == null) return null;
+    final ex = await db.q1(
+      'SELECT id,request_hash FROM custody_txns WHERE request_key=?',
+      [key],
+    );
+    if (ex == null) return null;
+    if (ex['request_hash'] != hash) {
+      throw AppException('مفتاح الطلب مستخدم سابقاً ببيانات مختلفة');
+    }
+    return ex['id'] as int;
+  }
+
+  Future<int> _stamp(int id, String? key, String hash) async {
+    if (key != null) {
+      await db.upd(
+        'UPDATE custody_txns SET request_key=?, request_hash=? WHERE id=?',
+        [key, hash, id],
+      );
+    }
+    return id;
   }
 
   Future<int> _insert(
@@ -140,10 +176,15 @@ class CustodyService {
     required String date,
     int rate = 10000000000,
     String? description,
+    String? requestKey,
   }) async {
-    session()?.require('treasury:add');
+    session().need('custody.issue');
     if (amount <= 0) throw AppException('المبلغ يجب أن يكون أكبر من صفر');
+    final h =
+        'issue|$employeeId|$cashboxId|$amount|$date|$rate|${description ?? ''}';
     return db.transaction(() async {
+      final dup = await _dup(requestKey, h);
+      if (dup != null) return dup;
       await _ensureAccount();
       await acc.checkPeriodOpen(date);
       final box = await _box(cashboxId);
@@ -162,6 +203,7 @@ class CustodyService {
         null,
         description,
       );
+      await _stamp(id, requestKey, h);
       final base = Fx.toBase(amount, rate);
       return _post(
         id,
@@ -177,11 +219,13 @@ class CustodyService {
             baseOverride: base,
             employeeId: employeeId,
           ),
+          // leaves at what the money in the box cost; post() books the
+          // difference to the chosen rate
           JLine.cr(
             '1010',
             amount,
             currency: cur,
-            baseOverride: base,
+            rate: rate,
             cashboxId: cashboxId,
           ),
         ],
@@ -225,7 +269,10 @@ class CustodyService {
       if (p == null) throw AppException('المادة غير موجودة');
       final u = await db.q1('SELECT name FROM units WHERE id=?', [e.unitId]);
       final info = await inv.unitInfo(e.productId!, e.unitId!);
-      if (!info.canBuy) throw AppException('الوحدة غير مسموحة للشراء');
+      if (!info.canBuy || !info.active)
+        throw AppException('الوحدة غير مسموحة للشراء');
+      if (!info.confirmed)
+        throw AppException('معامل تحويل هذه الوحدة غير معتمد بعد');
       final qtyBase = Fx.toBaseQty(e.qty, info.factor);
       final memo =
           'بضاعة: ${p['name']} × ${Fx.qty(e.qty)} ${u?['name'] ?? ''} ${e.description ?? ''}'
@@ -242,7 +289,7 @@ class CustodyService {
         null,
         memo,
       );
-      await inv.move(
+      await goods.receive(
         productId: e.productId!,
         date: date,
         type: 'purchase',
@@ -282,8 +329,10 @@ class CustodyService {
       [e.expenseTypeId],
     );
     if (et == null) throw AppException('نوع المصروف غير صحيح');
-    final code =
-        {'labor': '5200', 'equipment': '5300'}[et['category']] ?? '5400';
+    final code = await acc.expenseAccount(
+      e.expenseTypeId!,
+      et['category'] as String,
+    );
     final id = await _insert(
       'expense',
       date,
@@ -381,12 +430,24 @@ class CustodyService {
     required int amount,
     required String date,
     String? description,
+    String? requestKey,
   }) {
-    session()?.require('treasury:add');
+    session().need('custody.settle');
+    final h =
+        'return|$employeeId|$cashboxId|$amount|$date|${description ?? ''}';
     return db.transaction(() async {
+      final dup = await _dup(requestKey, h);
+      if (dup != null) return dup;
       await _ensureAccount();
       await acc.checkPeriodOpen(date);
-      return _return(employeeId, cashboxId, amount, date, description);
+      final rid = await _return(
+        employeeId,
+        cashboxId,
+        amount,
+        date,
+        description,
+      );
+      return _stamp(rid, requestKey, h);
     });
   }
 
@@ -397,9 +458,14 @@ class CustodyService {
     required int amount,
     required String date,
     String? description,
+    String? requestKey,
   }) {
-    session()?.require('treasury:add');
+    session().need('custody.settle');
+    final h =
+        'reimburse|$employeeId|$cashboxId|$amount|$date|${description ?? ''}';
     return db.transaction(() async {
+      final dup = await _dup(requestKey, h);
+      if (dup != null) return dup;
       await _ensureAccount();
       await acc.checkPeriodOpen(date);
       final box = await _box(cashboxId);
@@ -417,6 +483,9 @@ class CustodyService {
         Fx.rScale,
         debitSide: false,
       );
+      final paid =
+          await acc.cashBookValue(cashboxId, cur, amount, date) ?? base;
+      final home = await acc.baseCurrency();
       final id = await _insert(
         'reimburse',
         date,
@@ -429,6 +498,7 @@ class CustodyService {
         null,
         description,
       );
+      await _stamp(id, requestKey, h);
       return _post(
         id,
         'reimburse',
@@ -446,9 +516,13 @@ class CustodyService {
             '1010',
             amount,
             currency: cur,
-            baseOverride: base,
+            baseOverride: paid,
             cashboxId: cashboxId,
           ),
+          if (paid > base)
+            JLine.dr('5500', 0, currency: home, baseOverride: paid - base),
+          if (paid < base)
+            JLine.cr('5500', 0, currency: home, baseOverride: base - paid),
         ],
       );
     });
@@ -465,7 +539,7 @@ class CustodyService {
     int? returnCashboxId,
     int rate = 10000000000,
   }) async {
-    session()?.require('treasury:add');
+    session().need('custody.settle');
     if (expenses.isEmpty && returnAmount <= 0) {
       throw AppException('أدخل مصروفاً أو مبلغاً مرتجعاً');
     }
@@ -493,22 +567,118 @@ class CustodyService {
     });
   }
 
+  /// Edits a movement in place: same kind, same number, new content. Goods
+  /// bought from a custody are not edited, their quantity lives in the stock.
+  Future<void> replace(
+    int id, {
+    required int employeeId,
+    int? cashboxId,
+    required int amount,
+    required String date,
+    int? expenseTypeId,
+    String? description,
+  }) async {
+    session().need('treasury:cancel');
+    final old = await db.q1('SELECT * FROM custody_txns WHERE id=?', [id]);
+    if (old == null || old['status'] != 'posted') {
+      throw AppException('الحركة غير قابلة للتعديل');
+    }
+    final kind = old['kind'] as String;
+    if (kind == 'expense' && old['expense_type_id'] == null) {
+      throw AppException('شراء المواد لا يُعدَّل: احذفه وسجّله من جديد');
+    }
+    await acc.editInPlace<void>(
+      table: 'custody_txns',
+      source: 'custody',
+      docType: 'custody',
+      id: id,
+      cancelOld: () => cancel(id, 'تعديل'),
+      create: () async {
+        switch (kind) {
+          case 'issue':
+            await issue(
+              employeeId: employeeId,
+              cashboxId: cashboxId!,
+              amount: amount,
+              date: date,
+              rate: old['rate'] as int,
+              description: description,
+            );
+          case 'return':
+            await returnCash(
+              employeeId: employeeId,
+              cashboxId: cashboxId!,
+              amount: amount,
+              date: date,
+              description: description,
+            );
+          case 'reimburse':
+            await reimburse(
+              employeeId: employeeId,
+              cashboxId: cashboxId!,
+              amount: amount,
+              date: date,
+              description: description,
+            );
+          default:
+            await settle(
+              employeeId: employeeId,
+              currency: old['currency_code'] as String,
+              date: date,
+              rate: old['rate'] as int,
+              expenses: [
+                CustodyExpense(
+                  amount: amount,
+                  expenseTypeId:
+                      expenseTypeId ?? old['expense_type_id'] as int?,
+                  equipmentId: old['equipment_id'] as int?,
+                  description: description,
+                ),
+              ],
+            );
+        }
+      },
+    );
+  }
+
+  /// Removes a custody movement; it goes to the bin.
+  Future<void> delete(int id) async {
+    session().need('treasury:cancel');
+    await acc.discard(
+      table: 'custody_txns',
+      source: 'custody',
+      id: id,
+      cancelOld: () => cancel(id, 'حذف'),
+    );
+  }
+
   Future<void> cancel(int id, String reason) async {
-    session()?.require('treasury:cancel');
+    session().need('treasury:cancel');
     await db.transaction(() async {
       final t = await db.q1('SELECT * FROM custody_txns WHERE id=?', [id]);
       if (t == null) throw AppException('الحركة غير موجودة');
       if (t['status'] == 'cancelled') throw AppException('الحركة ملغاة مسبقاً');
-      final today = DateTime.now().toIso8601String().substring(0, 10);
+      // money the worker already accounted for cannot be taken back
+      if (t['kind'] == 'issue' &&
+          (await _bal(t['employee_id'] as int, t['currency_code'] as String)).o <
+              (t['amount'] as int)) {
+        throw AppException(
+          'لا يمكن إلغاء العهدة: صُرف منها أو أُعيد. ألغِ تلك الحركات أولاً.',
+        );
+      }
+      final day = await acc.reversalDate('custody', id);
       final hasStock = await db.scalarInt(
         "SELECT COUNT(*) FROM inventory_movements WHERE source_type='custody' AND source_id=?",
         [id],
       );
-      if (hasStock > 0) await inv.reverseSource('custody', id, today);
+      if (hasStock > 0) {
+        await neg.guardReceiptCancel('custody', id);
+        await inv.reverseSource('custody', id, day);
+      }
       await acc.reverse(
         'custody',
         id,
-        today,
+        day,
         'إلغاء ${labels[t['kind']]} ${t['fiscal_year']}-${t['number']}',
       );
       await db.upd(
