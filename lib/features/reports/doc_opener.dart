@@ -612,6 +612,7 @@ Future<Object?> _invoice(
     };
     if (mine.isNotEmpty) costNote = 'تكلفة هذه الفاتورة ${mine.join('، ')}';
   }
+  final deletable = await wref.read(deletePostedProvider.future);
   if (!context.mounted) return null;
   var changed = false;
   final res = await showDialog<Object?>(
@@ -702,7 +703,7 @@ Future<Object?> _invoice(
             },
             child: const Text('إلغاء المستند'),
           ),
-        if (s.can('$module:cancel'))
+        if (s.can('$module:cancel') && (status == 'draft' || deletable))
           OutlinedButton.icon(style: Act.delete.quiet, 
             onPressed: () async {
               if (await deleteDocument(
@@ -742,6 +743,7 @@ Future<Object?> _simple(
   final r = await sv.db.q1('SELECT * FROM $table WHERE id=?', [id]);
   if (r == null || !context.mounted) return null;
   final lines = await _readable(wref, r);
+  final deletable = await wref.read(deletePostedProvider.future);
   if (!context.mounted) return null;
   var changed = false;
   final res = await showDialog<Object?>(
@@ -792,7 +794,8 @@ Future<Object?> _simple(
           onPressed: () => Navigator.pop(dc),
           child: const Text('إغلاق'),
         ),
-        if (table == 'vouchers' &&
+        if (deletable &&
+            table == 'vouchers' &&
             (sv.session?.allows('treasury:cancel') ?? false))
           OutlinedButton.icon(style: Act.delete.quiet, 
             onPressed: () async {

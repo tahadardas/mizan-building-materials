@@ -246,6 +246,7 @@ class _LS extends ConsumerState<_List> {
 
   @override
   Widget build(BuildContext context) {
+    final deletable = mayDelete(ref);
     final s = ref.watch(sessionProvider)!;
     return Column(
       children: [
@@ -323,7 +324,8 @@ class _LS extends ConsumerState<_List> {
                   }, icon: Icons.delete_outline),
                 ],
                 if ((widget.key as ValueKey?)?.value == 'trips' &&
-                    s.can('equipment.trips'))
+                    s.can('equipment.trips') &&
+                    deletable)
                   MenuAct('حذف', (r) async {
                     if (await deleteDocument(
                       context,
@@ -335,7 +337,9 @@ class _LS extends ConsumerState<_List> {
                       reload();
                     }
                   }, icon: Icons.delete_outline),
-                if (widget.cancelType != null && s.can('equipment:cancel'))
+                if (widget.cancelType != null &&
+                    s.can('equipment:cancel') &&
+                    deletable)
                   MenuAct('حذف', (r) async {
                     if (await deleteDocument(
                       context,

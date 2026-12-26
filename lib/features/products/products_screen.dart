@@ -523,6 +523,7 @@ class _CS extends ConsumerState<_CountScreen> {
           "SELECT c.id,c.date,c.fiscal_year||'-'||c.number no,COUNT(i.id) n FROM stock_counts c LEFT JOIN stock_count_items i ON i.count_id=c.id WHERE c.number>0 GROUP BY c.id ORDER BY c.date,c.id",
         );
     var rows = await load();
+    final deletable = await ref.read(deletePostedProvider.future);
     if (!mounted) return;
     await showDialog<void>(
       context: context,
@@ -540,7 +541,7 @@ class _CS extends ConsumerState<_CountScreen> {
                         ListTile(
                           title: Text('جرد ${r['no']}'),
                           subtitle: Text('${r['date']} • ${r['n']} مادة'),
-                          trailing: IconButton(color: Act.delete.ink, 
+                          trailing: !deletable ? null : IconButton(color: Act.delete.ink, 
                             tooltip: 'حذف',
                             icon: const Icon(Icons.delete_outline),
                             onPressed: () async {

@@ -258,6 +258,7 @@ class _PS extends ConsumerState<_Payroll> {
 
   @override
   Widget build(BuildContext context) {
+    final deletable = mayDelete(ref);
     final s = ref.watch(sessionProvider)!;
     final cur = (e?['currency_code'] as String?) ?? 'USD';
     final earned = calc?.earnedBefore(moneyOf(bonus), moneyOf(other)) ?? 0;
@@ -499,7 +500,7 @@ class _PS extends ConsumerState<_Payroll> {
                     icon: Icons.block,
                     when: (r) => r['status'] == 'posted',
                   ),
-                if (s.can('payroll.cancel'))
+                if (s.can('payroll.cancel') && deletable)
                   MenuAct('حذف', (r) async {
                     if (await deleteDocument(
                       context,

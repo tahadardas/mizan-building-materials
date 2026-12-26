@@ -536,6 +536,7 @@ class _CT extends ConsumerState<CustodyTab> {
 
   @override
   Widget build(BuildContext context) {
+    final deletable = mayDelete(ref);
     final s = ref.watch(sessionProvider)!;
     return AsyncBox<List<List<DRow>>>(
       future: f,
@@ -726,7 +727,7 @@ class _CT extends ConsumerState<CustodyTab> {
                           (r['kind'] != 'expense' ||
                               r['expense_type_id'] != null),
                     ),
-                  if (s.can('treasury:cancel'))
+                  if (s.can('treasury:cancel') && deletable)
                     MenuAct('حذف', (r) async {
                       if (await deleteDocument(
                         context,

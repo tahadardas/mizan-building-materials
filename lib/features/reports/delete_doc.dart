@@ -3,7 +3,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/accounting/policies.dart';
 import '../../core/widgets/common.dart';
+
+/// Posted documents are cancelled, not deleted: a delete action is offered only
+/// where it can succeed.
+final deletePostedProvider = FutureProvider<bool>((ref) async {
+  ref.watch(tickProvider);
+  final sv = ref.watch(servicesProvider);
+  return await sv.accounting.setting(Policy.deletePosted, '0') == '1';
+});
+
+bool mayDelete(WidgetRef ref) => ref.watch(deletePostedProvider).value ?? false;
 
 const _names = {
   'invoice': 'الفاتورة',

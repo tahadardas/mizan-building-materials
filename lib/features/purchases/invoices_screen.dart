@@ -324,6 +324,7 @@ class _S extends ConsumerState<InvoicesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final deletable = mayDelete(ref);
     final s = ref.watch(sessionProvider)!;
     final isSale = widget.docType == 'sale';
     // a save in another window shows here at once
@@ -514,7 +515,9 @@ class _S extends ConsumerState<InvoicesScreen> {
                         )) {
                           reload();
                         }
-                      }, icon: Icons.delete_outline),
+                      }, icon: Icons.delete_outline,
+                        when: (r) => r['status'] == 'draft' || deletable,
+                      ),
                   ],
                 ),
               ),

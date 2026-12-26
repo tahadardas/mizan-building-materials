@@ -449,6 +449,7 @@ class _VS extends ConsumerState<_Vouchers> {
 
   @override
   Widget build(BuildContext context) {
+    final deletable = mayDelete(ref);
     final s = ref.watch(sessionProvider)!;
     return ScreenKeys(
       search: searchFocus,
@@ -555,7 +556,7 @@ class _VS extends ConsumerState<_Vouchers> {
                       icon: Icons.block,
                       when: (r) => r['status'] == 'posted',
                     ),
-                  if (s.can('treasury:cancel'))
+                  if (s.can('treasury:cancel') && deletable)
                     MenuAct('حذف', (r) async {
                       if (await deleteDocument(
                         context,
