@@ -1,3 +1,5 @@
+import '../../app/actions.dart';
+import '../../core/widgets/grid_model.dart' show sqlWords;
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../app/theme.dart';
@@ -143,6 +145,12 @@ String humanize(String? raw) {
   return raw;
 }
 
+/// The audit log with the words the table shows, so they are what is searched.
+final auditSql =
+    "SELECT a.*, u.username, replace(substr(a.ts,1,19),'T','  ') ts_h, "
+    "${sqlWords('a.act', _acts)} act_h, ${sqlWords('a.entity', _entities)} ent_h "
+    'FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC';
+
 List<DRow> auditRows(List<DRow> rows) => [
   for (final r in rows)
     {
@@ -191,7 +199,7 @@ void showAuditDetail(BuildContext context, DRow r) => showDialog(
       ),
     ),
     actions: [
-      TextButton(
+      TextButton(style: Act.close.quiet, 
         onPressed: () => Navigator.pop(dc),
         child: const Text('إغلاق'),
       ),

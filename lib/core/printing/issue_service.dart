@@ -14,14 +14,18 @@ import 'export_service.dart';
 import 'signing_keys.dart';
 
 enum VerifyStatus {
-  valid('المستند صحيح ومطابق'),
+  valid(
+    'التوقيع صحيح والسجل الأصلي مطابق. يرجى مطابقة بيانات الورقة مع البيانات المعروضة.',
+  ),
   superseded('المستند صحيح لكنه عُدّل بعد إصدار هذه النسخة'),
   cancelled('المستند أُلغي أو حُذف بعد إصداره'),
   badSignature('توقيع غير صحيح: لا تعتمد هذه الورقة'),
   mismatch('الرمز لا يطابق السجل المحفوظ: لا تعتمد هذه الورقة'),
   notFound('التوقيع سليم لكن المستند غير موجود في هذه القاعدة'),
   unknownIssuer('صادر عن جهة أو مفتاح غير معروف: لا يمكن التحقق'),
-  unsigned('مستند قديم أُدخل دون توقيع: لا يمكن توثيقه'),
+  unsigned(
+    'لا توقيع لهذا المستند: مرحّل بانتظار التوثيق أو أُدخل قبل التوثيق',
+  ),
   unknown('لا يوجد مستند بهذا الرقم أو الرمز'),
   unreadable('تعذّرت قراءة الرمز');
 
@@ -33,6 +37,17 @@ typedef Verification = ({
   VerifyStatus status,
   Map<String, Object?>? record,
   Map<String, Object?>? payload,
+});
+
+typedef Match = ({
+  String type,
+  String number,
+  String date,
+  String party,
+  int? total,
+  String cur,
+  int? version,
+  Verification result,
 });
 
 const _prefix = '71';
@@ -117,6 +132,68 @@ class IssueService {
     };
   }
 
+  /// The stable ids behind an invoice's names, signed beside its body.
+  Future<Map<String, Object?>> _ids(Map<String, Object?> h) async {
+    final items = await db.q(
+      'SELECT product_id,unit_id FROM invoice_items WHERE invoice_id=? ORDER BY id',
+      [h['id']],
+    );
+    return {
+      'party': h['contact_id'],
+      'items': [
+        for (final i in items) [i['product_id'], i['unit_id']],
+      ],
+    };
+  }
+
+  /// Whether the invoice now says what [payload] signed. A product, unit or
+  /// party renamed since is the same one; choosing another one is a change.
+  Future<bool> _unchanged(
+    Map<String, Object?> payload,
+    Map<String, Object?> h,
+  ) async {
+    final was = payload['body'] as Map;
+    final now =
+        jsonDecode(jsonEncode(await invoiceBody(h))) as Map<String, Object?>;
+    if (jsonEncode(was) == jsonEncode(now)) return true;
+    for (final k in const [
+      'date',
+      'cur',
+      'rate',
+      'subtotal',
+      'discount',
+      'transport',
+      'total',
+      'paid',
+      'remaining',
+    ]) {
+      if (was[k] != now[k]) return false;
+    }
+    final a = was['items'] as List, b = now['items'] as List;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      for (var j = 2; j < 5; j++) {
+        if ((a[i] as List)[j] != (b[i] as List)[j]) return false;
+      }
+    }
+    final ids = payload['ids'];
+    if (ids != null) return jsonEncode(ids) == jsonEncode(await _ids(h));
+    // signed before ids were kept: a changed name is a rename only when
+    // nothing carries the signed name any more
+    Future<bool> kept(String table, Object? old, Object? current) async =>
+        old == current ||
+        old == '' ||
+        await db.q1('SELECT 1 FROM $table WHERE name=?', [old]) == null;
+    if (!await kept('contacts', was['party'], now['party'])) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!await kept('products', (a[i] as List)[0], (b[i] as List)[0]) ||
+          !await kept('units', (a[i] as List)[1], (b[i] as List)[1])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   Map<String, String> _fields(Map<String, Object?> r) {
     final hash = unhex(r['hash'] as String);
     final uuid = unhex(r['uuid'] as String);
@@ -128,6 +205,8 @@ class IssueService {
         ...(r['signature'] as Uint8List),
       ]),
       'document.code': 'رمز التحقق: ${r['short_code']}  (نسخة ${r['version']})',
+      'issue.number': '${r['number']}',
+      'issue.date': (r['issued_at'] as String).substring(0, 10),
     };
   }
 
@@ -136,12 +215,39 @@ class IssueService {
     [type, ref],
   );
 
+  /// Gives a posted sale its issue identity right away, from the figures of
+  /// that moment. False leaves it waiting; the books are never touched.
+  Future<bool> sealPosted(int id) async {
+    try {
+      final h = await db.q1(
+        "SELECT doc_type,fiscal_year,number FROM invoices WHERE id=? AND status='posted' AND number>0 AND doc_type IN ('sale','sale_return')",
+        [id],
+      );
+      // a draft or a purchase has nothing to wait for
+      if (h == null) return true;
+      final type = h['doc_type'] as String,
+          year = h['fiscal_year'] as int,
+          number = h['number'] as int;
+      final fields = await seal((
+        type: type,
+        ref: '$type:$year:$number',
+        number: '$year-$number',
+        year: year,
+        body: null,
+      ));
+      return (fields['document.qr'] ?? '').isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// The values [seal]'s document prints with: its QR and code, issued now if
   /// this content was never signed, or why it carries none.
   Future<Map<String, String>> seal(DocSeal s) async {
     var body = s.body;
+    Map<String, Object?>? h;
     if (body == null) {
-      final h = await _invoice(
+      h = await _invoice(
         s.type,
         s.year,
         int.parse(s.number.split('-').last),
@@ -155,13 +261,18 @@ class IssueService {
       body = await invoiceBody(h);
     }
     final wanted = jsonEncode(body);
-    bool same(Map<String, Object?>? r) =>
-        r != null &&
-        jsonEncode((jsonDecode(r['payload'] as String) as Map)['body']) ==
-            wanted;
+    final ids = h == null ? null : await _ids(h);
+    Future<bool> same(Map<String, Object?>? r) async {
+      if (r == null) return false;
+      final signed = (jsonDecode(r['payload'] as String) as Map)
+          .cast<String, Object?>();
+      return h == null
+          ? jsonEncode(signed['body']) == wanted
+          : _unchanged(signed, h);
+    }
 
     var latest = await _latest(s.type, s.ref);
-    if (same(latest)) return _fields(latest!);
+    if (await same(latest)) return _fields(latest!);
     final session = accounting.session();
     if (session == null || session.readOnly) {
       return const {'document.code': 'نسخة غير موثّقة'};
@@ -170,7 +281,7 @@ class IssueService {
     final issuer = await keys.issuerId();
     return db.transaction(() async {
       latest = await _latest(s.type, s.ref);
-      if (same(latest)) return _fields(latest!);
+      if (await same(latest)) return _fields(latest!);
       final version = ((latest?['version'] as int?) ?? 0) + 1;
       var number = s.number;
       if (number.isEmpty) {
@@ -192,6 +303,7 @@ class IssueService {
         'issuedAt': now,
         'keyId': signer.keyId,
         'body': body,
+        'ids': ?ids,
       });
       final hash = hashes.sha256.convert(utf8.encode(payload)).bytes;
       final signature = await SigningKeys.algorithm.sign(
@@ -287,6 +399,56 @@ class IssueService {
     return _just(VerifyStatus.unknown);
   }
 
+  /// Everything a typed number names: each kind of document has its own
+  /// sequence, so the same number may be a sale and a statement.
+  Future<List<Match>> matches(String input) async {
+    final m = RegExp(r'(\d{4})\s*-\s*(\d+)').firstMatch(
+      input.replaceAllMapped(RegExp('[٠-٩۰-۹]'), (x) => digitsOf(x[0]!)),
+    );
+    if (m == null || digitsOf(input).length > 11) return const [];
+    final number = '${m[1]}-${m[2]}';
+    final out = <Match>[];
+    final issued = await db.q(
+      'SELECT * FROM document_issues WHERE number=? AND id IN (SELECT MAX(id) FROM document_issues GROUP BY doc_type,ref) ORDER BY doc_type,id',
+      [number],
+    );
+    for (final r in issued) {
+      final v = await _judge(r);
+      final payload =
+          v.payload ??
+          (jsonDecode(r['payload'] as String) as Map).cast<String, Object?>();
+      final body = (payload['body'] as Map?) ?? const {};
+      out.add((
+        type: r['doc_type'] as String,
+        number: number,
+        date: '${body['date'] ?? body['to'] ?? ''}',
+        party: '${body['party'] ?? ''}',
+        total: body['total'] as int?,
+        cur: '${body['cur'] ?? ''}',
+        version: r['version'] as int,
+        result: v,
+      ));
+    }
+    final unsigned = await db.q(
+      "SELECT v.*, c.name party FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.fiscal_year=? AND v.number=? AND v.status<>'draft'",
+      [int.parse(m[1]!), int.parse(m[2]!)],
+    );
+    for (final h in unsigned) {
+      if (issued.any((r) => r['doc_type'] == h['doc_type'])) continue;
+      out.add((
+        type: h['doc_type'] as String,
+        number: number,
+        date: h['date'] as String,
+        party: (h['party'] as String?) ?? '',
+        total: h['total'] as int,
+        cur: h['currency_code'] as String,
+        version: null,
+        result: _just(VerifyStatus.unsigned),
+      ));
+    }
+    return out;
+  }
+
   Future<Verification> _verifyQr(String digits) async {
     final b = decodeQr(digits);
     if (b == null) return _just(VerifyStatus.unreadable);
@@ -337,8 +499,7 @@ class IssueService {
       final now = await _invoice(type, r['fiscal_year'] as int, int.parse(n));
       if (now == null || now['status'] == 'cancelled') {
         status = VerifyStatus.cancelled;
-      } else if (jsonEncode(await invoiceBody(now)) !=
-          jsonEncode(payload['body'])) {
+      } else if (!await _unchanged(payload, now)) {
         status = VerifyStatus.superseded;
       }
     }

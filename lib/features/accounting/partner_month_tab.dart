@@ -1,6 +1,7 @@
 // The month's settlement with the partners: what was earned, what money there
 // is, each partner's share, the entry that approves it and the vouchers that
 // pay it.
+import '../../app/actions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -266,7 +267,7 @@ class _Month extends ConsumerState<PartnerMonthTab> {
                 child: const Text('عرض قيد التوزيع'),
               ),
             if (may && m.approved.isNotEmpty)
-              OutlinedButton.icon(
+              OutlinedButton.icon(style: Act.delete.quiet, 
                 icon: const Icon(Icons.delete_outline, size: 20),
                 label: const Text('حذف التوزيع'),
                 onPressed: busy ? null : _unapprove,
@@ -423,7 +424,7 @@ class _Pay extends ConsumerState<_PayDialog> {
       ),
     ),
     actions: [
-      TextButton(
+      TextButton(style: Act.close.quiet, 
         onPressed: () => Navigator.pop(context, false),
         child: const Text('إلغاء'),
       ),

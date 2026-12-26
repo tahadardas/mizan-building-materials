@@ -1,3 +1,5 @@
+import '../../app/actions.dart';
+import '../../core/widgets/grid_model.dart' show sqlWords;
 import '../../core/widgets/commands.dart';
 import '../../core/widgets/unsaved.dart';
 import '../../core/widgets/paged.dart';
@@ -311,7 +313,7 @@ class _S extends ConsumerState<ProductCard>
           ),
           gap(),
           for (var i = 0; i < rows.length; i++) _unitCard(rows[i], baseName, i),
-          OutlinedButton.icon(
+          OutlinedButton.icon(style: Act.add.quiet, 
             onPressed: baseUnit == null
                 ? null
                 : () => setState(() {
@@ -492,7 +494,7 @@ class _S extends ConsumerState<ProductCard>
     query: ref.read(servicesProvider).db.q,
     // cost columns are not even read without the right to see them
     sql:
-        "SELECT date,type,qty_base,${ref.read(sessionProvider)!.canSeeCost ? 'unit_cost_base,value_base,' : ''}doc_no,notes FROM inventory_movements WHERE product_id=? AND NOT (source_type='invoice' AND source_id IN (SELECT id FROM invoices WHERE number<0)) ORDER BY date DESC,id DESC",
+        "SELECT date,${sqlWords('type', const {'opening': 'رصيد افتتاحي', 'purchase': 'شراء', 'sale': 'بيع', 'purchase_return': 'مرتجع شراء', 'sale_return': 'مرتجع بيع', 'count_gain': 'زيادة جرد', 'count_loss': 'نقصان جرد', 'waste': 'تلف/هدر', 'reversal': 'عكس'})} type_h,CASE WHEN doc_no LIKE 'ش-%' THEN 'فا-مش '||substr(doc_no,3) WHEN doc_no LIKE 'ب-%' THEN 'فا-مب '||substr(doc_no,3) WHEN doc_no LIKE 'مب-%' THEN 'مر-مب '||substr(doc_no,4) WHEN doc_no LIKE 'مش-%' THEN 'مر-مش '||substr(doc_no,4) ELSE doc_no END doc_h,qty_base,${ref.read(sessionProvider)!.canSeeCost ? 'unit_cost_base,value_base,' : ''}doc_no,notes FROM inventory_movements WHERE product_id=? AND NOT (source_type='invoice' AND source_id IN (SELECT id FROM invoices WHERE number<0)) ORDER BY date DESC,id DESC",
     args: [widget.id],
     builder: (_, rows) {
       final s = ref.read(sessionProvider)!;
@@ -502,17 +504,12 @@ class _S extends ConsumerState<ProductCard>
           copyModule: 'inventory',
           cols: [
             const Col('التاريخ', 'date', flex: 2),
-            Col('النوع', 'type', flex: 2, fmt: (r) => _mt(r['type'] as String)),
+            const Col('النوع', 'type_h', flex: 2),
             const Col('الكمية', 'qty_base', type: CT.qty),
             if (s.canSeeCost)
               const Col('تكلفة الوحدة', 'unit_cost_base', type: CT.money),
             if (s.canSeeCost) const Col('القيمة', 'value_base', type: CT.money),
-            Col(
-              'المستند',
-              'doc_no',
-              flex: 2,
-              fmt: (r) => docCode('${r['doc_no'] ?? ''}'),
-            ),
+            const Col('المستند', 'doc_h', flex: 2),
           ],
           rows: rows,
         ),
@@ -520,25 +517,11 @@ class _S extends ConsumerState<ProductCard>
     },
   );
 
-  static String _mt(String t) =>
-      const {
-        'opening': 'رصيد افتتاحي',
-        'purchase': 'شراء',
-        'sale': 'بيع',
-        'purchase_return': 'مرتجع شراء',
-        'sale_return': 'مرتجع بيع',
-        'count_gain': 'زيادة جرد',
-        'count_loss': 'نقصان جرد',
-        'waste': 'تلف/هدر',
-        'reversal': 'عكس',
-      }[t] ??
-      t;
-
   Widget _docs() => PagedBox(
     upward: true,
     query: ref.read(servicesProvider).db.q,
     sql:
-        "SELECT v.date,v.doc_type,v.fiscal_year,v.number,v.currency_code cur,v.status,i.qty,i.unit_price,i.line_total,u.name unit,c.name party FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN units u ON u.id=i.unit_id LEFT JOIN contacts c ON c.id=v.contact_id WHERE i.product_id=? AND ((? AND v.doc_type IN ('sale','sale_return')) OR (? AND v.doc_type IN ('purchase','purchase_return'))) ORDER BY v.date DESC, v.id DESC",
+        "SELECT v.date,${sqlWords('v.doc_type', const {'sale': 'فا-مب', 'purchase': 'فا-مش', 'sale_return': 'مر-مب', 'purchase_return': 'مر-مش'})} type_h,v.doc_type,v.fiscal_year,v.number,v.currency_code cur,v.status,i.qty,i.unit_price,i.line_total,u.name unit,c.name party FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN units u ON u.id=i.unit_id LEFT JOIN contacts c ON c.id=v.contact_id WHERE i.product_id=? AND ((? AND v.doc_type IN ('sale','sale_return')) OR (? AND v.doc_type IN ('purchase','purchase_return'))) ORDER BY v.date DESC, v.id DESC",
     args: [
       widget.id,
       ref.read(sessionProvider).allows('sales:view') ? 1 : 0,
@@ -553,12 +536,7 @@ class _S extends ConsumerState<ProductCard>
         copyModule: 'products',
         cols: [
           const Col('التاريخ', 'date', flex: 2),
-          Col(
-            'النوع',
-            'doc_type',
-            flex: 2,
-            fmt: (r) => typeCode(r['doc_type'] as String),
-          ),
+          const Col('النوع', 'type_h', flex: 2),
           Col('الرقم', 'number', fmt: docNo),
           const Col('الطرف', 'party', flex: 2),
           const Col('الكمية', 'qty', type: CT.qty),
@@ -661,7 +639,7 @@ class _S extends ConsumerState<ProductCard>
                               label: 'حفظ (Ctrl+S)',
                             ),
                             gap(),
-                            OutlinedButton(
+                            OutlinedButton(style: Act.close.quiet, 
                               onPressed: closeWindow,
                               child: const Text('إغلاق'),
                             ),

@@ -430,11 +430,11 @@ class _PicturesState extends State<_Pictures> {
             ),
     ),
     actions: [
-      TextButton(
+      TextButton(style: Act.close.quiet, 
         onPressed: () => Navigator.pop(context),
         child: const Text('رجوع'),
       ),
-      FilledButton.icon(
+      FilledButton.icon(style: Act.add.filled, 
         icon: const Icon(Icons.add_photo_alternate_outlined),
         label: const Text('إضافة صورة'),
         onPressed: _add,
@@ -501,7 +501,7 @@ class _PreviewState extends State<_Preview> {
               children: [
                 const Text('عينة ببيانات تجريبية'),
                 const Spacer(),
-                TextButton(
+                TextButton(style: Act.close.quiet, 
                   onPressed: () => Navigator.pop(context),
                   child: const Text('إغلاق'),
                 ),

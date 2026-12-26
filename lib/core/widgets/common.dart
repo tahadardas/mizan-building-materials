@@ -1,3 +1,5 @@
+import '../printing/export_service.dart';
+import '../../app/actions.dart';
 import 'fields.dart';
 import 'windows.dart';
 import 'dart:async';
@@ -127,14 +129,30 @@ Future<bool> confirm(BuildContext c, String msg, {String yes = 'تأكيد'}) as
       content: Text(msg),
       actions: [
         TextButton(
+          style: Act.close.quiet,
           onPressed: () => Navigator.pop(c, false),
           child: const Text('رجوع'),
         ),
-        FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(yes)),
+        FilledButton(
+          style: Act.ofAnswer(yes)?.filled,
+          onPressed: () => Navigator.pop(c, true),
+          child: Text(yes),
+        ),
       ],
     ),
   );
   return r ?? false;
+}
+
+/// Tells what became of a print job; false when the paper may not be out.
+bool announcePrint(BuildContext c, PrintResult r) {
+  toast(
+    c,
+    r.message,
+    error: r.status != PrintStatus.success &&
+        r.status != PrintStatus.cancelled,
+  );
+  return r.ok;
 }
 
 class Debouncer {

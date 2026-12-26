@@ -279,6 +279,9 @@ RData grouped(RData d, int by) {
 
 /// [doc] as the table now shows it: the same columns, rows and order. A total
 /// of everything is left off a filtered copy.
+/// The mark on a copy of a signed document that was filtered or reordered.
+const customCopy = 'نسخة مخصّصة غير موثّقة';
+
 /// A report's cells are keyed by their place; another table says where each
 /// column is ([index]) and how its rows read ([cells]).
 TableDoc asShown(
@@ -299,6 +302,14 @@ TableDoc asShown(
       !view.filtering &&
       at.length == doc.headers.length &&
       [for (var i = 0; i < at.length; i++) at[i] == i].every((x) => x);
+  // a signature covers the document as built: a re-shaped view is not it
+  final official =
+      same &&
+      rows.length == doc.rows.length &&
+      [
+        for (var i = 0; i < rows.length; i++)
+          rows[i].join('\u0000') == doc.rows[i].join('\u0000'),
+      ].every((x) => x);
   return TableDoc(
     title: doc.title,
     subtitle: doc.subtitle,
@@ -324,16 +335,13 @@ TableDoc asShown(
     module: doc.module,
     needs: doc.needs,
     signatures: doc.signatures,
-    fields: doc.fields,
-    // a signature covers the document as built: a re-shaped view is not it
-    seal:
-        same &&
-            rows.length == doc.rows.length &&
-            [
-              for (var i = 0; i < rows.length; i++)
-                rows[i].join('\u0000') == doc.rows[i].join('\u0000'),
-            ].every((x) => x)
-        ? doc.seal
-        : null,
+    fields: {
+      ...doc.fields,
+      if (doc.seal != null && !official) ...const {
+        'document.code': customCopy,
+        'document.mark': customCopy,
+      },
+    },
+    seal: official ? doc.seal : null,
   );
 }

@@ -1,4 +1,5 @@
 // The settings tab: ready templates, the saved ones and what can be done to them.
+import '../../app/actions.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -177,7 +178,7 @@ class _State extends ConsumerState<PrintTemplatesPage> {
               ),
             ),
             if (edit)
-              TextButton.icon(
+              TextButton.icon(style: Act.add.quiet, 
                 icon: const Icon(Icons.file_open_outlined),
                 label: const Text('استيراد قالب'),
                 onPressed: _import,
@@ -259,7 +260,10 @@ class _State extends ConsumerState<PrintTemplatesPage> {
                             value: 'old',
                             child: Text('النسخ السابقة'),
                           ),
-                          PopupMenuItem(value: 'delete', child: Text('حذف')),
+                          PopupMenuItem(
+ value: 'delete',
+ child: Text('حذف', style: TextStyle(color: Color(0xFFDC2626))),
+ ),
                         ],
                       )
                     : null,

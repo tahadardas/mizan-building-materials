@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -154,7 +155,7 @@ class _US extends ConsumerState<UsersTab> {
             pageTitle(
               'المستخدمون',
               actions: [
-                FilledButton.icon(
+                FilledButton.icon(style: Act.add.filled, 
                   onPressed: _newUser,
                   icon: const Icon(Icons.person_add),
                   label: const Text('مستخدم جديد'),
@@ -238,7 +239,7 @@ class _US extends ConsumerState<UsersTab> {
             pageTitle(
               'مجموعات الصلاحيات',
               actions: [
-                OutlinedButton.icon(
+                OutlinedButton.icon(style: Act.add.quiet, 
                   onPressed: _newRole,
                   icon: const Icon(Icons.add),
                   label: const Text('جديدة'),
@@ -370,7 +371,7 @@ class _PDS extends State<_PermDialog> {
                     child: const Text('حفظ'),
                   ),
                 gap(),
-                OutlinedButton(
+                OutlinedButton(style: Act.close.quiet, 
                   onPressed: () => Navigator.pop(context),
                   child: const Text('إغلاق'),
                 ),

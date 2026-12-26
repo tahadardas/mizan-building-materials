@@ -44,6 +44,25 @@ class AppDatabase extends _$AppDatabase {
       deterministic: true,
       function: (args) => args[0] == null ? '' : fold('${args[0]}'),
     );
+    // an amount or quantity (1e4) as a number to search in: 1500, 12.5
+    raw.createFunction(
+      functionName: 'shown_num',
+      argumentCount: const AllowedArgumentCount(1),
+      deterministic: true,
+      function: (args) {
+        final v = args[0];
+        return v is int ? Fx.qty(v) : '';
+      },
+    );
+    raw.createFunction(
+      functionName: 'shown_rate',
+      argumentCount: const AllowedArgumentCount(1),
+      deterministic: true,
+      function: (args) {
+        final v = args[0];
+        return v is int ? Fx.fmt(v, Fx.rScale, trim: true) : '';
+      },
+    );
     // a screen's search box: has(name,'%احمد%') finds أحمد too
     raw.createFunction(
       functionName: 'has',

@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import 'commands.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -144,7 +145,7 @@ class _S extends ConsumerState<MasterScreen> {
                 },
               ),
               if (s.can('${c.module}:add'))
-                FilledButton.icon(
+                FilledButton.icon(style: Act.add.filled, 
                   onPressed: () => _edit(null),
                   icon: const Icon(Icons.add),
                   label: Text('إضافة ${c.title} (Ctrl+N)'),
@@ -432,7 +433,7 @@ class _FS extends ConsumerState<_MasterForm> {
                               label: 'حفظ (Ctrl+S)',
                             ),
                             gap(),
-                            OutlinedButton(
+                            OutlinedButton(style: Act.close.quiet, 
                               onPressed: _close,
                               child: const Text('إغلاق'),
                             ),

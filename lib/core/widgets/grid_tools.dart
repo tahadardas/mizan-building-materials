@@ -169,18 +169,20 @@ extension _GridTools on _DataGridState {
     _changed();
   }
 
-  PopupMenuItem<String> _item(String value, IconData icon, String label) =>
-      PopupMenuItem(
-        value: value,
-        height: 36,
-        child: Row(
-          children: [
-            Icon(icon, size: 18),
-            const SizedBox(width: 8),
-            Text(label),
-          ],
-        ),
-      );
+  PopupMenuItem<String> _item(String value, IconData icon, String label) {
+    final ink = Act.ofIcon(icon)?.ink;
+    return PopupMenuItem(
+      value: value,
+      height: 36,
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: ink),
+          const SizedBox(width: 8),
+          Text(label, style: ink == null ? null : TextStyle(color: ink)),
+        ],
+      ),
+    );
+  }
 
   RelativeRect _at(Offset pos) {
     final area = Overlay.of(context).context.findRenderObject()! as RenderBox;
@@ -347,7 +349,7 @@ extension _GridTools on _DataGridState {
               decoration: InputDecoration(
                 hintText: 'بحث داخل الجدول',
                 prefixIcon: const Icon(Icons.search, size: 18),
-                suffixIcon: IconButton(
+                suffixIcon: IconButton(color: Act.close.ink, 
                   icon: const Icon(Icons.close, size: 16),
                   tooltip: 'إغلاق البحث',
                   onPressed: () {

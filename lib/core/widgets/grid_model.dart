@@ -174,7 +174,8 @@ class ColFilter {
   }
 
   String describe(String column) => switch (op) {
-    Op.anyOf => '$column: ${any.length > 3 ? '${any.length} قيم' : any.join('، ')}',
+    Op.anyOf =>
+      '$column: ${any.length > 3 ? '${any.length} قيم' : any.join('، ')}',
     Op.between => '$column من $a إلى $b',
     _ => '$column ${op.label}${op.needsValue ? ' $a' : ''}',
   };
@@ -240,7 +241,10 @@ class ColFilter {
     switch (op) {
       case Op.anyOf:
         if (any.isEmpty) return null;
-        return ('$text IN (${List.filled(any.length, '?').join(',')})', [...any]);
+        return (
+          '$text IN (${List.filled(any.length, '?').join(',')})',
+          [...any],
+        );
       case Op.empty:
         return ("$text=''", const []);
       case Op.notEmpty:
@@ -273,7 +277,8 @@ class ColFilter {
         Op.equals => ('$d=?', [a]),
         Op.gt => ('$d>?', [a]),
         Op.lt => ("$d<? AND $text<>''", [a]),
-        Op.between => b.isEmpty ? ('$d>=?', [a]) : ('$d BETWEEN ? AND ?', [a, b]),
+        Op.between =>
+          b.isEmpty ? ('$d>=?', [a]) : ('$d BETWEEN ? AND ?', [a, b]),
         _ => null,
       };
     }
@@ -296,6 +301,11 @@ class GridSort {
   final String key;
   final bool desc;
 }
+
+/// A CASE giving a stored code the word the table shows for it, so that the
+/// word is what is searched and filtered.
+String sqlWords(String column, Map<String, String> words) =>
+    'CASE $column ${words.entries.map((e) => "WHEN '${e.key}' THEN '${e.value}'").join(' ')} ELSE $column END';
 
 /// How one column is read by sorting and filtering.
 typedef GridColumn = ({ColKind kind, int scale, List<String> sortBy});
@@ -371,22 +381,44 @@ class GridModel {
     String? tie,
   }) {
     if (!active) return (sql, args);
-    String q(String key) => '"${key.replaceAll('"', '""')}"';
+    // named through the table: a column the query lacks is an error, not a
+    // silent comparison with its own name
+    String q(String key) => 'g."${key.replaceAll('"', '""')}"';
+    // what the cell shows: 2026-7 for a number that restarts every year
+    String shown(String key, GridColumn c) => switch (c.kind) {
+      _ when c.sortBy.length > 1 => c.sortBy.map(q).join("||'-'||"),
+      ColKind.status => sqlWords(q(key), const {
+        'draft': 'مسودة',
+        'posted': 'مرحّل',
+        'cancelled': 'ملغى',
+      }),
+      ColKind.number => 'shown_num(${q(key)}*${c.scale})',
+      _ => q(key),
+    };
     final where = <String>[], more = <Object?>[];
     for (final f in filters.entries) {
       final c = columns[f.key];
       if (c == null) continue;
-      final w = f.value.sql(q(f.key), c.kind, scale: c.scale);
+      final w = f.value.sql(
+        c.sortBy.length > 1 ? '(${shown(f.key, c)})' : q(f.key),
+        c.kind,
+        scale: c.scale,
+      );
       if (w == null) continue;
       where.add(w.$1);
       more.addAll(w.$2);
     }
     final words = fold(search);
     if (words.isNotEmpty && columns.isNotEmpty) {
+      // amounts are matched with or without their thousands separators
+      final digits = words.replaceAll(',', '');
       where.add(
-        '(${columns.keys.map((k) => 'instr(fold(${q(k)}),?)>0').join(' OR ')})',
+        '(${columns.entries.map((e) => 'instr(fold(${shown(e.key, e.value)}),?)>0').join(' OR ')})',
       );
-      more.addAll(List.filled(columns.length, words));
+      more.addAll([
+        for (final c in columns.values)
+          c.kind == ColKind.number ? digits : words,
+      ]);
     }
     final order = [
       for (final s in sorts)

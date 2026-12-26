@@ -71,7 +71,7 @@ extension _Footer on _S {
               ),
             ],
           ),
-          if (contactId != null) _partyLine(),
+          if (contactId != null && partyReady) _partyLine(),
         ],
       ),
     );
@@ -86,12 +86,18 @@ extension _Footer on _S {
     String side(int v, {required bool ours}) => v == 0
         ? 'لا يوجد رصيد'
         : '${fmtMoney(v.abs(), cur)} ${(v > 0) == ours ? 'لنا' : 'علينا'}';
+    String party(int before, int now, int after, {required bool ours}) => [
+      // shown apart only when later movements changed it
+      if (before != now) 'بتاريخ الفاتورة ${side(before, ours: ours)}',
+      'الحالي ${side(now, ours: ours)}',
+      'المتوقع بعد الحفظ ${side(after, ours: ours)}',
+    ].join('، ');
     return Text(
       [
         if (sales || receivable != 0)
-          'كزبون: السابق ${side(receivable, ours: true)}، المتوقع ${side(r, ours: true)}',
+          'كزبون: ${party(receivableAt, receivable, r, ours: true)}',
         if (!sales || payable != 0)
-          'كمورد: السابق ${side(payable, ours: false)}، المتوقع ${side(p, ours: false)}',
+          'كمورد: ${party(payableAt, payable, p, ours: false)}',
         'العملة $cur',
       ].join('   •   '),
       style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),

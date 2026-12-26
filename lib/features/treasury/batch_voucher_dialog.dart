@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import '../../core/widgets/unsaved.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -383,7 +384,7 @@ class _BS extends ConsumerState<BatchVoucherDialog>
                                     ),
                                     SizedBox(
                                       width: 40,
-                                      child: IconButton(
+                                      child: IconButton(color: Act.delete.ink, 
                                         icon: const Icon(Icons.close, size: 18),
                                         onPressed: rows.length <= 1
                                             ? null
@@ -399,7 +400,7 @@ class _BS extends ConsumerState<BatchVoucherDialog>
                         gap(),
                         Row(
                           children: [
-                            OutlinedButton.icon(
+                            OutlinedButton.icon(style: Act.add.quiet, 
                               onPressed: _addRow,
                               icon: const Icon(Icons.add),
                               label: const Text('سطر جديد'),
@@ -416,7 +417,7 @@ class _BS extends ConsumerState<BatchVoucherDialog>
                               ),
                             ),
                             gap(16),
-                            TextButton(
+                            TextButton(style: Act.close.quiet, 
                               onPressed: busy ? null : closeWindow,
                               child: const Text('إغلاق (Esc)'),
                             ),

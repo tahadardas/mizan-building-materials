@@ -1,3 +1,5 @@
+import 'dart:async';
+import '../../app/actions.dart';
 import '../../core/widgets/commands.dart';
 import '../../core/widgets/unsaved.dart';
 import 'package:flutter/material.dart';
@@ -118,18 +120,30 @@ class _Line {
 /// The dialog's content never gets so short that the lines vanish: below that
 /// height (a small screen at 125-150% scaling) it scrolls as a whole.
 class _Fit extends StatelessWidget {
-  const _Fit({required this.child});
-  final Widget child;
+  const _Fit({required this.child, required this.footer});
+  final Widget child, footer;
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (_, box) {
-      const min = 520.0;
-      final body = Padding(padding: const EdgeInsets.all(16), child: child);
-      if (box.maxHeight >= min) return body;
-      return SingleChildScrollView(
-        child: SizedBox(height: min, child: body),
-      );
-    },
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Flexible(
+        child: LayoutBuilder(
+          builder: (_, box) {
+            const min = 415.0;
+            final body = Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+              child: child,
+            );
+            if (box.maxHeight >= min) return body;
+            return SingleChildScrollView(
+              child: SizedBox(height: min, child: body),
+            );
+          },
+        ),
+      ),
+      Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 12), child: footer),
+    ],
   );
 }
 
@@ -174,8 +188,18 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
 
   void _update(VoidCallback change) => setState(change);
 
+  /// The amounts changed: only what shows a figure is rebuilt, not the whole
+  /// invoice, so typing stays quick on a long one.
+  final _figures = ValueNotifier<int>(0);
+  void _refigure() => _figures.value++;
+  Widget _figured(Widget Function() build) => ValueListenableBuilder<int>(
+    valueListenable: _figures,
+    builder: (_, _, _) => build(),
+  );
+
   @override
   void dispose() {
+    _figures.dispose();
     _linesScroll.dispose();
     for (final l in lines) {
       l.dispose();
@@ -443,6 +467,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
             child: const Text('إلغاء'),
           ),
           FilledButton(
+            style: Act.add.filled,
             onPressed: () => Navigator.pop(c, true),
             child: const Text('إضافة'),
           ),
@@ -485,6 +510,10 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
   /// The party's balances before this document.
   int receivable = 0, payable = 0;
 
+  /// The same balances as they stood on the invoice's date.
+  int receivableAt = 0, payableAt = 0;
+  bool partyReady = false;
+
   /// The form as loaded, to ask before throwing away typed work.
 
   Future<void> _loadStock(_Line l) async {
@@ -506,22 +535,37 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     l.baseUnit = '${u?['name'] ?? ''}';
   }
 
+  int _partyGen = 0;
+
   Future<void> _loadParty() async {
-    var r = 0, p = 0;
-    final cid = contactId;
+    final gen = ++_partyGen;
+    final cid = contactId, c = cur, day = date.text.trim();
+    // the figures of another party, currency or day are never left showing
+    if (mounted) setState(() => partyReady = false);
+    var r = 0, p = 0, rAt = 0, pAt = 0;
     if (cid != null) {
       for (final row in await ref.read(servicesProvider).db.q(
-        "SELECT a.code, SUM(l.debit_orig-l.credit_orig) v FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE l.contact_id=? AND l.currency_code=? AND a.code IN ('1200','2100') AND NOT (e.source_type='invoice' AND e.source_id=?) GROUP BY a.code",
-        [cid, cur, widget.correct ? widget.editId : -1],
+        "SELECT a.code, SUM(l.debit_orig-l.credit_orig) v, COALESCE(SUM(CASE WHEN e.date<=? THEN l.debit_orig-l.credit_orig END),0) at FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE l.contact_id=? AND l.currency_code=? AND a.code IN ('1200','2100') AND NOT (e.source_type='invoice' AND e.source_id=?) GROUP BY a.code",
+        [day, cid, c, widget.correct ? widget.editId : -1],
       )) {
-        if (row['code'] == '1200') r = row['v'] as int;
-        if (row['code'] == '2100') p = -(row['v'] as int);
+        if (row['code'] == '1200') {
+          r = row['v'] as int;
+          rAt = row['at'] as int;
+        }
+        if (row['code'] == '2100') {
+          p = -(row['v'] as int);
+          pAt = -(row['at'] as int);
+        }
       }
     }
-    if (mounted) {
+    // a slower answer for an earlier choice is dropped
+    if (mounted && gen == _partyGen) {
       setState(() {
         receivable = r;
         payable = p;
+        receivableAt = rAt;
+        payableAt = pAt;
+        partyReady = true;
       });
     }
   }
@@ -651,22 +695,20 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
 
   /// Historical FX: when the date changes, use the rate in force that day.
   Future<void> _onDate() async {
+    final day = date.text.trim();
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(day)) return;
+    unawaited(_loadParty());
     if (original != null || cur == base) return;
-    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date.text)) return;
-    final r = await ref.read(servicesProvider).currency.rateOn(cur, date.text);
-    if (r == null && mounted) {
-      toast(
-        context,
-        'لا يوجد سعر صرف مسجَّل لهذا التاريخ: بقي السعر السابق، فراجعه',
-        error: true,
-      );
-      return;
-    }
-    if (r != null && mounted) {
-      setState(
-        () => rate.text = Fx.fmt(r, Fx.rScale, trim: true).replaceAll(',', ''),
-      );
-    }
+    final c = cur;
+    final r = await ref.read(servicesProvider).currency.rateOn(c, day);
+    // an answer for a date or a currency since changed is dropped
+    if (!mounted || c != cur || day != date.text.trim()) return;
+    // without a rate for that day, the one of another day is not assumed
+    setState(
+      () => rate.text = r == null
+          ? ''
+          : Fx.fmt(r, Fx.rScale, trim: true).replaceAll(',', ''),
+    );
   }
 
   String docLabel = '';
@@ -744,6 +786,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
         ),
         actions: [
           TextButton(
+            style: Act.close.quiet,
             onPressed: () => Navigator.pop(dc),
             child: const Text('إلغاء'),
           ),
@@ -1076,6 +1119,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
         content: TF(name, 'اسم النمط', autofocus: true),
         actions: [
           TextButton(
+            style: Act.close.quiet,
             onPressed: () => Navigator.pop(dc, false),
             child: const Text('إلغاء'),
           ),
@@ -1326,6 +1370,10 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     }
     ref.read(tickProvider.notifier).bump();
     markClean();
+    if (post && id != null && !await sv.issues.sealPosted(id!) && mounted) {
+      toast(context, pendingSeal, error: true);
+    }
+    if (!mounted) return;
     if (again) {
       final nav = Navigator.of(context, rootNavigator: true);
       final ctx = Windows.i.stable(nav.context);
@@ -1343,12 +1391,16 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     }
     setState(() => busy = true);
     var printed = false;
-    var label = '';
+    var label = '', why = '';
     try {
       final doc = await invoiceDoc(sv, id!);
       label = doc.title;
-      printed = await ExportService.print(doc);
-    } catch (_) {}
+      final r = await ExportService.print(doc);
+      printed = r.ok;
+      why = r.message;
+    } catch (e) {
+      why = '$e';
+    }
     if (!mounted) return;
     setState(() => busy = false);
     if (printed) {
@@ -1361,7 +1413,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
     final w = ref;
     toast(
       context,
-      'تم حفظ $label بنجاح، لكن تعذرت الطباعة. يمكنك إعادة الطباعة دون إعادة الحفظ.',
+      'تم حفظ $label. $why. يمكنك إعادة الطباعة دون إعادة الحفظ.',
       error: true,
     );
     nav.pop(true);
@@ -1478,6 +1530,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
           ),
           actions: [
             TextButton(
+              style: Act.close.quiet,
               onPressed: () => Navigator.pop(dc, false),
               child: const Text('إلغاء'),
             ),
@@ -1526,6 +1579,33 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
 
   /// Always visible under the lines: what will be posted and where the party
   /// stands before and after it.
+  /// The buttons a normal sale does not need.
+  List<({String how, String label, IconData icon, VoidCallback run})>
+  _lessUsed() => [
+    if (!isReturn && ref.watch(sessionProvider).allows('equipment.trips'))
+      (
+        how: 'trip',
+        label: 'حفظ ورحّل للنقلات',
+        icon: Icons.local_shipping_outlined,
+        run: () => _save(trip: true),
+      ),
+    if (widget.editId == null && !isReturn)
+      (
+        how: 'template',
+        label: 'حفظ كنمط',
+        icon: Icons.bookmark_add_outlined,
+        run: _saveTemplate,
+      ),
+    // a posted document cannot go back to a draft
+    if (!widget.correct)
+      (
+        how: 'draft',
+        label: 'حفظ كمسودة',
+        icon: Icons.drafts_outlined,
+        run: () => _save(post: false),
+      ),
+  ];
+
   @override
   Widget build(BuildContext context) {
     final titleType = typeLabel(widget.docType);
@@ -1573,6 +1653,60 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                     child: Center(child: CircularProgressIndicator()),
                   )
                 : _Fit(
+                    // saving is always on screen, however short the window
+                    footer: Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        BusyButton(
+                          busy: busy && _how == 'post',
+                          onPressed: busy ? null : () => _save(),
+                          icon: Icons.check,
+                          label: 'حفظ وترحيل (Ctrl+S)',
+                        ),
+                        BusyButton(
+                          act: Act.print,
+                          kind: BusyKind.outlined,
+                          busy: busy && _how == 'print',
+                          onPressed: busy ? null : () => _save(print: true),
+                          icon: Icons.print,
+                          label: 'حفظ وطباعة (Ctrl+P)',
+                        ),
+                        // a narrow window keeps the main buttons on one
+                        // row and the rest one click away
+                        if (MediaQuery.sizeOf(context).width < 1100)
+                          MenuAnchor(
+                            menuChildren: [
+                              for (final x in _lessUsed())
+                                MenuItemButton(
+                                  leadingIcon: Icon(x.icon),
+                                  onPressed: busy ? null : x.run,
+                                  child: Text(x.label),
+                                ),
+                            ],
+                            builder: (_, menu, _) => OutlinedButton.icon(
+                              onPressed: () =>
+                                  menu.isOpen ? menu.close() : menu.open(),
+                              icon: const Icon(Icons.more_horiz),
+                              label: const Text('المزيد'),
+                            ),
+                          )
+                        else
+                          for (final x in _lessUsed())
+                            BusyButton(
+                              kind: BusyKind.outlined,
+                              busy: busy && _how == x.how,
+                              onPressed: busy ? null : x.run,
+                              icon: x.icon,
+                              label: x.label,
+                            ),
+                        OutlinedButton(
+                          style: Act.close.quiet,
+                          onPressed: closeWindow,
+                          child: const Text('إغلاق (Esc)'),
+                        ),
+                      ],
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -1736,11 +1870,24 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                               gap(),
                               SizedBox(
                                 width: 130,
-                                child: TF(
-                                  rate,
-                                  'سعر الصرف (${base}/$cur)',
-                                  num: true,
-                                  readOnly: isReturn,
+                                child: _figured(
+                                  () => TF(
+                                    rate,
+                                    'سعر الصرف (${base}/$cur)',
+                                    num: true,
+                                    readOnly: isReturn,
+                                    error:
+                                        isReturn ||
+                                            (Fx.tryParse(
+                                                      rate.text,
+                                                      Fx.rScale,
+                                                    ) ??
+                                                    0) >
+                                                0
+                                        ? null
+                                        : 'أدخل سعر هذا التاريخ',
+                                    onChanged: (_) => _refigure(),
+                                  ),
                                 ),
                               ),
                             ],
@@ -1768,7 +1915,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                                   discount,
                                   'الخصم',
                                   num: true,
-                                  onChanged: (_) => setState(() {}),
+                                  onChanged: (_) => _refigure(),
                                 ),
                               ),
                             if (widget.docType == 'sale' ||
@@ -1802,23 +1949,32 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                                           : 'المقبوض نقداً')
                                     : (isSale ? 'المقبوض' : 'المدفوع'),
                                 num: true,
-                                onChanged: (_) => setState(() {}),
+                                onChanged: (_) => _refigure(),
                               ),
                             ),
                             // a cash sale is the usual case: one press
-                            if (!isReturn && total > 0) ...[
-                              gap(6),
-                              OutlinedButton(
-                                onPressed: () => setState(
-                                  () => paid.text = Fx.fmt(
-                                    total,
-                                    Fx.mScale,
-                                    trim: true,
-                                  ),
-                                ),
-                                child: const Text('كامل المبلغ'),
+                            if (!isReturn)
+                              _figured(
+                                () => total <= 0
+                                    ? const SizedBox.shrink()
+                                    : Padding(
+                                        padding:
+                                            const EdgeInsetsDirectional.only(
+                                              start: 6,
+                                            ),
+                                        child: OutlinedButton(
+                                          onPressed: () {
+                                            paid.text = Fx.fmt(
+                                              total,
+                                              Fx.mScale,
+                                              trim: true,
+                                            );
+                                            _refigure();
+                                          },
+                                          child: const Text('كامل المبلغ'),
+                                        ),
+                                      ),
                               ),
-                            ],
                             gap(),
                             SizedBox(
                               width: 180,
@@ -1835,69 +1991,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
                           ],
                         ),
                         gap(8),
-                        _totalsBar(),
-                        gap(8),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 8,
-                          children: [
-                            BusyButton(
-                              busy: busy && _how == 'post',
-                              onPressed: busy ? null : () => _save(),
-                              icon: Icons.check,
-                              label: 'حفظ وترحيل (Ctrl+S)',
-                            ),
-                            BusyButton(
-                              kind: BusyKind.outlined,
-                              busy: busy && _how == 'print',
-                              onPressed: busy ? null : () => _save(print: true),
-                              icon: Icons.print,
-                              label: 'حفظ وطباعة (Ctrl+P)',
-                            ),
-                            if (!isReturn &&
-                                ref
-                                    .watch(sessionProvider)
-                                    .allows('equipment.trips'))
-                              BusyButton(
-                                kind: BusyKind.outlined,
-                                busy: busy && _how == 'trip',
-                                onPressed: busy
-                                    ? null
-                                    : () => _save(trip: true),
-                                icon: Icons.local_shipping_outlined,
-                                label: 'حفظ ورحّل للنقلات',
-                              ),
-                            if (widget.editId == null && !isReturn)
-                              BusyButton(
-                                kind: BusyKind.outlined,
-                                busy: busy && _how == 'again',
-                                onPressed: busy
-                                    ? null
-                                    : () => _save(again: true),
-                                label: 'حفظ وجديد (Ctrl+Shift+S)',
-                              ),
-                            if (widget.editId == null && !isReturn)
-                              OutlinedButton.icon(
-                                onPressed: busy ? null : _saveTemplate,
-                                icon: const Icon(Icons.bookmark_add_outlined),
-                                label: const Text('حفظ كنمط'),
-                              ),
-                            // a posted document cannot go back to a draft
-                            if (!widget.correct)
-                              BusyButton(
-                                kind: BusyKind.outlined,
-                                busy: busy && _how == 'draft',
-                                onPressed: busy
-                                    ? null
-                                    : () => _save(post: false),
-                                label: 'حفظ كمسودة',
-                              ),
-                            OutlinedButton(
-                              onPressed: closeWindow,
-                              child: const Text('إغلاق (Esc)'),
-                            ),
-                          ],
-                        ),
+                        _figured(_totalsBar),
                       ],
                     ),
                   ),

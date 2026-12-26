@@ -759,7 +759,37 @@ Uint8List _finishSheet(
   return Uint8List.fromList(ZipEncoder().encode(out)!);
 }
 
+/// What became of a print job. [success] means the printer or the system dialog
+/// took it, not that paper came out.
+enum PrintStatus { success, cancelled, failed, partial, unavailable }
+
+typedef PrintResult = ({PrintStatus status, String message});
+
+extension PrintResultOk on PrintResult {
+  bool get ok => status == PrintStatus.success;
+}
+
+/// What a posted document says until it could be signed.
+const pendingSeal = 'مرحّلة — بانتظار التوثيق';
+
 class ExportService {
+  /// The two ways a job leaves the program; replaced in tests.
+  static Future<bool> Function(Uint8List bytes, String name) systemJob =
+      (bytes, name) async =>
+          Printing.layoutPdf(onLayout: (_) async => bytes, name: name);
+  static Future<bool> Function(
+    Printer printer,
+    Uint8List bytes,
+    String name,
+    PdfPageFormat format,
+  )
+  directJob = (printer, bytes, name, format) async => Printing.directPrintPdf(
+    printer: printer,
+    onLayout: (_) async => bytes,
+    name: name,
+    format: format,
+  );
+
   /// Heavy encoding runs in a background isolate so the UI never freezes.
   /// The template [d] prints with: [chosen] by id, else the default of its
   /// kind; null prints the built-in layout. Wired by Services.
@@ -770,7 +800,12 @@ class ExportService {
   static Future<void> Function(DocSeal s)? printLog;
 
   static Future<void> _logPrint(TableDoc d, bool sent) async {
-    if (sent && d.seal != null) await printLog?.call(d.seal!);
+    if (!sent || d.seal == null) return;
+    try {
+      await printLog?.call(d.seal!);
+    } catch (_) {
+      // the paper has left: a count that could not be kept is no print failure
+    }
   }
 
   static Future<Uint8List> pdf(
@@ -785,12 +820,26 @@ class ExportService {
       try {
         signed = await sealer!(d.seal!);
       } catch (_) {
-        signed = const {'document.code': 'نسخة غير موثّقة'};
+        signed = const {'document.code': pendingSeal};
       }
-      d = d.withFields(signed);
+      final unsigned = (signed['document.qr'] ?? '').isEmpty;
+      d = d.withFields({
+        ...signed,
+        if (unsigned && signed.isNotEmpty)
+          'document.mark': signed['document.code'] ?? pendingSeal,
+      });
     }
     final options = (settings ?? PrintSettings()).encode();
     final template = unsaved ?? await templateFor?.call(d, settings?.template);
+    // a template that cannot carry the code never passes for the official one
+    if (d.seal != null &&
+        template != null &&
+        unsaved == null &&
+        officialProblem(Template.decode(template.json)) != null) {
+      d = d.withFields(const {
+        'document.mark': 'نسخة غير رسمية: لا يمكن التحقق منها',
+      });
+    }
     final font = await _loadFont();
     final head = await _head();
     return Isolate.run(
@@ -850,42 +899,81 @@ class ExportService {
   static Future<void> remember(TableDoc d, PrintSettings s) async =>
       saveSettings?.call('print:${printKind(d)}', s.encode());
 
-  static Future<bool> print(TableDoc d, [PrintSettings? settings]) async {
+  static PrintResult _failed(Object e) => (
+    status: PrintStatus.failed,
+    message:
+        'تعذرت الطباعة: $e. لم يتغير شيء في الدفاتر، ويمكنك إعادة الطباعة.',
+  );
+
+  /// Through the system's print dialog. Printing only reads: it posts nothing.
+  static Future<PrintResult> print(
+    TableDoc d, [
+    PrintSettings? settings,
+  ]) async {
     await _auth(d, 'print');
-    final bytes = await pdf(d, settings ?? await settingsFor(d));
-    final sent = await Printing.layoutPdf(
-      onLayout: (_) async => bytes,
-      name: d.title,
-    );
+    final bool sent;
+    try {
+      final bytes = await pdf(d, settings ?? await settingsFor(d));
+      sent = await systemJob(bytes, d.title);
+    } catch (e) {
+      return _failed(e);
+    }
     await _logPrint(d, sent);
-    return sent;
+    return sent
+        ? (status: PrintStatus.success, message: 'أُرسلت الوثيقة إلى الطباعة')
+        : (status: PrintStatus.cancelled, message: 'أُلغيت الطباعة');
   }
 
-  /// Returns saved path or null if cancelled.
   static Future<List<Printer>> printers() => Printing.listPrinters();
 
-  /// Sends [d] to [printer] as set. Printing only reads: it posts nothing.
-  static Future<bool> printDirect(
+  /// Sends [d] to [printer] as set.
+  static Future<PrintResult> printDirect(
     TableDoc d,
     PrintSettings settings,
     Printer printer,
   ) async {
     await _auth(d, 'print');
-    var bytes = await pdf(d, settings);
-    if (settings.pages.trim().isNotEmpty) {
-      bytes = await _onlyPages(bytes, settings);
-    }
-    var ok = true;
-    for (var i = 0; i < settings.copies && ok; i++) {
-      ok = await Printing.directPrintPdf(
-        printer: printer,
-        onLayout: (_) async => bytes,
-        name: d.title,
-        format: settings.format(wide: d.landscape),
+    if (!printer.isAvailable) {
+      return (
+        status: PrintStatus.unavailable,
+        message: 'الطابعة ${printer.name} غير متاحة: اختر غيرها وأعد الطباعة.',
       );
     }
-    await _logPrint(d, ok);
-    return ok;
+    var sent = 0;
+    Object? error;
+    try {
+      var bytes = await pdf(d, settings);
+      if (settings.pages.trim().isNotEmpty) {
+        bytes = await _onlyPages(bytes, settings);
+      }
+      while (sent < settings.copies) {
+        final ok = await directJob(
+          printer,
+          bytes,
+          d.title,
+          settings.format(wide: d.landscape),
+        );
+        if (!ok) break;
+        sent++;
+      }
+    } catch (e) {
+      error = e;
+    }
+    await _logPrint(d, sent > 0);
+    if (sent == settings.copies && error == null) {
+      return (
+        status: PrintStatus.success,
+        message: 'أُرسلت إلى ${printer.name}',
+      );
+    }
+    if (sent > 0) {
+      return (
+        status: PrintStatus.partial,
+        message:
+            'أُرسلت $sent من ${settings.copies} نسخ ثم توقفت الطباعة. راجع الطابعة قبل إعادة طباعة الباقي.',
+      );
+    }
+    return _failed(error ?? 'رفضت الطابعة ${printer.name} المهمة');
   }
 
   /// The chosen pages, redrawn at printing resolution.

@@ -4,6 +4,7 @@ import '../../core/excavation.dart';
 import '../../core/fixed.dart';
 import '../../core/services.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/grid_model.dart' show fold;
 import 'statements.dart';
 import 'weekly.dart';
 
@@ -178,7 +179,10 @@ Future<RData> _salesByPeriod(
       k,
       () => {'n': 0, 't': 0, 'p': 0, 'r': 0, 'b': 0},
     );
-    if (sg > 0) m['n'] = m['n']! + 1;
+    // a return, and the reversal of one, is not an invoice
+    if (sg > 0 && !(r['doc_type'] as String).endsWith('_return')) {
+      m['n'] = m['n']! + 1;
+    }
     m['t'] = m['t']! + sg * (r['total'] as int);
     m['p'] = m['p']! + sg * (r['paid'] as int);
     m['r'] = m['r']! + sg * (r['remaining'] as int);
@@ -214,8 +218,8 @@ Future<RData> _salesByPeriod(
       'العملة',
       'عدد الفواتير',
       'الصافي بعد المرتجعات',
-      'المدفوع',
-      'المتبقي',
+      'المدفوع عند الإنشاء',
+      'الآجل عند الإنشاء',
       'بالعملة المحاسبية ($base)',
     ],
     [
@@ -243,23 +247,28 @@ Future<RData> _salesByPeriod(
   );
 }
 
+/// Net sales or purchases of each product ([byParty] false) or of each customer
+/// or supplier. Parties and products are told apart by their record, not by
+/// their name, and quantities of different units are never added.
 Future<RData> _byItem(
   Services sv,
   RParams p,
   String type,
-  String groupSql,
-  String nameHeader,
-) async {
-  final like = _like(p).replaceAll('%', '').toLowerCase();
+  String nameHeader, {
+  bool byParty = false,
+}) async {
+  final like = fold(p.q.trim());
   final docs = await _docs(sv, p, type);
-  final agg = <String, Map<String, int>>{};
+  final agg =
+      <String, ({String name, String cur, List<int> v, Set<String> units})>{};
   for (final v in docs) {
     final its = await sv.db.q(
-      'SELECT i.*, pr.name pname FROM invoice_items i JOIN products pr ON pr.id=i.product_id WHERE i.invoice_id=? ORDER BY i.id',
+      'SELECT i.*, pr.name pname, u.name bunit FROM invoice_items i JOIN products pr ON pr.id=i.product_id JOIN units u ON u.id=pr.base_unit_id WHERE i.invoice_id=? ORDER BY i.id',
       [v['id']],
     );
     if (its.isEmpty) continue;
     final sg = v['sign'] as int;
+    final cur = '${v['currency_code']}';
     final nets = [
       for (final i in its)
         (i['line_total'] as int) - (i['alloc_discount'] as int),
@@ -270,70 +279,56 @@ Future<RData> _byItem(
       Fx.toBase(docNet, v['rate'] as int),
       nets,
     );
-    final isCust = groupSql.contains('c.name');
     for (var k = 0; k < its.length; k++) {
-      final g = isCust
+      final name = byParty
           ? ((v['cname'] as String?) ?? (type == 'sale' ? 'نقدي' : 'بدون مورد'))
           : '${its[k]['pname']}';
-      if (like.isNotEmpty && !g.toLowerCase().contains(like)) continue;
-      final key = '$g|${v['currency_code']}';
-      final m = agg.putIfAbsent(key, () => {'q': 0, 'a': 0, 'b': 0});
-      m['q'] = m['q']! + sg * (its[k]['qty_base'] as int);
-      m['a'] = m['a']! + sg * nets[k];
-      m['b'] = m['b']! + sg * shares[k];
+      if (like.isNotEmpty && !fold(name).contains(like)) continue;
+      final who = byParty ? v['contact_id'] : its[k]['product_id'];
+      final m = agg.putIfAbsent(
+        '$who|$cur',
+        () => (name: name, cur: cur, v: [0, 0, 0], units: <String>{}),
+      );
+      m.units.add('${its[k]['bunit']}');
+      m.v[0] += sg * (its[k]['qty_base'] as int);
+      m.v[1] += sg * nets[k];
+      m.v[2] += sg * shares[k];
     }
   }
-  final keys = agg.keys.toList()
-    ..sort((a, b) => agg[b]!['b']!.compareTo(agg[a]!['b']!));
-  final rows = [
-    for (final k in keys)
-      {
-        'gname': k.split('|')[0],
-        'cur': k.split('|')[1],
-        'q': agg[k]!['q'],
-        'amt': agg[k]!['a'],
-        'base': agg[k]!['b'],
-      },
-  ];
+  final rows = agg.values.toList()..sort((a, b) => b.v[2].compareTo(a.v[2]));
   final sums = <String, List<int>>{};
   for (final r in rows) {
-    _add(sums, r['cur'] as String, [r['amt'] as int, r['base'] as int]);
+    _add(sums, r.cur, [r.v[1], r.v[2]]);
   }
   return RData(
     subtotals: [
       for (final e in sums.entries)
-        _line(5, {
+        _line(6, {
           0: 'المجموع',
           1: e.key,
-          3: _m(e.value[0], e.key),
-          4: _m(e.value[1]),
+          4: _m(e.value[0], e.key),
+          5: _m(e.value[1]),
         }),
     ],
-    [
-      nameHeader,
-      'العملة',
-      'الكمية (وحدة أساسية)',
-      'المبلغ',
-      'بالعملة المحاسبية',
-    ],
+    [nameHeader, 'العملة', 'الوحدة', 'الكمية', 'المبلغ', 'بالعملة المحاسبية'],
     [
       for (final r in rows)
         [
-          '${r['gname']}',
-          '${r['cur']}',
-          _q(r['q']),
-          _m(r['amt'], r['cur']),
-          _m(r['base']),
+          r.name,
+          r.cur,
+          r.units.length == 1 ? r.units.first : 'وحدات مختلفة',
+          r.units.length == 1 ? _q(r.v[0]) : '',
+          _m(r.v[1], r.cur),
+          _m(r.v[2]),
         ],
     ],
-    numeric: {2, 3, 4},
-    totals: [
-      'المجموع',
-      '',
-      '',
-      '',
-      _m(rows.fold<int>(0, (a, r) => a + (r['base'] as int))),
-    ],
+    numeric: {3, 4, 5},
+    totals: rows.isEmpty
+        ? null
+        : _line(6, {
+            0: 'المجموع',
+            5: _m(rows.fold<int>(0, (a, r) => a + r.v[2])),
+          }),
   );
 }
 
@@ -643,20 +638,19 @@ final reportDefs = <RDef>[
     'sales_product',
     'إجمالي حركة المواد - مبيعات',
     'تجارية ومخزنية',
-    (sv, p) => _byItem(sv, p, 'sale', 'p.name', 'المادة'),
+    (sv, p) => _byItem(sv, p, 'sale', 'المادة'),
   ),
   RDef(
     'sales_customer',
     'المبيعات حسب الزبون',
     'تجارية ومخزنية',
-    (sv, p) => _byItem(sv, p, 'sale', "COALESCE(c.name,'نقدي')", 'الزبون'),
+    (sv, p) => _byItem(sv, p, 'sale', 'الزبون', byParty: true),
   ),
   RDef(
     'purch_supplier',
     'المشتريات حسب المورد',
     'تجارية ومخزنية',
-    (sv, p) =>
-        _byItem(sv, p, 'purchase', "COALESCE(c.name,'بدون مورد')", 'المورد'),
+    (sv, p) => _byItem(sv, p, 'purchase', 'المورد', byParty: true),
     needs: 'cost.view',
   ),
   RDef(
@@ -665,7 +659,7 @@ final reportDefs = <RDef>[
     'مالية',
     (sv, p) => _openReport(sv, p, true),
     needs: 'reports:view',
-    filters: {'range', 'cur', 'q'},
+    filters: {'asof', 'cur', 'q'},
   ),
   RDef(
     'open_suppliers',
@@ -673,7 +667,7 @@ final reportDefs = <RDef>[
     'مالية',
     (sv, p) => _openReport(sv, p, false),
     needs: 'reports:view',
-    filters: {'range', 'cur', 'q'},
+    filters: {'asof', 'cur', 'q'},
   ),
   RDef(
     'aging_customers',
@@ -681,7 +675,7 @@ final reportDefs = <RDef>[
     'مالية',
     (sv, p) => _agingReport(sv, p, true),
     needs: 'reports:view',
-    filters: {'range', 'cur', 'q'},
+    filters: {'asof', 'cur', 'q'},
   ),
   RDef(
     'aging_suppliers',
@@ -689,7 +683,7 @@ final reportDefs = <RDef>[
     'مالية',
     (sv, p) => _agingReport(sv, p, false),
     needs: 'reports:view',
-    filters: {'range', 'cur', 'q'},
+    filters: {'asof', 'cur', 'q'},
   ),
   RDef(
     'weekly',
@@ -851,16 +845,17 @@ final reportDefs = <RDef>[
     'تجارية ومخزنية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT pr.name,b.qty,b.value_base v FROM stock_balances b JOIN products pr ON pr.id=b.product_id WHERE b.qty<>0 AND has(pr.name,?) ORDER BY pr.name",
+        "SELECT pr.name,u.name unit,b.qty,b.value_base v FROM stock_balances b JOIN products pr ON pr.id=b.product_id JOIN units u ON u.id=pr.base_unit_id WHERE (b.qty<>0 OR b.value_base<>0) AND has(pr.name,?) ORDER BY pr.name",
         [_like(p)],
       );
       final base = await sv.accounting.baseCurrency();
       return RData(
-        ['المادة', 'الرصيد', 'متوسط التكلفة', 'القيمة ($base)'],
+        ['المادة', 'الوحدة', 'الرصيد', 'متوسط التكلفة', 'القيمة ($base)'],
         [
           for (final r in rows)
             [
               '${r['name']}',
+              '${r['unit']}',
               _q(r['qty']),
               (r['qty'] as int) > 0
                   ? Fx.money(
@@ -871,9 +866,10 @@ final reportDefs = <RDef>[
               _m(r['v']),
             ],
         ],
-        numeric: {1, 2, 3},
+        numeric: {2, 3, 4},
         totals: [
           'المجموع',
+          '',
           '',
           '',
           _m(rows.fold<int>(0, (a, r) => a + (r['v'] as int))),
@@ -1165,7 +1161,7 @@ final reportDefs2 = <RDef>[
     'مالية',
     (sv, p) async {
       final rows = await sv.db.q(
-        "SELECT c.name box,l.currency_code cur,e.source_type st,SUM(l.debit_orig) din,SUM(l.credit_orig) dout FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ?${_cur(p, 'l.currency_code')} GROUP BY c.id,e.source_type ORDER BY c.id,e.source_type",
+        "SELECT c.name box,l.currency_code cur,e.source_type st,SUM(l.debit_orig) din,SUM(l.credit_orig) dout FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ?${_cur(p, 'l.currency_code')} GROUP BY c.id,l.currency_code,e.source_type ORDER BY c.id,l.currency_code,e.source_type",
         [p.from, p.to],
       );
       final sums = <String, List<int>>{};
@@ -1205,7 +1201,7 @@ final reportDefs2 = <RDef>[
     'مالية',
     (sv, p) => _partyBalances(sv, p, '1200', true),
     needs: 'reports.financial',
-    filters: {'range', 'cur', 'q'},
+    filters: {'asof', 'cur', 'q'},
   ),
   RDef(
     'suppliers_bal',
@@ -1213,7 +1209,7 @@ final reportDefs2 = <RDef>[
     'مالية',
     (sv, p) => _partyBalances(sv, p, '2100', false),
     needs: 'reports.financial',
-    filters: {'range', 'cur', 'q'},
+    filters: {'asof', 'cur', 'q'},
   ),
   RDef(
     'recv_pay',
@@ -1244,7 +1240,9 @@ final reportDefs2 = <RDef>[
     (sv, p) => _ledger(
       sv,
       p,
-      "substr(a.code,1,4) IN ('5200','5300','5400','5700','5800','5810')",
+      // cost of goods, internal freight, exchange and count differences have
+      // statements of their own
+      "a.type='expense' AND substr(a.code,1,4) NOT IN ('5100','5390','5500','5600')",
       [],
     ),
     needs: 'reports.financial',
@@ -1375,7 +1373,19 @@ final reportDefs2 = <RDef>[
         "SELECT v.id,e.name,v.currency_code cur,v.start_date,v.end_date,sgn.sg*v.earned earned,sgn.sg*v.advance_deducted advance_deducted,sgn.sg*v.net net FROM payroll_entries v JOIN employees e ON e.id=v.employee_id ${_signed('v', 'payroll', 'end_date')} WHERE has(e.name,?)${_cur(p, 'v.currency_code')} ORDER BY v.end_date,v.id",
         [..._signedArgs(p), _like(p)],
       );
+      // an advance not deducted yet is money paid all the same
+      final advances = await sv.db.q(
+        "SELECT v.id,v.date,e.name,v.currency_code cur,sgn.sg*v.amount amount FROM vouchers v JOIN employees e ON e.id=v.employee_id ${_signed('v', 'voucher', 'date')} WHERE v.voucher_type='advance' AND has(e.name,?)${_cur(p, 'v.currency_code')} ORDER BY v.date,v.id",
+        [..._signedArgs(p), _like(p)],
+      );
+      final paid = <String, int>{};
+      for (final r in advances) {
+        paid['${r['cur']}'] = (paid['${r['cur']}'] ?? 0) + (r['amount'] as int);
+      }
       final sums = <String, List<int>>{};
+      for (final cur in paid.keys) {
+        _add(sums, cur, [0, 0, 0]);
+      }
       for (final r in rows) {
         _add(sums, '${r['cur']}', [
           r['earned'] as int,
@@ -1386,15 +1396,24 @@ final reportDefs2 = <RDef>[
       return RData(
         subtotals: [
           for (final e in sums.entries)
-            _line(6, {
+            _line(7, {
               0: 'المجموع',
               2: e.key,
               3: _m(e.value[0], e.key),
               4: _m(e.value[1], e.key),
               5: _m(e.value[2], e.key),
+              6: _m(paid[e.key] ?? 0, e.key),
             }),
         ],
-        ['العامل', 'الفترة', 'العملة', 'المستحق', 'السلف المخصومة', 'الصافي'],
+        [
+          'العامل',
+          'الفترة',
+          'العملة',
+          'المستحق',
+          'السلف المخصومة',
+          'الصافي',
+          'سلف مدفوعة',
+        ],
         [
           for (final r in rows)
             [
@@ -1404,10 +1423,24 @@ final reportDefs2 = <RDef>[
               _m(r['earned'], r['cur']),
               _m(r['advance_deducted'], r['cur']),
               _m(r['net'], r['cur']),
+              '',
+            ],
+          for (final r in advances)
+            [
+              '${r['name']}',
+              'سلفة ${r['date']}',
+              '${r['cur']}',
+              '',
+              '',
+              '',
+              _m(r['amount'], r['cur']),
             ],
         ],
-        numeric: {3, 4, 5},
-        refs: [for (final r in rows) 'payroll:${r['id']}'],
+        numeric: {3, 4, 5, 6},
+        refs: [
+          for (final r in rows) 'payroll:${r['id']}',
+          for (final r in advances) 'voucher:${r['id']}',
+        ],
       );
     },
     needs: 'payroll:view',
@@ -1678,7 +1711,7 @@ Future<RData> _auditCenter(Services sv, RParams p) async {
 /// period and what is still owed to them today.
 Future<RData> _driverTrips(Services sv, RParams p) async {
   final rows = await sv.db.q(
-    "SELECT i.id,i.date,i.number,c.name sup,e.name en,d.id did,d.name dn,i.driver_trips n,i.driver_rate r,COALESCE(i.driver_currency,i.currency_code) cur,i.driver_area area FROM invoices i JOIN employees d ON d.id=i.driver_id LEFT JOIN contacts c ON c.id=i.contact_id LEFT JOIN equipment e ON e.id=i.freight_equipment_id WHERE i.status='posted' AND i.date BETWEEN ? AND ? AND has(d.name,?) ORDER BY d.name,d.id,i.date,i.id",
+    "SELECT i.id,i.date,i.fiscal_year||'-'||i.number number,c.name sup,e.name en,d.id did,d.name dn,i.driver_trips n,i.driver_rate r,COALESCE(i.driver_currency,i.currency_code) cur,i.driver_area area FROM invoices i JOIN employees d ON d.id=i.driver_id LEFT JOIN contacts c ON c.id=i.contact_id LEFT JOIN equipment e ON e.id=i.freight_equipment_id WHERE i.status='posted' AND i.date BETWEEN ? AND ? AND has(d.name,?) ORDER BY d.name,d.id,i.date,i.id",
     [p.from, p.to, _like(p)],
   );
   final out = <List<String>>[];
@@ -1754,7 +1787,7 @@ Future<RData> _driverTrips(Services sv, RParams p) async {
 
 Future<RData> _trips(Services sv, RParams p, String kind) async {
   final rows = await sv.db.q(
-    "SELECT t.id,t.date,e.name en,t.quarry,pr.name pn,t.trips_count n,t.qty_actual q,t.trip_cost c,t.currency_code cur,t.driver FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products pr ON pr.id=t.product_id WHERE t.stock_state<>'cancelled' AND t.kind=? AND t.date BETWEEN ? AND ? AND (has(COALESCE(pr.name,''),?) OR has(COALESCE(t.quarry,''),?) OR has(COALESCE(t.driver,''),?) OR has(e.name,?))${_cur(p, 't.currency_code')} ORDER BY t.date,t.id",
+    "SELECT t.id,t.date,e.name en,t.quarry,pr.name pn,u.name unit,t.trips_count n,t.qty_actual q,t.trip_cost c,t.currency_code cur,t.driver FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products pr ON pr.id=t.product_id LEFT JOIN units u ON u.id=pr.base_unit_id WHERE t.stock_state<>'cancelled' AND t.kind=? AND t.date BETWEEN ? AND ? AND (has(COALESCE(pr.name,''),?) OR has(COALESCE(t.quarry,''),?) OR has(COALESCE(t.driver,''),?) OR has(e.name,?))${_cur(p, 't.currency_code')} ORDER BY t.date,t.id",
     [kind, p.from, p.to, _like(p), _like(p), _like(p), _like(p)],
   );
   return RData(
@@ -1765,7 +1798,9 @@ Future<RData> _trips(Services sv, RParams p, String kind) async {
       'المادة',
       'النقلات',
       'الكمية',
+      'الوحدة',
       'تكلفة النقلة',
+      'العملة',
       'السائق',
     ],
     [
@@ -1777,11 +1812,13 @@ Future<RData> _trips(Services sv, RParams p, String kind) async {
           '${r['pn'] ?? ''}',
           '${r['n']}',
           _q(r['q']),
+          '${r['unit'] ?? ''}',
           _m(r['c'], r['cur']),
+          '${r['cur']}',
           '${r['driver'] ?? ''}',
         ],
     ],
-    numeric: {4, 5, 6},
+    numeric: {4, 5, 7},
     refs: [for (final r in rows) 'trip:${r['id']}'],
     totals: [
       'المجموع',
@@ -1789,7 +1826,11 @@ Future<RData> _trips(Services sv, RParams p, String kind) async {
       '',
       '',
       '${rows.fold<int>(0, (a, r) => a + (r['n'] as int))}',
-      _q(rows.fold<int>(0, (a, r) => a + (r['q'] as int))),
+      {for (final r in rows) '${r['unit']}'}.length == 1
+          ? _q(rows.fold<int>(0, (a, r) => a + (r['q'] as int)))
+          : '',
+      '',
+      '',
       '',
       '',
     ],

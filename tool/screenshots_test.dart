@@ -44,7 +44,11 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('screenshots', (t) async {
-    t.view.physicalSize = const Size(1366, 768);
+    // SIZE=911x512 is 1366x768 at Windows 150%; SHOTS says where they go
+    final size = (Platform.environment['SIZE'] ?? '1366x768').split('x');
+    final dir = Platform.environment['SHOTS'] ?? 'docs/screenshots';
+    Directory(dir).createSync(recursive: true);
+    t.view.physicalSize = Size(double.parse(size[0]), double.parse(size[1]));
     t.view.devicePixelRatio = 1.0;
     addTearDown(t.view.reset);
     await t.runAsync(() async {
@@ -52,11 +56,15 @@ void main() {
       await setup();
       await sv.accounting.setSetting('first_run_done', '1');
       await sv.accounting.setSetting('center_name', 'مركز تجريبي لمواد البناء');
+      await db.upd('UPDATE contacts SET name=? WHERE id=?', [
+        'مؤسسة الإعمار الحديثة للمقاولات وتجارة مواد البناء',
+        cust,
+      ]);
     });
     late int invoice;
     await t.runAsync(() async {
       await sv.trading.saveAndPost(
-        purchase(sand, m3, '200', '10', paid: '2000'),
+        purchase(sand, m3, '200000', '1250', contact: supp),
       );
       for (var i = 0; i < 4; i++) {
         invoice = await sv.trading.saveAndPost(
@@ -66,7 +74,7 @@ void main() {
                 productId: sand,
                 unitId: m3,
                 qty: d('${i + 2}'),
-                unitPrice: d('15'),
+                unitPrice: d('98765.43'),
               ),
             ],
             contact: cust,
@@ -111,7 +119,7 @@ void main() {
         final image = await r.toImage();
         final png = await image.toByteData(format: ui.ImageByteFormat.png);
         File(
-          'docs/screenshots/$name.png',
+          '$dir/$name.png',
         ).writeAsBytesSync(png!.buffer.asUint8List());
       });
     }
@@ -123,6 +131,8 @@ void main() {
     await shot('sales-invoice');
     close();
     await settleUi(t);
+    c.read(navProvider.notifier).go(Sec.purchases);
+    await shot('purchases');
     showVoucherDialog(ctx, 'receipt');
     await shot('receipt');
     close();

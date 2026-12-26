@@ -1129,31 +1129,32 @@ class TradingService {
     ))!;
     final purchase = h['doc_type'] == 'purchase';
     final rows = await db.q(
-      'SELECT product_id p, SUM(qty_base) q FROM invoice_items WHERE invoice_id=? GROUP BY product_id ORDER BY MIN(id)',
+      'SELECT i.product_id p, p.base_unit_id u, SUM(i.qty_base) q FROM invoice_items i JOIN products p ON p.id=i.product_id WHERE i.invoice_id=? GROUP BY i.product_id ORDER BY MIN(i.id)',
       [invoiceId],
     );
-    // the driver's count of loads is for the whole invoice
+    // one invoice is one load of the truck, whatever it carried; the driver's
+    // own count stands when he made several
     final paid = (h['driver_trips'] as int?) ?? 0;
-    for (final r in rows) {
-      await db.ins(
-        'INSERT INTO equipment_trips(equipment_id,date,kind,quarry,product_id,trips_count,qty_actual,driver,purchase_invoice_id,sale_invoice_id,notes,created_by,request_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        [
-          equipmentId,
-          h['date'],
-          purchase ? 'inbound' : 'outbound',
-          purchase ? h['party'] : null,
-          r['p'],
-          rows.length == 1 && paid > 0 ? paid : 1,
-          r['q'],
-          h['dname'],
-          purchase ? invoiceId : null,
-          purchase ? null : invoiceId,
-          'من فاتورة ${purchase ? 'شراء' : 'بيع'} ${h['fiscal_year']}-${h['number']}',
-          acc.userId,
-          'invoice:$invoiceId',
-        ],
-      );
-    }
+    final oneUnit = rows.map((r) => r['u']).toSet().length == 1;
+    await db.ins(
+      'INSERT INTO equipment_trips(equipment_id,date,kind,quarry,product_id,trips_count,qty_actual,driver,purchase_invoice_id,sale_invoice_id,notes,created_by,request_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      [
+        equipmentId,
+        h['date'],
+        purchase ? 'inbound' : 'outbound',
+        purchase ? h['party'] : null,
+        rows.length == 1 ? rows.single['p'] : null,
+        paid > 0 ? paid : 1,
+        // cubic metres and bags are not added together
+        oneUnit ? rows.fold<int>(0, (a, r) => a + (r['q'] as int)) : 0,
+        h['dname'],
+        purchase ? invoiceId : null,
+        purchase ? null : invoiceId,
+        'من فاتورة ${purchase ? 'شراء' : 'بيع'} ${h['fiscal_year']}-${h['number']}',
+        acc.userId,
+        'invoice:$invoiceId',
+      ],
+    );
   }
 
   /// The truck whose log invoice [id] was written to, if it was.

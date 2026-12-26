@@ -42,7 +42,26 @@ const fieldLabels = <String, String>{
   'document.words': 'المبلغ كتابة',
   'document.notes': 'ملاحظات',
   'document.code': 'رمز التحقق',
-  'customer.name': 'الطرف',
+  'customer.name': 'الطرف (اسم الحساب)',
+  'customer.code': 'رمز الحساب',
+  'customer.phone': 'هاتف الطرف',
+  'customer.address': 'عنوان الطرف',
+  'document.type': 'نوع المستند',
+  'document.currency': 'العملة',
+  'document.rate': 'سعر الصرف',
+  'document.subtotal': 'المجموع قبل الحسم',
+  'document.discount': 'الحسم',
+  'document.transport': 'أجرة النقل',
+  'document.paid': 'المدفوع عند الإصدار',
+  'document.remaining': 'المتبقي عند الإصدار',
+  'statement.from': 'الكشف من تاريخ',
+  'statement.to': 'الكشف إلى تاريخ',
+  'statement.opening': 'الرصيد الافتتاحي',
+  'statement.debit': 'مجموع المدين',
+  'statement.credit': 'مجموع الدائن',
+  'statement.closing': 'الرصيد الختامي (له/عليه)',
+  'issue.number': 'رقم الإصدار',
+  'issue.date': 'تاريخ الإصدار',
   'user.name': 'المستخدم',
   'print.date': 'تاريخ الطباعة',
   'page': 'رقم الصفحة',
@@ -231,6 +250,53 @@ class Template {
       throw const FormatException('الملف ليس قالب طباعة صالحاً');
     }
   }
+}
+
+/// The kinds of template whose paper is signed.
+const signedKinds = {'فاتورة مبيعات', 'مرتجع مبيعات', 'كشف حساب'};
+
+/// Why paper printed with [t] could not be checked afterwards, or null: the
+/// code and its short text must be there, large and dark enough, inside the
+/// page and clear of pictures.
+String? officialProblem(Template t) {
+  final inner = t.width - 2 * t.margin;
+  bool inside(TElement e) =>
+      !e.hidden &&
+      e.x + e.w <= inner + .5 &&
+      e.y + e.h <= t.band(e.band) + .5;
+  final codes = t.elements.where((e) => e.type == ElementType.qr && !e.hidden);
+  if (codes.isEmpty) return 'لا يحوي رمز التحقق (QR)';
+  final qr = codes.where(inside).firstOrNull;
+  if (qr == null) return 'رمز التحقق (QR) خارج حدود الصفحة';
+  if (qr.w < 18 || qr.h < 18) return 'رمز التحقق (QR) أصغر من 18 مم';
+  final r = (qr.color >> 16) & 255,
+      g = (qr.color >> 8) & 255,
+      b = qr.color & 255;
+  if (qr.opacity < .9 || .3 * r + .59 * g + .11 * b > 110) {
+    return 'رمز التحقق (QR) باهت لا يُقرأ';
+  }
+  bool covers(TElement e) =>
+      e != qr &&
+      !e.hidden &&
+      e.band == qr.band &&
+      (e.type == ElementType.image || (e.fill != null && e.y >= qr.y)) &&
+      e.x < qr.x + qr.w &&
+      qr.x < e.x + e.w &&
+      e.y < qr.y + qr.h &&
+      qr.y < e.y + e.h;
+  if (t.elements.any(covers)) return 'رمز التحقق (QR) تغطيه صورة أو خلفية';
+  if (!t.elements.any(
+    (e) => inside(e) && e.text.contains('{{document.code}}'),
+  )) {
+    return 'لا يحوي نص رمز التحقق';
+  }
+  const amounts = ['document.footer', 'document.total', 'statement.closing'];
+  if (!t.elements.any(
+    (e) => inside(e) && amounts.any((k) => e.text.contains('{{$k}}')),
+  )) {
+    return 'لا يظهر فيه الإجمالي أو أسطر الخاتمة';
+  }
+  return null;
 }
 
 /// [text] with every {{key}} replaced; an unknown or missing key leaves nothing.

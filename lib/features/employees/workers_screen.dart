@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import '../reports/delete_doc.dart';
 import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
@@ -36,6 +37,8 @@ const _cfg = MasterConfig(
   title: 'عامل',
   table: 'employees',
   module: 'employees',
+  sql:
+      "SELECT *, CASE pay_mode WHEN 'weekly' THEN 'أسبوعي' WHEN 'monthly' THEN 'شهري ثابت' WHEN 'trip' THEN 'بالنقلة' ELSE 'يومي' END pay_mode_h FROM employees",
   orderBy: 'name',
   searchCols: ['name', 'code', 'phone'],
   cols: [
@@ -43,7 +46,7 @@ const _cfg = MasterConfig(
     Col('الاسم', 'name', flex: 2),
     Col('الوظيفة', 'job_title'),
     Col('الهاتف', 'phone'),
-    Col('النظام', 'pay_mode', fmt: _sys),
+    Col('النظام', 'pay_mode_h'),
     Col('الأجر', 'wage', type: CT.money, curKey: 'currency_code'),
     Col('أجرة النقلة', 'trip_rate', type: CT.money, curKey: 'currency_code'),
     Col('العملة', 'currency_code'),
@@ -104,13 +107,6 @@ const _cfg = MasterConfig(
   ],
 );
 
-String _sys(DRow r) => switch (r['pay_mode'] ?? r['pay_system']) {
-  'weekly' => 'أسبوعي',
-  'monthly' => 'شهري ثابت',
-  'trip' => 'بالنقلة',
-  _ => 'يومي',
-};
-
 class _Payroll extends ConsumerStatefulWidget {
   const _Payroll();
   @override
@@ -161,7 +157,9 @@ class _PS extends ConsumerState<_Payroll> {
     ref
         .read(servicesProvider)
         .db
-        .q("SELECT id,name FROM employees e WHERE active=1 OR EXISTS(SELECT 1 FROM attendance a WHERE a.employee_id=e.id AND a.date>COALESCE((SELECT MAX(p.end_date) FROM payroll_entries p WHERE p.employee_id=e.id AND p.status<>'cancelled'),'')) ORDER BY name")
+        .q(
+          "SELECT id,name FROM employees e WHERE active=1 OR EXISTS(SELECT 1 FROM attendance a WHERE a.employee_id=e.id AND a.date>COALESCE((SELECT MAX(p.end_date) FROM payroll_entries p WHERE p.employee_id=e.id AND p.status<>'cancelled'),'')) ORDER BY name",
+        )
         .then((r) {
           if (mounted)
             setState(
@@ -382,7 +380,7 @@ class _PS extends ConsumerState<_Payroll> {
                     ],
                     if (editing != null) ...[
                       gap(),
-                      OutlinedButton(
+                      OutlinedButton(style: Act.close.quiet, 
                         onPressed: _stopEditing,
                         child: const Text('إلغاء التعديل'),
                       ),
@@ -393,7 +391,7 @@ class _PS extends ConsumerState<_Payroll> {
                       Row(
                         children: [
                           Expanded(
-                            child: OutlinedButton(
+                            child: OutlinedButton(style: Act.add.quiet, 
                               onPressed: () => showVoucherDialog(
                                 context,
                                 'wage',
@@ -404,7 +402,7 @@ class _PS extends ConsumerState<_Payroll> {
                           ),
                           gap(),
                           Expanded(
-                            child: OutlinedButton(
+                            child: OutlinedButton(style: Act.add.quiet, 
                               onPressed: () => showVoucherDialog(
                                 context,
                                 'advance',
@@ -415,7 +413,7 @@ class _PS extends ConsumerState<_Payroll> {
                           ),
                           gap(),
                           Expanded(
-                            child: OutlinedButton(
+                            child: OutlinedButton(style: Act.add.quiet, 
                               onPressed: () => showVoucherDialog(
                                 context,
                                 'advance_return',
@@ -437,7 +435,7 @@ class _PS extends ConsumerState<_Payroll> {
           child: PagedBox(
             query: ref.read(servicesProvider).db.q,
             sql:
-                "SELECT p.*, e.name FROM payroll_entries p JOIN employees e ON e.id=p.employee_id WHERE p.number>0 ORDER BY p.end_date DESC,p.id DESC",
+                "SELECT p.*, p.start_date||' إلى '||p.end_date period, e.name FROM payroll_entries p JOIN employees e ON e.id=p.employee_id WHERE p.number>0 ORDER BY p.end_date DESC,p.id DESC",
             upward: true,
             stamp: listStamp,
             builder: (_, rows) => DataGrid(
@@ -445,12 +443,7 @@ class _PS extends ConsumerState<_Payroll> {
               cols: [
                 Col('الرقم', 'number', fmt: docNo),
                 const Col('العامل', 'name', flex: 2),
-                Col(
-                  'الفترة',
-                  'start_date',
-                  flex: 2,
-                  fmt: (r) => '${r['start_date']} إلى ${r['end_date']}',
-                ),
+                const Col('الفترة', 'period', flex: 2),
                 const Col(
                   'المستحق',
                   'earned',

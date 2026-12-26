@@ -1,3 +1,6 @@
+import '../../app/actions.dart';
+import '../../core/widgets/grid_model.dart' show sqlWords;
+import '../../core/widgets/paged.dart';
 import '../../core/widgets/attachments_dialog.dart';
 import 'cheques_tab.dart';
 import '../../core/widgets/form_dialog.dart';
@@ -239,7 +242,7 @@ class _MS extends ConsumerState<_Movements> {
                   s.allows('treasury.payment') ||
                   s.allows('treasury.expense')) ...[
                 if (s.can('treasury.receipt'))
-                  FilledButton.icon(
+                  FilledButton.icon(style: Act.add.filled, 
                     onPressed: () async {
                       await showVoucherDialog(context, 'receipt');
                       reload();
@@ -248,7 +251,7 @@ class _MS extends ConsumerState<_Movements> {
                     label: const Text('سند قبض'),
                   ),
                 if (s.can('treasury.payment'))
-                  FilledButton.icon(
+                  FilledButton.icon(style: Act.add.filled, 
                     onPressed: () async {
                       await showVoucherDialog(context, 'payment');
                       reload();
@@ -256,7 +259,7 @@ class _MS extends ConsumerState<_Movements> {
                     icon: const Icon(Icons.north_east),
                     label: const Text('سند صرف'),
                   ),
-                OutlinedButton.icon(
+                OutlinedButton.icon(style: Act.add.quiet, 
                   onPressed: () async {
                     await showBatchVoucherDialog(context);
                     reload();
@@ -273,7 +276,7 @@ class _MS extends ConsumerState<_Movements> {
                     icon: const Icon(Icons.balance),
                     label: const Text('تسوية ذمة'),
                   ),
-                OutlinedButton(
+                OutlinedButton(style: Act.add.quiet, 
                   onPressed: () async {
                     await showVoucherDialog(context, 'expense');
                     reload();
@@ -351,96 +354,77 @@ class _VS extends ConsumerState<_Vouchers> {
       to = kept.text('to', today()),
       q = kept.text('q');
   final deb = Debouncer();
-  late Future<List<DRow>> f;
+  int stamp = 0;
 
-  @override
-  void initState() {
-    super.initState();
-    f = _load();
-  }
+  static final _types = sqlWords('v.voucher_type', {
+    for (final t in const [
+      'receipt',
+      'payment',
+      'expense',
+      'advance',
+      'wage',
+      'drawing',
+      'capital',
+      'transfer',
+      'exchange',
+      'adjustment',
+    ])
+      t: typeCode(t),
+  });
 
-  static const _ps = 100;
-  int page = 0;
-  bool more = false;
+  /// The one source of the rows, their totals and the export.
+  String get _sql =>
+      "SELECT v.*, $_types type_h, COALESCE(c.name,e.name,'') party_h FROM vouchers v LEFT JOIN contacts c ON c.id=v.contact_id LEFT JOIN employees e ON e.id=v.employee_id WHERE v.number>0 AND v.date BETWEEN ? AND ? AND (has(COALESCE(c.name,''),?) OR has(COALESCE(e.name,''),?) OR has(COALESCE(v.description,''),?)) ORDER BY v.date DESC, v.id DESC";
 
-  Future<List<DRow>> _load() async {
-    final rows = await _query();
-    more = rows.length > _ps;
-    // pages go from the newest back; a page reads from oldest to newest
-    return (more ? rows.sublist(0, _ps) : rows).reversed.toList();
-  }
+  List<Object?> get _args => [
+    from.text,
+    to.text,
+    ...List.filled(3, '%${q.text.trim()}%'),
+  ];
 
-  Future<List<DRow>> _query() => ref.read(servicesProvider).db.q(
-    "SELECT v.*, c.name party, e.name emp FROM vouchers v LEFT JOIN contacts c ON c.id=v.contact_id LEFT JOIN employees e ON e.id=v.employee_id WHERE v.number>0 AND v.date BETWEEN ? AND ? AND (has(COALESCE(c.name,''),?) OR has(COALESCE(e.name,''),?) OR has(COALESCE(v.description,''),?)) ORDER BY v.date DESC, v.id DESC LIMIT ${_ps + 1} OFFSET ${page * _ps}",
-    [
-      from.text,
-      to.text,
-      '%${q.text.trim()}%',
-      '%${q.text.trim()}%',
-      '%${q.text.trim()}%',
-    ],
-  );
-
-  /// Totals of EVERY voucher matching the filters (not just this page), per
-  /// currency: money in, money out, and how many documents.
-  Future<List<DRow>> _totals() => ref.read(servicesProvider).db.q(
-    "SELECT v.currency_code cur, COUNT(*) n, COALESCE(SUM(CASE WHEN v.voucher_type IN ('receipt','capital') THEN v.amount ELSE 0 END),0) inn, COALESCE(SUM(CASE WHEN v.voucher_type IN ('payment','expense','advance','wage','drawing') THEN v.amount ELSE 0 END),0) out, COALESCE(SUM(v.voucher_type='transfer'),0) transfers, COALESCE(SUM(v.voucher_type='exchange'),0) exchanges, COALESCE(SUM(v.voucher_type='adjustment'),0) adjustments FROM vouchers v LEFT JOIN contacts c ON c.id=v.contact_id LEFT JOIN employees e ON e.id=v.employee_id WHERE v.status='posted' AND v.date BETWEEN ? AND ? AND (has(COALESCE(c.name,''),?) OR has(COALESCE(e.name,''),?) OR has(COALESCE(v.description,''),?)) GROUP BY v.currency_code ORDER BY v.currency_code",
-    [
-      from.text,
-      to.text,
-      '%${q.text.trim()}%',
-      '%${q.text.trim()}%',
-      '%${q.text.trim()}%',
-    ],
-  );
-
-  late Future<List<DRow>> totals = _totals();
-
-  Widget _totalsBar() => FutureBuilder<List<DRow>>(
-    future: totals,
-    builder: (_, snap) {
-      final rows = snap.data ?? const <DRow>[];
-      if (rows.isEmpty) return const SizedBox.shrink();
-      return Container(
-        width: double.infinity,
-        margin: const EdgeInsets.only(top: 6),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        color: C.bg,
-        child: Wrap(
-          spacing: 24,
-          runSpacing: 4,
-          children: [
-            for (final r in rows)
-              Text(
-                bidi(
-                  '${r['cur']}: ${r['n']} سند • قبض ${fmtMoney(r['inn'] as int, r['cur'] as String)} • صرف ${fmtMoney(r['out'] as int, r['cur'] as String)} • صافي ${fmtMoney((r['inn'] as int) - (r['out'] as int), r['cur'] as String)}'
-                  // box-to-box moves are neither receipts nor expenses
-                  '${r['transfers'] == 0 ? '' : ' • تحويلات ${r['transfers']}'}'
-                  '${r['exchanges'] == 0 ? '' : ' • صرافة ${r['exchanges']}'}'
-                  '${r['adjustments'] == 0 ? '' : ' • تسويات ${r['adjustments']}'}',
-                ),
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-          ],
+  /// Money in, money out and how many posted documents, per currency, of the
+  /// vouchers the list asks for.
+  Future<Widget> _totals(String sql, List<Object?> args) async => _totalsBar(
+    await ref
+        .read(servicesProvider)
+        .db
+        .q(
+          "SELECT currency_code cur, COUNT(*) n, COALESCE(SUM(CASE WHEN voucher_type IN ('receipt','capital') THEN amount ELSE 0 END),0) inn, COALESCE(SUM(CASE WHEN voucher_type IN ('payment','expense','advance','wage','drawing') THEN amount ELSE 0 END),0) out, COALESCE(SUM(voucher_type='transfer'),0) transfers, COALESCE(SUM(voucher_type='exchange'),0) exchanges, COALESCE(SUM(voucher_type='adjustment'),0) adjustments FROM ($sql) WHERE status='posted' GROUP BY currency_code ORDER BY currency_code",
+          args,
         ),
-      );
-    },
   );
+
+  Widget _totalsBar(List<DRow> rows) {
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      color: C.bg,
+      child: Wrap(
+        spacing: 24,
+        runSpacing: 4,
+        children: [
+          for (final r in rows)
+            Text(
+              bidi(
+                '${r['cur']}: ${r['n']} سند • قبض ${fmtMoney(r['inn'] as int, r['cur'] as String)} • صرف ${fmtMoney(r['out'] as int, r['cur'] as String)} • صافي ${fmtMoney((r['inn'] as int) - (r['out'] as int), r['cur'] as String)}'
+                // box-to-box moves are neither receipts nor expenses
+                '${r['transfers'] == 0 ? '' : ' • تحويلات ${r['transfers']}'}'
+                '${r['exchanges'] == 0 ? '' : ' • صرافة ${r['exchanges']}'}'
+                '${r['adjustments'] == 0 ? '' : ' • تسويات ${r['adjustments']}'}',
+              ),
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+        ],
+      ),
+    );
+  }
 
   void reload() {
     // a window may close after its list is gone
-    if (!mounted) return;
-    setState(() {
-      page = 0;
-      f = _load();
-      totals = _totals();
-    });
+    if (mounted) setState(() => stamp++);
   }
-
-  void _go(int p) => setState(() {
-    page = p;
-    f = _load();
-  });
 
   Future<void> _cancel(DRow r) async {
     if (!await confirm(
@@ -492,27 +476,23 @@ class _VS extends ConsumerState<_Vouchers> {
           ),
           gap(),
           Expanded(
-            child: AsyncBox<List<DRow>>(
-              future: f,
+            child: PagedBox(
+              upward: true,
+              pageSize: 100,
+              query: ref.read(servicesProvider).db.q,
+              sql: _sql,
+              args: _args,
+              stamp: stamp,
+              totals: _totals,
               builder: (_, rows) => DataGrid(
                 copyModule: 'treasury',
                 empty:
                     'لا سندات مطابقة بين ${from.text} و ${to.text}. وسّع المدة أو أضف سنداً من تبويب «الصناديق والحركة»',
                 cols: [
                   Col('الرقم', 'number', fmt: docNo),
-                  Col(
-                    'النوع',
-                    'voucher_type',
-                    flex: 2,
-                    fmt: (r) => typeCode(r['voucher_type'] as String),
-                  ),
+                  const Col('النوع', 'type_h', flex: 2),
                   const Col('التاريخ', 'date'),
-                  Col(
-                    'الطرف',
-                    'party',
-                    flex: 2,
-                    fmt: (r) => (r['party'] ?? r['emp'] ?? '').toString(),
-                  ),
+                  const Col('الطرف', 'party_h', flex: 2),
                   const Col(
                     'المبلغ',
                     'amount',
@@ -591,8 +571,6 @@ class _VS extends ConsumerState<_Vouchers> {
               ),
             ),
           ),
-          PageBar(page: page, hasMore: more, onPage: _go),
-          _totalsBar(),
         ],
       ),
     );
@@ -651,7 +629,7 @@ class _CS extends ConsumerState<_Closing> {
             decoration: const InputDecoration(labelText: 'سبب الفرق (إلزامي)'),
           ),
           actions: [
-            TextButton(
+            TextButton(style: Act.close.quiet, 
               onPressed: () => Navigator.pop(dc),
               child: const Text('إلغاء'),
             ),
@@ -699,11 +677,11 @@ class _CS extends ConsumerState<_Closing> {
           ),
         ),
         actions: [
-          TextButton(
+          TextButton(style: Act.close.quiet, 
             onPressed: () => Navigator.pop(dc),
             child: const Text('رجوع'),
           ),
-          FilledButton(
+          FilledButton(style: Act.delete.filled, 
             onPressed: () => Navigator.pop(dc, rc.text.trim()),
             child: const Text('إلغاء الإغلاق'),
           ),
@@ -813,7 +791,7 @@ class _CS extends ConsumerState<_Closing> {
                         ),
                         if (b['last_id'] != null) ...[
                           gap(),
-                          OutlinedButton(
+                          OutlinedButton(style: Act.delete.quiet, 
                             onPressed: () => _cancelClosing(b),
                             child: const Text('إلغاء الإغلاق'),
                           ),

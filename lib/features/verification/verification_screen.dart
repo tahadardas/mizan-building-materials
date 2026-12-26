@@ -1,5 +1,6 @@
 // «التحقق من المستندات»: a scanner, a picture, the code or the number; what was
 // signed beside the paper in hand.
+import '../../app/actions.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -44,6 +45,9 @@ class _State extends ConsumerState<VerificationScreen> {
   final input = TextEditingController();
   final focus = FocusNode();
   Verification? result;
+
+  /// Several documents under the typed number, waiting to be chosen from.
+  List<Match> found = const [];
   bool busy = false;
 
   IssueService get issues => ref.read(servicesProvider).issues;
@@ -55,11 +59,19 @@ class _State extends ConsumerState<VerificationScreen> {
     super.dispose();
   }
 
+  late final Future<bool> foreignKey = issues.keys.hasForeignKey();
+
   Future<void> _verify(String text) async {
     if (text.trim().isEmpty) return;
     await guard(context, () async {
-      final r = await issues.verify(text);
-      if (mounted) setState(() => result = r);
+      final all = await issues.matches(text);
+      final r = all.length > 1 ? null : await issues.verify(text);
+      if (mounted) {
+        setState(() {
+          result = r;
+          found = all.length > 1 ? all : const [];
+        });
+      }
     });
     // the next paper can be scanned at once
     input.selection = TextSelection(
@@ -103,13 +115,14 @@ class _State extends ConsumerState<VerificationScreen> {
       }
       if (!mounted) return;
       if (code == null) {
-        setState(
-          () => result = (
+        setState(() {
+          found = const [];
+          result = (
             status: VerifyStatus.unreadable,
             record: null,
             payload: null,
-          ),
-        );
+          );
+        });
       } else {
         input.text = code;
         await _verify(code);
@@ -121,13 +134,74 @@ class _State extends ConsumerState<VerificationScreen> {
   Future<void> _compare(TableDoc d) =>
       showDialog<void>(context: context, builder: (_) => _Compare(d));
 
+  bool _may(String type) => ref
+      .read(sessionProvider)!
+      .can(
+        type == 'statement'
+            ? 'contacts:view'
+            : type.startsWith('purchase')
+            ? 'purchases:view'
+            : 'sales:view',
+      );
+
+  static String _kind(String type) =>
+      type == 'statement' ? 'كشف حساب' : typeLabel(type);
+
+  Widget _choices() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text(
+        'يوجد ${found.length} مستندات بهذا الرقم: اختر المطلوب',
+        style: const TextStyle(fontWeight: FontWeight.w800),
+      ),
+      for (final m in found)
+        Card(
+          child: ListTile(
+            title: Text('${_kind(m.type)}  ${bidi(m.number)}'),
+            subtitle: Text(
+              !_may(m.type)
+                  ? 'لا تملك صلاحية عرض تفاصيله'
+                  : [
+                      m.date,
+                      if (m.party.isNotEmpty) m.party,
+                      if (m.total != null)
+                        '${fmtMoney(m.total!, m.cur)} ${m.cur}'
+                      else
+                        m.cur,
+                      if (m.version != null) 'نسخة ${m.version}',
+                      m.result.status.message,
+                    ].join('  •  '),
+            ),
+            onTap: () => setState(() {
+              result = m.result;
+              found = const [];
+            }),
+          ),
+        ),
+    ],
+  );
+
+  /// The signed figures, to hold against the paper.
+  String _details(Map<String, Object?> p) {
+    final body = p['body'] as Map, cur = body['cur'] as String;
+    String m(Object? v) => '${fmtMoney(v as int, cur)} $cur';
+    final type = p['type'] as String;
+    return [
+      'النوع: ${_kind(type)}    الرقم: ${p['number']}    النسخة: ${p['version']}',
+      if (type == 'statement') ...[
+        'الحساب: ${body['party']}    من ${body['from']} إلى ${body['to']}',
+        'الرصيد الختامي: ${body['closing']}    العملة: $cur',
+      ] else ...[
+        'الطرف: ${body['party']}    التاريخ: ${body['date']}',
+        'الإجمالي: ${m(body['total'])}    المدفوع: ${m(body['paid'])}    المتبقي: ${m(body['remaining'])}',
+      ],
+    ].join('\n');
+  }
+
   Widget _answer(Verification v) {
     final (color, icon) = verifyLook(v.status);
     final r = v.record, p = v.payload;
-    final s = ref.read(sessionProvider)!;
-    final allowed =
-        p != null &&
-        s.can(p['type'] == 'statement' ? 'contacts:view' : 'sales:view');
+    final allowed = p != null && _may(p['type'] as String);
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -164,6 +238,11 @@ class _State extends ConsumerState<VerificationScreen> {
             ),
           ],
           if (allowed) ...[
+            const SizedBox(height: 8),
+            SelectableText(
+              bidi(_details(p)),
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
@@ -206,7 +285,7 @@ class _State extends ConsumerState<VerificationScreen> {
                   ),
                 ),
                 if (edit) SigningKeysMenu(issues.keys),
-                IconButton(
+                IconButton(color: Act.close.ink, 
                   tooltip: 'إغلاق',
                   icon: const Icon(Icons.close),
                   onPressed: () => Navigator.pop(context),
@@ -247,8 +326,22 @@ class _State extends ConsumerState<VerificationScreen> {
               ],
             ),
             const SizedBox(height: 16),
+            FutureBuilder(
+              future: foreignKey,
+              builder: (_, f) => f.data != true
+                  ? const SizedBox.shrink()
+                  : const Padding(
+                      padding: EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        'مفتاح توقيع سابق لا يُفتح على هذا الجهاز: ما وُقّع به يبقى قابلاً للتحقق، والمستندات الجديدة تُوقَّع بمفتاح جديد. لاستعادة السابق استخدم ملف الاسترداد من قائمة المفاتيح.',
+                        style: TextStyle(color: C.danger),
+                      ),
+                    ),
+            ),
             if (busy)
               const Center(child: CircularProgressIndicator())
+            else if (found.isNotEmpty)
+              _choices()
             else if (result != null)
               _answer(result!)
             else
@@ -302,7 +395,7 @@ class _CompareState extends State<_Compare> {
       ),
     ),
     actions: [
-      TextButton(
+      TextButton(style: Act.close.quiet, 
         onPressed: () => Navigator.pop(context),
         child: const Text('إغلاق'),
       ),

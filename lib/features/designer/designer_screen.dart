@@ -1,5 +1,6 @@
 // «مصمم الفواتير والتقارير»: the designer itself. The list of templates is in
 // templates_page.dart.
+import '../../app/actions.dart';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -188,6 +189,11 @@ class _DesignerState extends State<Designer> {
         _saved = m.template.encode();
       });
     }, ok: 'حُفظ القالب');
+    // told at once, while the designer can still be put right
+    final why = signedKinds.contains(k) ? officialProblem(m.template) : null;
+    if (why != null && mounted) {
+      toast(context, 'تنبيه: لا يصلح قالباً رسمياً لأنه $why', error: true);
+    }
   }
 
   Future<void> _close() async {
@@ -363,13 +369,13 @@ class _DesignerState extends State<Designer> {
         title: Text(
           '${name.isEmpty ? 'قالب جديد' : name} — ${templateKinds[kind] ?? kind}${dirty ? ' *' : ''}',
         ),
-        leading: IconButton(
+        leading: IconButton(color: Act.close.ink, 
           tooltip: 'إغلاق',
           icon: const Icon(Icons.close),
           onPressed: _close,
         ),
         actions: [
-          TextButton.icon(
+          TextButton.icon(style: Act.print.quiet, 
             icon: const Icon(Icons.visibility_outlined),
             label: const Text('معاينة'),
             onPressed: _preview,
@@ -474,7 +480,7 @@ Future<(String, String)?> askTemplateName(
         ),
       ),
       actions: [
-        TextButton(
+        TextButton(style: Act.close.quiet, 
           onPressed: () => Navigator.pop(c, false),
           child: const Text('رجوع'),
         ),

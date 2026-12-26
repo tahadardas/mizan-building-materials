@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -27,7 +28,7 @@ class DepreciationTab extends ConsumerWidget {
             Wrap(
               spacing: 12,
               children: [
-                FilledButton.icon(
+                FilledButton.icon(style: Act.add.filled, 
                   onPressed: () async {
                     if (await _add(context, ref)) bump();
                   },

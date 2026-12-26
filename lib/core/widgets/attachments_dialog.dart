@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -50,7 +51,7 @@ Future<void> showAttachments(
                       }),
                       trailing: !canChange
                           ? null
-                          : IconButton(
+                          : IconButton(color: Act.delete.ink, 
                               tooltip: 'حذف المرفق',
                               icon: const Icon(Icons.delete_outline),
                               onPressed: () async {
@@ -67,12 +68,12 @@ Future<void> showAttachments(
             ),
           ),
           actions: [
-            TextButton(
+            TextButton(style: Act.close.quiet, 
               onPressed: () => Navigator.pop(c),
               child: const Text('إغلاق'),
             ),
             if (canChange)
-              FilledButton.icon(
+              FilledButton.icon(style: Act.add.filled, 
                 icon: const Icon(Icons.add),
                 label: const Text('إضافة صورة أو PDF'),
                 onPressed: () => guard(c, () async {

@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import '../reports/delete_doc.dart';
 import '../../core/accounting/accounting_service.dart';
 import '../../core/accounting/inventory_service.dart';
@@ -121,7 +122,7 @@ class _PL extends ConsumerState<_ProductsList> {
                 },
               ),
               if (s.can('products:add'))
-                FilledButton.icon(
+                FilledButton.icon(style: Act.add.filled, 
                   onPressed: () => _open(),
                   icon: const Icon(Icons.add),
                   label: const Text('مادة جديدة (Ctrl+N)'),
@@ -264,7 +265,7 @@ class _SB extends ConsumerState<StockBalances> {
           ),
         ),
         actions: [
-          TextButton(
+          TextButton(style: Act.close.quiet, 
             onPressed: () => Navigator.pop(ctx, false),
             child: const Text('إلغاء'),
           ),
@@ -305,7 +306,7 @@ class _SB extends ConsumerState<StockBalances> {
             ),
             const Spacer(),
             if (s.can('inventory:add'))
-              OutlinedButton.icon(
+              OutlinedButton.icon(style: Act.add.quiet, 
                 onPressed: _opening,
                 icon: const Icon(Icons.playlist_add),
                 label: const Text('رصيد افتتاحي'),
@@ -328,15 +329,7 @@ class _SB extends ConsumerState<StockBalances> {
                   const Col('وحدة المخزون', 'unit'),
                   const Col('الرصيد', 'qty', type: CT.qty),
                   const Col('الحد الأدنى', 'min_stock', type: CT.qty),
-                  Col(
-                    'الحالة',
-                    'qty',
-                    fmt: (r) => r['qty'] == null
-                        ? ''
-                        : ((r['qty'] as int) <= (r['min_stock'] as int)
-                              ? 'نقص'
-                              : 'جيد'),
-                  ),
+                  Col('الحالة', 'stock_state', fmt: _stockState),
                   if (s.canSeeCost)
                     const Col('الكلفة مع النقل', 'avg', type: CT.money),
                   if (s.canSeeCost)
@@ -494,7 +487,7 @@ class _CS extends ConsumerState<_CountScreen> {
           ],
         ),
         actions: [
-          TextButton(
+          TextButton(style: Act.close.quiet, 
             onPressed: () => Navigator.pop(dc),
             child: const Text('إلغاء'),
           ),
@@ -536,7 +529,7 @@ class _CS extends ConsumerState<_CountScreen> {
                         ListTile(
                           title: Text('جرد ${r['no']}'),
                           subtitle: Text('${r['date']} • ${r['n']} مادة'),
-                          trailing: IconButton(
+                          trailing: IconButton(color: Act.delete.ink, 
                             tooltip: 'حذف',
                             icon: const Icon(Icons.delete_outline),
                             onPressed: () async {
@@ -557,7 +550,7 @@ class _CS extends ConsumerState<_CountScreen> {
                   ),
           ),
           actions: [
-            TextButton(
+            TextButton(style: Act.close.quiet, 
               onPressed: () => Navigator.pop(dc),
               child: const Text('إغلاق'),
             ),
@@ -776,3 +769,7 @@ class _CS extends ConsumerState<_CountScreen> {
     );
   }
 }
+
+String _stockState(DRow r) => r['qty'] == null
+    ? ''
+    : ((r['qty'] as int) <= (r['min_stock'] as int) ? 'نقص' : 'جيد');

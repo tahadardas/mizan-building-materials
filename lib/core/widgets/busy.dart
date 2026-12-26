@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -28,7 +29,11 @@ class BusyButton extends StatefulWidget {
     this.icon,
     this.busy = false,
     this.kind = BusyKind.filled,
+    this.act,
   });
+
+  /// What the button does, when that is not saving.
+  final Act? act;
 
   final String label;
   final IconData? icon;
@@ -76,8 +81,16 @@ class _BusyButtonState extends State<BusyButton> {
           );
     final onPressed = working || widget.onPressed == null ? null : _press;
     return widget.kind == BusyKind.filled
-        ? FilledButton(onPressed: onPressed, child: child)
-        : OutlinedButton(onPressed: onPressed, child: child);
+        ? FilledButton(
+            style: widget.act?.filled,
+            onPressed: onPressed,
+            child: child,
+          )
+        : OutlinedButton(
+            style: widget.act?.quiet,
+            onPressed: onPressed,
+            child: child,
+          );
   }
 }
 

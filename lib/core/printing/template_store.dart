@@ -115,6 +115,14 @@ class TemplateStore {
   Future<void> setDefault(int id, {bool on = true}) async {
     _allowed();
     final t = (await get(id))!;
+    if (on && signedKinds.contains(t.kind)) {
+      final why = officialProblem(Template.decode(t.json));
+      if (why != null) {
+        throw AppException(
+          'لا يُعتمد هذا القالب رسمياً: $why. يمكنك اختياره عند الطباعة وتخرج النسخة موسومة «غير رسمية».',
+        );
+      }
+    }
     await db.transaction(() async {
       await db.upd('UPDATE print_templates SET is_default=0 WHERE kind=?', [
         t.kind,

@@ -43,7 +43,8 @@ class _DataGridState extends State<DataGrid> {
   );
 
   /// An opening line or a subtotal: it holds its place and is not a record.
-  static bool _record(DRow r) => r['_line'] == null && r['_fixed'] == null;
+  static bool _record(DRow r) =>
+      r['_line'] == null && r['_sub'] == null && r['_fixed'] == null;
   bool get _interactive => _host != null || !_ledger;
 
   double get _rowHeight {
@@ -78,8 +79,15 @@ class _DataGridState extends State<DataGrid> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _host = GridHost.of(context);
-    _model = _host?.model ?? GridStore.session.putIfAbsent(_table, GridModel.new);
+    _model =
+        _host?.model ?? GridStore.session.putIfAbsent(_table, GridModel.new);
     _find.text = _model.search;
+    final host = _host;
+    if (host != null && !host.ready && _model.active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) host.changed(_columns);
+      });
+    }
     _searching = _searching || _model.search.isNotEmpty;
   }
 
@@ -164,7 +172,7 @@ class _DataGridState extends State<DataGrid> {
   Object? _value(DRow r, String key) {
     for (final c in widget.cols) {
       if (c.key != key) continue;
-      return c.fmt != null && !c.numeric && c.type != CT.status && key != 'number'
+      return c.fmt != null && !c.numeric && c.type != CT.status
           ? c.text(r)
           : r[key];
     }
@@ -247,11 +255,7 @@ class _DataGridState extends State<DataGrid> {
         _many
           ..clear()
           ..addAll([
-            for (
-              var k = math.min(_anchor, to);
-              k <= math.max(_anchor, to);
-              k++
-            )
+            for (var k = math.min(_anchor, to); k <= math.max(_anchor, to); k++)
               k,
           ]);
       } else {
@@ -342,7 +346,8 @@ class _DataGridState extends State<DataGrid> {
       return KeyEventResult.handled;
     }
     // holding Enter or Ctrl+C must not act repeatedly
-    if (e is! KeyDownEvent || _findFocus.hasFocus) return KeyEventResult.ignored;
+    if (e is! KeyDownEvent || _findFocus.hasFocus)
+      return KeyEventResult.ignored;
     if (control && e.physicalKey == PhysicalKeyboardKey.keyA) {
       setState(() {
         _many.addAll([for (var i = 0; i < rows.length; i++) i]);
@@ -385,13 +390,12 @@ class _DataGridState extends State<DataGrid> {
       byId[id] = c;
     }
     _ids = {for (final e in byId.entries) e.value: e.key};
-    _cols = [for (final k in layout.visible([...byId.keys])) byId[k]!];
+    _cols = [
+      for (final k in layout.visible([...byId.keys])) byId[k]!,
+    ];
     _rows = _view();
-    widget.controller?._view = () => (
-      cols: _cols,
-      rows: _rows,
-      filtering: _interactive && _model.filtering,
-    );
+    widget.controller?._view = () =>
+        (cols: _cols, rows: _rows, filtering: _interactive && _model.filtering);
     final h = _rowHeight;
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -402,8 +406,7 @@ class _DataGridState extends State<DataGrid> {
               LogicalKeyboardKey.keyF,
               control: true,
               alt: true,
-            ):
-                _openSearch,
+            ): _openSearch,
         },
         child: Focus(
           focusNode: _focus,
@@ -582,7 +585,10 @@ class _DataGridState extends State<DataGrid> {
                   background: color,
                   number: Center(
                     child: Text(
-                      '${i + 1}',
+                      // records are counted, not the lines under them
+                      _record(r)
+                          ? '${_rows.take(i + 1).where(_record).length}'
+                          : '',
                       style: const TextStyle(fontSize: 11, color: C.muted),
                     ),
                   ),

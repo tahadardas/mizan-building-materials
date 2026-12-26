@@ -3,6 +3,7 @@ import '../permissions/permissions.dart';
 import 'commands.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../app/actions.dart';
 import '../../app/theme.dart';
 import '../../app/view_prefs.dart';
 import '../database/app_database.dart';
@@ -80,8 +81,12 @@ class GridHost extends InheritedWidget {
     required this.model,
     required this.changed,
     required this.all,
+    this.ready = true,
     required super.child,
   });
+
+  /// False until the table has said how to read its columns.
+  final bool ready;
   final GridModel model;
 
   /// The model was changed; [columns] says how to read it.
@@ -150,4 +155,3 @@ class DataGrid extends StatefulWidget {
   @override
   State<DataGrid> createState() => _DataGridState();
 }
-

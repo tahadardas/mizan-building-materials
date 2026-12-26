@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import 'commands.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -171,7 +172,7 @@ class _FS extends State<_FormDlg> {
                     label: '${widget.ok} (Ctrl+S)',
                   ),
                   gap(),
-                  OutlinedButton(onPressed: _close, child: const Text('إغلاق')),
+                  OutlinedButton(style: Act.close.quiet, onPressed: _close, child: const Text('إغلاق')),
                 ],
               ),
             ],

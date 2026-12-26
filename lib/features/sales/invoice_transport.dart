@@ -92,7 +92,7 @@ extension _Transport on _S {
               onChanged: (o) => _onDriver(o?.id as int?),
             ),
           ),
-          TextButton.icon(
+          TextButton.icon(style: Act.add.quiet, 
             onPressed: _newDriver,
             icon: const Icon(Icons.person_add_alt),
             label: const Text('سائق جديد'),

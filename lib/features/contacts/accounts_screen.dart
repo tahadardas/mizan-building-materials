@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+import '../../app/actions.dart';
 import '../reports/report_tools.dart' show asShown;
+import '../../core/tafqeet.dart';
 import '../../core/widgets/doc_preview.dart';
 import '../../core/accounting/credit.dart';
 import 'package:flutter/material.dart';
@@ -37,19 +40,15 @@ class AccountsScreen extends ConsumerWidget {
       title: 'طرف',
       table: 'contacts',
       module: 'contacts',
+      sql:
+          "SELECT *, CASE WHEN is_customer=1 AND is_supplier=1 THEN 'زبون ومورد' WHEN is_customer=1 THEN 'زبون' ELSE 'مورد' END party_kind FROM contacts",
       orderBy: 'name',
       searchCols: const ['name', 'code', 'phone'],
       cols: [
         const Col('الرمز', 'code'),
         const Col('الاسم', 'name', flex: 3),
         const Col('الهاتف', 'phone', flex: 2),
-        Col(
-          'النوع',
-          'is_customer',
-          fmt: (r) => r['is_customer'] == 1 && r['is_supplier'] == 1
-              ? 'زبون ومورد'
-              : (r['is_customer'] == 1 ? 'زبون' : 'مورد'),
-        ),
+        const Col('النوع', 'party_kind'),
         const Col('عملة الحساب', 'currency_code'),
         const Col('العنوان', 'address', flex: 2),
       ],
@@ -186,14 +185,14 @@ class AccountsScreen extends ConsumerWidget {
         ),
         actions: [
           if (old != null)
-            TextButton(
+            TextButton(style: Act.delete.quiet, 
               onPressed: () {
                 remove = true;
                 Navigator.pop(c, true);
               },
               child: const Text('حذف الرصيد الافتتاحي'),
             ),
-          TextButton(
+          TextButton(style: Act.close.quiet, 
             onPressed: () => Navigator.pop(c, false),
             child: const Text('إلغاء'),
           ),
@@ -271,8 +270,8 @@ class _SV extends ConsumerState<StatementView> {
       to = kept.text('to', today());
   List<DRow> rows = [];
   // period totals, and the two sides of a party that is customer AND supplier
-  int totD = 0, totC = 0, closing = 0, owesUs = 0, weOwe = 0;
-  String name = '';
+  int opened = 0, totD = 0, totC = 0, closing = 0, owesUs = 0, weOwe = 0;
+  String name = '', code = '';
   Aging? aging;
   bool loaded = false;
 
@@ -589,6 +588,7 @@ class _SV extends ConsumerState<StatementView> {
       if (!one) {
         for (final it in items) {
           out.add({
+            '_sub': true,
             'date': '',
             'kind': r['kind'],
             'doc': '',
@@ -609,6 +609,8 @@ class _SV extends ConsumerState<StatementView> {
       '_fixed': 'top',
     });
     name = contacts.where((o) => o.id == contact).firstOrNull?.label ?? '';
+    code =
+        '${(await sv.db.q1('SELECT code FROM contacts WHERE id=?', [contact]))?['code'] ?? ''}';
     final accId = await sv.accounting.accountId(account);
     final ag = await agingFor(
       sv.db,
@@ -625,6 +627,7 @@ class _SV extends ConsumerState<StatementView> {
     final receivable = await side_('1200'), payable = -await side_('2100');
     if (mounted && mine == _run_) {
       setState(() {
+        opened = open;
         totD = sumD;
         totC = sumC;
         closing = run;
@@ -731,7 +734,17 @@ class _SV extends ConsumerState<StatementView> {
       ),
       fields: {
         'customer.name': '$name',
+        'customer.code': code,
+        'document.type': 'كشف حساب',
+        'document.currency': cur,
         'document.date': to.text,
+        'document.words': amountWords(closing.abs(), cur),
+        'statement.from': from.text,
+        'statement.to': to.text,
+        'statement.opening': _balanceText(opened),
+        'statement.debit': m(totD),
+        'statement.credit': m(totC),
+        'statement.closing': _balanceText(closing),
         'user.name': ref.read(sessionProvider)?.fullName ?? '',
       },
       subtitle: [
@@ -871,7 +884,7 @@ class _SV extends ConsumerState<StatementView> {
       role = null;
       WidgetsBinding.instance.addPostFrameCallback((_) => _run());
     }
-    return Column(
+    final page = Column(
       children: [
         Wrap(
           spacing: 10,
@@ -952,7 +965,7 @@ class _SV extends ConsumerState<StatementView> {
                   _run();
                 },
               ),
-            ExportBar(doc: _doc),
+            ExportBar(doc: _doc, official: _fullDoc),
           ],
         ),
         if (showAging && aging != null && contact != null) ...[
@@ -1008,7 +1021,16 @@ class _SV extends ConsumerState<StatementView> {
                   title,
                   key,
                   type: CT.money,
-                  width: 120,
+                  // wide enough for the longest figure: money is never cut
+                  width: rows.fold<double>(
+                    120,
+                    (w, r) => r[key] == null
+                        ? w
+                        : math.max(
+                            w,
+                            fmtMoney(r[key] as int, cur).length * 9.5 + 24,
+                          ),
+                  ),
                   fmt: (r) =>
                       r[key] == null ? '' : fmtMoney(r[key] as int, cur),
                 ),
@@ -1022,6 +1044,12 @@ class _SV extends ConsumerState<StatementView> {
         ),
         if (contact != null && rows.isNotEmpty) _totals(),
       ],
+    );
+    // a short window scrolls the page rather than squeezing the table away
+    return LayoutBuilder(
+      builder: (_, box) => box.maxHeight >= 560
+          ? page
+          : SingleChildScrollView(child: SizedBox(height: 560, child: page)),
     );
   }
 }

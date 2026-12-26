@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -198,7 +199,7 @@ class _TemplatesTabState extends ConsumerState<TemplatesTab> {
               ),
             ),
             actions: [
-              TextButton(
+              TextButton(style: Act.close.quiet, 
                 onPressed: () => Navigator.pop(dc, false),
                 child: const Text('إلغاء'),
               ),
@@ -253,7 +254,7 @@ class _TemplatesTabState extends ConsumerState<TemplatesTab> {
           ),
           gap(),
           if (canEdit)
-            OutlinedButton.icon(
+            OutlinedButton.icon(style: Act.add.quiet, 
               onPressed: () => _edit(null, invoice),
               icon: const Icon(Icons.add),
               label: Text(invoice ? 'نمط فاتورة' : 'نمط سند'),
@@ -274,12 +275,12 @@ class _TemplatesTabState extends ConsumerState<TemplatesTab> {
                 ? Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      IconButton(
+                      IconButton(color: Act.edit.ink, 
                         tooltip: 'تعديل',
                         icon: const Icon(Icons.edit_outlined),
                         onPressed: () => _edit(t, invoice),
                       ),
-                      IconButton(
+                      IconButton(color: Act.delete.ink, 
                         tooltip: 'حذف',
                         icon: const Icon(Icons.delete_outline),
                         onPressed: () => _delete('${t['name']}', invoice),

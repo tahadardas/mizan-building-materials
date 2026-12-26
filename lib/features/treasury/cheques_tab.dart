@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -34,7 +35,7 @@ class ChequesTab extends ConsumerWidget {
             spacing: 12,
             children: [
               if (sv.session!.can('treasury.receipt'))
-                FilledButton.icon(
+                FilledButton.icon(style: Act.add.filled, 
                   onPressed: () async {
                     if (await _add(context, ref, true)) bump();
                   },

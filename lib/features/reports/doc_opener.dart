@@ -1,8 +1,10 @@
+import '../../app/actions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'delete_doc.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
+import '../../core/printing/export_service.dart';
 import '../../core/fixed.dart';
 import '../../core/database/app_database.dart';
 import '../../core/permissions/document_access.dart';
@@ -569,7 +571,7 @@ Future<String?> _reason(BuildContext c, String title) {
       title: Text(title),
       content: TF(t, 'السبب (إلزامي)'),
       actions: [
-        TextButton(
+        TextButton(style: Act.close.quiet, 
           onPressed: () => Navigator.pop(dc),
           child: const Text('رجوع'),
         ),
@@ -628,6 +630,9 @@ Future<Object?> _invoice(
                 () => sv.trading.postDraft(id),
                 ok: 'تم الترحيل',
               )) {
+                if (!await sv.issues.sealPosted(id) && dc.mounted) {
+                  toast(dc, pendingSeal, error: true);
+                }
                 changed = true;
                 if (dc.mounted) Navigator.pop(dc, true);
               }
@@ -635,7 +640,7 @@ Future<Object?> _invoice(
             child: const Text('ترحيل المسودة'),
           ),
         if (!isReturn && status == 'draft' && s.can('$module:edit'))
-          OutlinedButton(
+          OutlinedButton(style: Act.edit.quiet, 
             onPressed: () async {
               Navigator.pop(dc);
               if (await showInvoiceDialog(context, type, editId: id) == true)
@@ -644,7 +649,7 @@ Future<Object?> _invoice(
             child: const Text('تعديل المسودة'),
           ),
         if (!isReturn && status == 'posted' && s.can('$module:edit'))
-          FilledButton(
+          FilledButton(style: Act.edit.filled, 
             onPressed: () async {
               Navigator.pop(dc);
               if (await showInvoiceDialog(
@@ -682,7 +687,7 @@ Future<Object?> _invoice(
             child: const Text('نسخ'),
           ),
         if (status != 'cancelled' && s.can('$module:cancel'))
-          OutlinedButton(
+          OutlinedButton(style: Act.delete.quiet, 
             onPressed: () async {
               final why = await _reason(dc, 'إلغاء المستند');
               if (why == null || why.isEmpty || !dc.mounted) return;
@@ -698,7 +703,7 @@ Future<Object?> _invoice(
             child: const Text('إلغاء المستند'),
           ),
         if (s.can('$module:cancel'))
-          OutlinedButton.icon(
+          OutlinedButton.icon(style: Act.delete.quiet, 
             onPressed: () async {
               if (await deleteDocument(
                     dc,
@@ -783,13 +788,13 @@ Future<Object?> _simple(
         ),
       ),
       actions: [
-        TextButton(
+        TextButton(style: Act.close.quiet, 
           onPressed: () => Navigator.pop(dc),
           child: const Text('إغلاق'),
         ),
         if (table == 'vouchers' &&
             (sv.session?.allows('treasury:cancel') ?? false))
-          OutlinedButton.icon(
+          OutlinedButton.icon(style: Act.delete.quiet, 
             onPressed: () async {
               if (await deleteDocument(
                     dc,
@@ -807,7 +812,7 @@ Future<Object?> _simple(
             label: const Text('حذف'),
           ),
         if (edit != null && canCancel(r))
-          FilledButton.icon(
+          FilledButton.icon(style: Act.edit.filled, 
             onPressed: () async {
               Navigator.pop(dc);
               if (await edit(context) == true) changed = true;

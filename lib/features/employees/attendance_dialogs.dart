@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
@@ -251,7 +252,7 @@ class _S extends ConsumerState<AttendanceSheet> {
             ),
             // as a tab of the workers section there is nothing to close
             if (ModalRoute.of(context) is DialogRoute)
-              OutlinedButton(
+              OutlinedButton(style: Act.close.quiet, 
                 onPressed: () => Navigator.maybePop(context),
                 child: const Text('إغلاق'),
               ),

@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import '../../core/widgets/attachments_dialog.dart';
 import '../sales/delivery_dialog.dart';
 import '../../core/widgets/doc_preview.dart';
@@ -118,14 +119,17 @@ class _S extends ConsumerState<InvoicesScreen> {
   );
   Map<String, GridColumn> columns = const {};
 
+  /// The one source of the rows, their totals and the export: the documents of
+  /// [types] in the period that the search box matches, with what the list shows.
+  (String, List<Object?>) _base(List<String> types) => (
+    "SELECT v.id,v.fiscal_year,v.number,v.date,v.status,v.currency_code cur,v.total,v.discount,v.paid,v.remaining,v.doc_type,COALESCE(c.name,'نقدي') party FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.number>0 AND v.doc_type IN (${List.filled(types.length, '?').join(',')}) AND v.date BETWEEN ? AND ? AND (has(COALESCE(c.name,'نقدي'),?) OR has(v.fiscal_year||'-'||v.number,?))",
+    [...types, from.text, to.text, '%${q.text.trim()}%', '%${q.text.trim()}%'],
+  );
+
   /// The documents the screen's filters and the table's own ones ask for.
   (String, List<Object?>) _asked() {
-    final (sql, args) = model.wrap(
-      "SELECT v.id,v.fiscal_year,v.number,v.date,v.status,v.currency_code cur,v.total,v.paid,v.remaining,v.doc_type,c.name party FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.number>0 AND v.doc_type=? AND v.date BETWEEN ? AND ? AND (has(COALESCE(c.name,'نقدي'),?) OR has(CAST(v.number AS TEXT),?))",
-      [type, from.text, to.text, '%${q.text.trim()}%', '%${q.text.trim()}%'],
-      columns,
-      tie: 'id',
-    );
+    final (base, a) = _base([type]);
+    final (sql, args) = model.wrap(base, a, columns, tie: 'id');
     return (
       model.sorts.isEmpty
           ? 'SELECT * FROM ($sql) ORDER BY date DESC, id DESC'
@@ -142,26 +146,34 @@ class _S extends ConsumerState<InvoicesScreen> {
         .q('$sql LIMIT ${_ps + 1} OFFSET ${page * _ps}', args);
   }
 
+  /// A column filter that a return cannot be matched by (an amount, a number,
+  /// a state): the totals are then of the listed documents alone.
+  bool get _narrowed =>
+      model.search.trim().isNotEmpty ||
+      model.filters.keys.any(
+        (k) => !const {'party', 'date', 'cur'}.contains(k),
+      );
+
   /// Every document matching the filters (not only this page), per currency.
   /// Drafts and cancelled documents are not sales; returns are netted.
-  Future<List<DRow>> _totals() => ref.read(servicesProvider).db.q(
-    "SELECT v.currency_code cur, SUM(v.doc_type=? AND v.status='posted') n, SUM(v.status='draft') drafts, "
-    "COALESCE(SUM(CASE WHEN v.doc_type=? AND v.status='posted' THEN v.total END),0) total, "
-    "COALESCE(SUM(CASE WHEN v.doc_type=? AND v.status='posted' THEN v.discount END),0) disc, "
-    "COALESCE(SUM(CASE WHEN v.doc_type=? AND v.status='posted' THEN v.paid END),0) paid, "
-    "COALESCE(SUM(CASE WHEN v.doc_type=? AND v.status='posted' THEN v.remaining END),0) rem, "
-    "COALESCE(SUM(CASE WHEN v.doc_type<>? AND v.status='posted' THEN v.total END),0) ret "
-    "FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.doc_type IN (?,?) AND v.date BETWEEN ? AND ? AND (has(COALESCE(c.name,'نقدي'),?) OR has(CAST(v.number AS TEXT),?)) GROUP BY v.currency_code ORDER BY v.currency_code",
-    [
-      ...List.filled(6, widget.docType),
-      widget.docType,
-      '${widget.docType}_return',
-      from.text,
-      to.text,
-      '%${q.text.trim()}%',
-      '%${q.text.trim()}%',
-    ],
-  );
+  Future<List<DRow>> _totals() {
+    final narrowed = _narrowed;
+    final main = narrowed ? type : widget.docType;
+    final (base, a) = _base(
+      narrowed ? [type] : [widget.docType, '${widget.docType}_return'],
+    );
+    final (sql, args) = model.wrap(base, a, columns);
+    return ref.read(servicesProvider).db.q(
+      "SELECT cur, SUM(doc_type=? AND status='posted') n, SUM(status='draft') drafts, "
+      "COALESCE(SUM(CASE WHEN doc_type=? AND status='posted' THEN total END),0) total, "
+      "COALESCE(SUM(CASE WHEN doc_type=? AND status='posted' THEN discount END),0) disc, "
+      "COALESCE(SUM(CASE WHEN doc_type=? AND status='posted' THEN paid END),0) paid, "
+      "COALESCE(SUM(CASE WHEN doc_type=? AND status='posted' THEN remaining END),0) rem, "
+      "COALESCE(SUM(CASE WHEN doc_type<>? AND status='posted' THEN total END),0) ret "
+      'FROM ($sql) GROUP BY cur ORDER BY cur',
+      [...List.filled(6, main), ...args],
+    );
+  }
 
   late Future<List<DRow>> totals = _totals();
 
@@ -194,9 +206,12 @@ class _S extends ConsumerState<InvoicesScreen> {
     final cur = r['cur'] as String;
     String m(String k) => fmtMoney(r[k] as int, cur);
     final net = (r['total'] as int) - (r['ret'] as int);
-    return '$cur: ${r['n']} فاتورة • الإجمالي ${m('total')} • الخصم ${m('disc')}'
+    final narrowed = _narrowed;
+    return '${narrowed ? 'بحسب التصفية — ' : ''}'
+        '$cur: ${r['n']} ${narrowed && kind == 'returns' ? 'مرتجع' : 'فاتورة'}'
+        ' • الإجمالي ${m('total')} • الخصم ${m('disc')}'
         ' • المدفوع عند الإنشاء ${m('paid')} • الآجل عند الإنشاء ${m('rem')}'
-        ' • المرتجعات ${m('ret')} • الصافي ${fmtMoney(net, cur)}'
+        '${narrowed ? '' : ' • المرتجعات ${m('ret')} • الصافي ${fmtMoney(net, cur)}'}'
         '${r['drafts'] == 0 ? '' : ' • مسودات ${r['drafts']} (غير محتسبة)'}';
   }
 
@@ -208,6 +223,12 @@ class _S extends ConsumerState<InvoicesScreen> {
       f = _load();
       totals = _totals();
     });
+  }
+
+  /// The table's own filters or order changed.
+  void _tableChanged(Map<String, GridColumn> c) {
+    columns = c;
+    reload();
   }
 
   void _go(int p) => setState(() {
@@ -245,11 +266,11 @@ class _S extends ConsumerState<InvoicesScreen> {
           ],
         ),
         actions: [
-          TextButton(
+          TextButton(style: Act.close.quiet, 
             onPressed: () => Navigator.pop(c, false),
             child: const Text('رجوع'),
           ),
-          FilledButton(
+          FilledButton(style: Act.delete.filled, 
             onPressed: () => Navigator.pop(c, true),
             child: const Text('تأكيد الإلغاء'),
           ),
@@ -308,7 +329,7 @@ class _S extends ConsumerState<InvoicesScreen> {
                   label: const Text('لم يُسلَّم'),
                 ),
               if (s.can('$module:add'))
-                FilledButton.icon(
+                FilledButton.icon(style: Act.add.filled, 
                   onPressed: () async {
                     await showInvoiceDialog(context, widget.docType);
                     reload();
@@ -361,109 +382,112 @@ class _S extends ConsumerState<InvoicesScreen> {
           Expanded(
             child: GridHost(
               model: model,
-              changed: (c) {
-                columns = c;
-                _go(0);
-              },
+              ready: columns.isNotEmpty,
+              changed: _tableChanged,
               all: () {
                 final (sql, args) = _asked();
                 return ref.read(servicesProvider).db.q(sql, args);
               },
               child: AsyncBox<List<DRow>>(
-              future: f,
-              onRetry: reload,
-              builder: (_, rows) => DataGrid(
-                copyModule: module,
-                detail: _line,
-                cols: [
-                  Col('الرقم', 'number', fmt: docNo),
-                  const Col('التاريخ', 'date'),
-                  Col(
-                    isSale ? 'الزبون' : 'المورد',
-                    'party',
-                    flex: 2,
-                    fmt: (r) => (r['party'] ?? 'نقدي').toString(),
-                  ),
-                  const Col('الإجمالي', 'total', type: CT.money, curKey: 'cur'),
-                  const Col('المدفوع', 'paid', type: CT.money, curKey: 'cur'),
-                  const Col(
-                    'المتبقي',
-                    'remaining',
-                    type: CT.money,
-                    curKey: 'cur',
-                  ),
-                  const Col('العملة', 'cur'),
-                  const Col('الحالة', 'status', type: CT.status),
-                ],
-                rows: rows,
-                empty: q.text.trim().isNotEmpty
-                    ? 'لا نتائج لـ «${q.text.trim()}» في هذه المدة'
-                    : kind == 'returns'
-                    ? 'لا مرتجعات في هذه المدة. لإنشاء مرتجع افتح الفاتورة الأصلية واختر «مرتجع»'
-                    : 'لا فواتير بين ${from.text} و ${to.text}. وسّع المدة أو أضف فاتورة (Ctrl+N)',
-                onOpen: _view,
-                menu: [
-                  MenuAct('عرض / طباعة', _view, icon: Icons.visibility),
-                  MenuAct(
-                    'المرفقات',
-                    (r) => showAttachments(
-                      context,
-                      kind: 'invoice:${r['doc_type']}',
-                      ref: '${r['fiscal_year']}-${r['number']}',
-                      title: 'الفاتورة ${r['fiscal_year']}-${r['number']}',
-                      canChange: s.can('$module:add'),
+                future: f,
+                onRetry: reload,
+                builder: (_, rows) => DataGrid(
+                  copyModule: module,
+                  detail: _line,
+                  cols: [
+                    Col('الرقم', 'number', fmt: docNo),
+                    const Col('التاريخ', 'date'),
+                    Col(
+                      isSale ? 'الزبون' : 'المورد',
+                      'party',
+                      flex: 2,
+                      fmt: (r) => (r['party'] ?? 'نقدي').toString(),
                     ),
-                    icon: Icons.attach_file,
-                  ),
-                  if (isSale && s.can('sales:add'))
-                    MenuAct(
-                      'إذن تسليم',
-                      (r) => showDeliveryDialog(context, r['id'] as int),
-                      icon: Icons.local_shipping_outlined,
-                      when: (r) =>
-                          r['status'] == 'posted' && r['doc_type'] == 'sale',
+                    const Col(
+                      'الإجمالي',
+                      'total',
+                      type: CT.money,
+                      curKey: 'cur',
                     ),
-                  if (s.can('reports.financial'))
-                    MenuAct(
-                      'القيد المحاسبي',
-                      (r) => showEntries(context, ref, 'invoice:${r['id']}'),
-                      icon: Icons.account_tree_outlined,
+                    const Col('المدفوع', 'paid', type: CT.money, curKey: 'cur'),
+                    const Col(
+                      'المتبقي',
+                      'remaining',
+                      type: CT.money,
+                      curKey: 'cur',
                     ),
-                  if (s.can('$module:edit'))
+                    const Col('العملة', 'cur'),
+                    const Col('الحالة', 'status', type: CT.status),
+                  ],
+                  rows: rows,
+                  empty: q.text.trim().isNotEmpty
+                      ? 'لا نتائج لـ «${q.text.trim()}» في هذه المدة'
+                      : kind == 'returns'
+                      ? 'لا مرتجعات في هذه المدة. لإنشاء مرتجع افتح الفاتورة الأصلية واختر «مرتجع»'
+                      : 'لا فواتير بين ${from.text} و ${to.text}. وسّع المدة أو أضف فاتورة (Ctrl+N)',
+                  onOpen: _view,
+                  menu: [
+                    MenuAct('عرض / طباعة', _view, icon: Icons.visibility),
                     MenuAct(
-                      'تعديل',
-                      (r) => showInvoiceDialog(
+                      'المرفقات',
+                      (r) => showAttachments(
                         context,
-                        widget.docType,
-                        editId: r['id'] as int,
-                        correct: r['status'] == 'posted',
+                        kind: 'invoice:${r['doc_type']}',
+                        ref: '${r['fiscal_year']}-${r['number']}',
+                        title: 'الفاتورة ${r['fiscal_year']}-${r['number']}',
+                        canChange: s.can('$module:add'),
                       ),
-                      icon: Icons.edit,
-                      cmd: Cmd.edit,
-                      when: (r) => r['status'] != 'cancelled',
+                      icon: Icons.attach_file,
                     ),
-                  if (s.can('$module:cancel'))
-                    MenuAct(
-                      'إلغاء',
-                      _cancel,
-                      icon: Icons.block,
-                      when: (r) => r['status'] != 'cancelled',
-                    ),
-                  if (s.can('$module:cancel'))
-                    MenuAct('حذف', (r) async {
-                      if (await deleteDocument(
-                        context,
-                        ref,
-                        'invoice',
-                        r['id'] as int,
-                        docNo(r),
-                      )) {
-                        reload();
-                      }
-                    }, icon: Icons.delete_outline),
-                ],
+                    if (isSale && s.can('sales:add'))
+                      MenuAct(
+                        'إذن تسليم',
+                        (r) => showDeliveryDialog(context, r['id'] as int),
+                        icon: Icons.local_shipping_outlined,
+                        when: (r) =>
+                            r['status'] == 'posted' && r['doc_type'] == 'sale',
+                      ),
+                    if (s.can('reports.financial'))
+                      MenuAct(
+                        'القيد المحاسبي',
+                        (r) => showEntries(context, ref, 'invoice:${r['id']}'),
+                        icon: Icons.account_tree_outlined,
+                      ),
+                    if (s.can('$module:edit'))
+                      MenuAct(
+                        'تعديل',
+                        (r) => showInvoiceDialog(
+                          context,
+                          widget.docType,
+                          editId: r['id'] as int,
+                          correct: r['status'] == 'posted',
+                        ),
+                        icon: Icons.edit,
+                        cmd: Cmd.edit,
+                        when: (r) => r['status'] != 'cancelled',
+                      ),
+                    if (s.can('$module:cancel'))
+                      MenuAct(
+                        'إلغاء',
+                        _cancel,
+                        icon: Icons.block,
+                        when: (r) => r['status'] != 'cancelled',
+                      ),
+                    if (s.can('$module:cancel'))
+                      MenuAct('حذف', (r) async {
+                        if (await deleteDocument(
+                          context,
+                          ref,
+                          'invoice',
+                          r['id'] as int,
+                          docNo(r),
+                        )) {
+                          reload();
+                        }
+                      }, icon: Icons.delete_outline),
+                  ],
+                ),
               ),
-            ),
             ),
           ),
           PageBar(page: page, hasMore: more, onPage: _go),

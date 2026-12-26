@@ -1,4 +1,5 @@
 // The filter of one column, and the chooser of the shown columns.
+import '../../app/actions.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
@@ -176,7 +177,7 @@ class _FilterDialogState extends State<_FilterDialog> {
             onPressed: () => Navigator.pop(context, (filter: null)),
             child: const Text('إزالة الفلتر'),
           ),
-        TextButton(
+        TextButton(style: Act.close.quiet, 
           onPressed: () => Navigator.pop(context),
           child: const Text('إلغاء'),
         ),

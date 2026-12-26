@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import '../../core/tafqeet.dart';
 import '../../core/widgets/attachments_dialog.dart';
 import '../../core/widgets/commands.dart';
@@ -214,7 +215,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
             ],
           ),
           actions: [
-            TextButton(
+            TextButton(style: Act.close.quiet, 
               onPressed: () => Navigator.pop(dc, false),
               child: const Text('إلغاء'),
             ),
@@ -491,31 +492,51 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
   Future<void> _boxChanged() async {
     await _setRate(rate, boxCur);
     if (toBoxId != null) await _setRate(toRate, toCur);
-    if (!isDebt || debtCur != boxCur) {
-      if (isDebt && !curs.contains(debtCur)) debtCur = boxCur;
+    if (isDebt) {
+      if (!curs.contains(debtCur)) debtCur = boxCur;
+      // the same money is typed once; a mirrored figure of the box's former
+      // currency is not a settlement anyone chose
+      if (debtCur == boxCur) {
+        debtAmt.text = amount.text;
+      } else if (debtAmt.text == amount.text) {
+        debtAmt.clear();
+      }
     }
     await _hint();
     if (mounted) setState(() {});
   }
 
+  int _hintGen = 0;
+
   Future<void> _hint() async {
+    final gen = ++_hintGen;
     final sv = ref.read(servicesProvider);
+    // nothing of the party or currency shown before stays while asking
     hint = '';
     owed = null;
+    if (mounted) setState(() {});
     if (isDebt && contactId != null) {
       final b = await sv.accounting.partyBalance(
         type == 'receipt' ? '1200' : '2100',
         contactId!,
         debtCur,
       );
-      hint = 'الرصيد المستحق ($debtCur): ${fmtMoney(b.abs(), debtCur)}';
-      owed = b.abs();
+      if (!mounted || gen != _hintGen) return;
+      // what this voucher settles: owed to us on a receipt, by us on a payment
+      final due = type == 'receipt' ? b : -b;
+      hint = due >= 0
+          ? 'الرصيد المستحق ($debtCur): ${fmtMoney(due, debtCur)}'
+          : type == 'receipt'
+          ? 'لا دين عليه؛ له رصيد مقدَّم ${fmtMoney(-due, debtCur)} $debtCur'
+          : 'لا دين له؛ لنا عنده رصيد مقدَّم ${fmtMoney(-due, debtCur)} $debtCur';
+      owed = due;
       // a party may be customer and supplier: show how this meets the statement
       final other = await sv.accounting.partyBalance(
         type == 'receipt' ? '2100' : '1200',
         contactId!,
         debtCur,
       );
+      if (!mounted || gen != _hintGen) return;
       if (other != 0) {
         final net = b + other;
         hint =
@@ -524,6 +545,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
     }
     if (worker && employeeId != null) {
       final bs = await sv.payroll.balances(employeeId!);
+      if (!mounted || gen != _hintGen) return;
       hint = bs
           .map(
             (b) =>
@@ -536,6 +558,17 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
       }
     }
     if (mounted) setState(() {});
+  }
+
+  String _crossSummary() {
+    final paid = moneyOf(amount), settled = moneyOf(debtAmt);
+    return [
+      '${type == 'receipt' ? 'المقبوض' : 'المدفوع'} ${fmtMoney(paid, boxCur)} $boxCur',
+      if (boxCur != base) 'بسعر ${rate.text}',
+      'يسدّد من الدين ${fmtMoney(settled, debtCur)} $debtCur',
+      if (widget.editId == null && owed != null)
+        'الرصيد السابق ${fmtMoney(owed!, debtCur)}، المتوقع ${fmtMoney(owed! - settled, debtCur)}',
+    ].join('  •  ');
   }
 
   @override
@@ -1030,6 +1063,26 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                                   gap(),
                                 ],
                                 TF(desc, 'البيان', lines: 2),
+                                if (isDebt &&
+                                    contactId != null &&
+                                    debtCur != boxCur)
+                                  ListenableBuilder(
+                                    listenable: Listenable.merge([
+                                      amount,
+                                      rate,
+                                      debtAmt,
+                                    ]),
+                                    builder: (_, _) => Align(
+                                      alignment:
+                                          AlignmentDirectional.centerStart,
+                                      child: Text(
+                                        bidi(_crossSummary()),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 // a saved voucher is already in the balance
                                 if (widget.editId == null && owed != null)
                                   ValueListenableBuilder(
@@ -1080,7 +1133,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                               label: 'حفظ (Ctrl+S)',
                             ),
                             if (widget.editId != null) ...[
-                              OutlinedButton.icon(
+                              OutlinedButton.icon(style: Act.print.quiet, 
                                 onPressed: busy ? null : _print,
                                 icon: const Icon(Icons.print),
                                 label: const Text('طباعة (Ctrl+P)'),
@@ -1103,7 +1156,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                               ),
                             ],
                             if (widget.editId == null) ...[
-                              OutlinedButton.icon(
+                              OutlinedButton.icon(style: Act.print.quiet, 
                                 onPressed: busy
                                     ? null
                                     : () => _save(print: true),
@@ -1122,7 +1175,7 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
                                 label: const Text('حفظ كنمط'),
                               ),
                             ],
-                            OutlinedButton(
+                            OutlinedButton(style: Act.close.quiet, 
                               onPressed: closeWindow,
                               child: const Text('إغلاق (Esc)'),
                             ),

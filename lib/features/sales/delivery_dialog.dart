@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -80,7 +81,7 @@ Future<bool> showDeliveryDialog(BuildContext context, int invoiceId) async {
                 'إذن ${n['fiscal_year']}-${n['number']} • ${n['date']} • ${n['receiver']}',
               ),
             ),
-            IconButton(
+            IconButton(color: Act.print.ink, 
               tooltip: 'طباعة الإذن',
               icon: const Icon(Icons.print),
               onPressed: () async {
@@ -92,7 +93,7 @@ Future<bool> showDeliveryDialog(BuildContext context, int invoiceId) async {
               },
             ),
             if (canCancel)
-              IconButton(
+              IconButton(color: Act.delete.ink, 
                 tooltip: 'إلغاء الإذن',
                 icon: const Icon(Icons.delete_outline),
                 onPressed: () async {

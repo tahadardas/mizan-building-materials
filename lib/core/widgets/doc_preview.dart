@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import 'commands.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -54,7 +55,8 @@ class DocPreview extends StatelessWidget {
         once(LogicalKeyboardKey.escape): () => Navigator.pop(context),
         once(LogicalKeyboardKey.keyP, control: true): () =>
             _export(context, () async {
-              await ExportService.print(doc);
+              final r = await ExportService.print(doc);
+              if (context.mounted) announcePrint(context, r);
               return null;
             }),
       },
@@ -99,19 +101,23 @@ class DocPreview extends StatelessWidget {
                   runSpacing: 8,
                   children: [
                     BusyButton(
+                      act: Act.print,
                       onPressed: () => _export(context, () async {
-                        await ExportService.print(doc);
+                        final r = await ExportService.print(doc);
+                        if (context.mounted) announcePrint(context, r);
                         return null;
                       }),
                       icon: Icons.print,
                       label: 'طباعة (Ctrl+P)',
                     ),
                     OutlinedButton.icon(
+                      style: Act.print.quiet,
                       onPressed: () => showPrintPreview(context, doc),
                       icon: const Icon(Icons.preview_outlined),
                       label: const Text('معاينة وإعدادات الطباعة'),
                     ),
                     BusyButton(
+                      act: Act.print,
                       kind: BusyKind.outlined,
                       onPressed: () => _export(
                         context,
@@ -131,6 +137,7 @@ class DocPreview extends StatelessWidget {
                     ),
                     ...actions,
                     OutlinedButton(
+                      style: Act.close.quiet,
                       onPressed: () => Navigator.pop(context),
                       child: const Text('إغلاق (Esc)'),
                     ),

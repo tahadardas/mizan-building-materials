@@ -70,6 +70,22 @@ class SigningKeys {
     return _create();
   }
 
+  /// Whether some key was sealed for another computer or account: signing
+  /// went, or will go, on under a new one until the recovery file brings it
+  /// back. What it signed is still checked with its public key.
+  Future<bool> hasForeignKey() async {
+    for (final r in await db.q(
+      'SELECT private_sealed FROM signing_keys WHERE private_sealed IS NOT NULL',
+    )) {
+      try {
+        dpapi.unseal(r['private_sealed'] as Uint8List);
+      } catch (_) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   Future<Signer> _create() async {
     final seed = randomBytes(32);
     final pair = await algorithm.newKeyPairFromSeed(seed);

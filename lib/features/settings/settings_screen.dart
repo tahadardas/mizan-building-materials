@@ -1,3 +1,6 @@
+import '../../app/actions.dart';
+import '../../app/version.dart';
+import '../../core/database/app_database.dart';
 import '../designer/templates_page.dart';
 import 'recycle_bin.dart';
 import '../reports/year_close.dart';
@@ -118,7 +121,8 @@ class _CS extends ConsumerState<_Center> {
                   TF(name, 'اسم المركز'),
                   gap(),
                   const Text(
-                    'ميزان — الإصدار 1.4.0 (قاعدة البيانات v9)',
+                    'ميزان — الإصدار $appVersion '
+                    '(قاعدة البيانات v${AppDatabase.currentVersion})',
                     style: TextStyle(fontSize: 12, color: Colors.black54),
                   ),
                   gap(),
@@ -306,7 +310,7 @@ class _CuS extends ConsumerState<_Currencies> {
             pageTitle(
               'أسعار الصرف',
               actions: [
-                FilledButton.icon(
+                FilledButton.icon(style: Act.add.filled, 
                   onPressed: _add,
                   icon: const Icon(Icons.add),
                   label: const Text('سعر جديد'),
@@ -317,7 +321,8 @@ class _CuS extends ConsumerState<_Currencies> {
               child: PagedBox(
                 upward: true,
                 query: ref.read(servicesProvider).db.q,
-                sql: 'SELECT * FROM exchange_rates ORDER BY date DESC,id DESC',
+                sql:
+                    'SELECT *, shown_rate(rate_to_base) rate_h FROM exchange_rates ORDER BY date DESC,id DESC',
                 stamp: stamp,
                 builder: (_, rows) => DataGrid(
                   menu: [
@@ -330,15 +335,7 @@ class _CuS extends ConsumerState<_Currencies> {
                   cols: [
                     const Col('التاريخ', 'date'),
                     const Col('العملة', 'currency_code'),
-                    Col(
-                      'السعر (بالعملة المحاسبية)',
-                      'rate_to_base',
-                      fmt: (r) => Fx.fmt(
-                        r['rate_to_base'] as int,
-                        Fx.rScale,
-                        trim: true,
-                      ),
-                    ),
+                    Col('السعر (بالعملة المحاسبية)', 'rate_h'),
                   ],
                   rows: rows,
                 ),
@@ -415,7 +412,7 @@ class _SS extends ConsumerState<_System> {
           ),
         ),
         actions: [
-          TextButton(
+          TextButton(style: Act.close.quiet, 
             onPressed: () => Navigator.pop(dc),
             child: const Text('إلغاء'),
           ),
@@ -615,23 +612,24 @@ class _Audit extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => PagedBox(
     upward: true,
     query: ref.read(servicesProvider).db.q,
-    sql:
-        'SELECT a.*, u.username FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC',
+    sql: auditSql,
     builder: (ctx, raw) {
       final rows = auditRows(raw);
       return DataGrid(
         copyModule: 'settings',
         onOpen: (r) => showAuditDetail(ctx, r),
-        cols: const [
-          Col('الوقت', 'ts_h', flex: 2),
-          Col('المستخدم', 'username'),
-          Col('العملية', 'act_h'),
-          Col('على', 'ent_h'),
-          Col('رقم', 'entity_id'),
-          Col('التفاصيل', 'new_h', flex: 5),
+        cols: [
+          const Col('الوقت', 'ts_h', flex: 2),
+          const Col('المستخدم', 'username'),
+          const Col('العملية', 'act_h'),
+          const Col('على', 'ent_h'),
+          const Col('رقم', 'entity_id'),
+          Col('التفاصيل', 'new_data', flex: 5, fmt: _details),
         ],
         rows: rows,
       );
     },
   );
 }
+
+String _details(DRow r) => humanize(r['new_data'] as String?);

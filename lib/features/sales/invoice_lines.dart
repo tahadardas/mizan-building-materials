@@ -81,6 +81,7 @@ extension _Lines on _S {
                       spacing: 8,
                       children: [
                         TextButton.icon(
+                          style: Act.add.quiet,
                           onPressed: _addLine,
                           icon: const Icon(Icons.add),
                           label: const Text('إضافة بند (Insert)'),
@@ -180,7 +181,6 @@ extension _Lines on _S {
     final l = lines[i];
     final pname =
         products.where((p) => p.id == l.productId).firstOrNull?.label ?? '';
-    final note = isReturn ? null : _stockNote(l);
     return _LineMark(
       i,
       key: ObjectKey(l),
@@ -259,7 +259,7 @@ extension _Lines on _S {
                       num: true,
                       focusNode: l.qtyFocus,
                       onChanged: (_) {
-                        _update(() {});
+                        _refigure();
                         _previewReturn(l);
                       },
                     ),
@@ -271,32 +271,38 @@ extension _Lines on _S {
                   child: _arrows(
                     i,
                     (x) => x.priceFocus,
-                    TF(
-                      l.price,
-                      'السعر',
-                      error: l.productId != null && l.price.text.trim().isEmpty
-                          ? 'السعر غير محدد'
-                          : null,
-                      num: true,
-                      focusNode: l.priceFocus,
-                      readOnly: isReturn,
-                      onChanged: (_) => _update(() => l.manualPrice = true),
-                      // Enter on a complete line goes to the next line's product
-                      onSubmit: () {
-                        if (isReturn) {
-                          FocusScope.of(context).nextFocus();
-                        } else if (l.productId == null) {
-                          l.focus.requestFocus();
-                        } else if (qtyOf(l.qty) <= 0) {
-                          l.qtyFocus.requestFocus();
-                        } else if (l.price.text.trim().isEmpty) {
-                          l.priceFocus.requestFocus();
-                        } else if (i == lines.length - 1) {
-                          _addLine();
-                        } else {
-                          _focusLine(i + 1, lines[i + 1].focus);
-                        }
-                      },
+                    _figured(
+                      () => TF(
+                        l.price,
+                        'السعر',
+                        error:
+                            l.productId != null && l.price.text.trim().isEmpty
+                            ? 'السعر غير محدد'
+                            : null,
+                        num: true,
+                        focusNode: l.priceFocus,
+                        readOnly: isReturn,
+                        onChanged: (_) {
+                          l.manualPrice = true;
+                          _refigure();
+                        },
+                        // Enter on a complete line goes to the next line's product
+                        onSubmit: () {
+                          if (isReturn) {
+                            FocusScope.of(context).nextFocus();
+                          } else if (l.productId == null) {
+                            l.focus.requestFocus();
+                          } else if (qtyOf(l.qty) <= 0) {
+                            l.qtyFocus.requestFocus();
+                          } else if (l.price.text.trim().isEmpty) {
+                            l.priceFocus.requestFocus();
+                          } else if (i == lines.length - 1) {
+                            _addLine();
+                          } else {
+                            _focusLine(i + 1, lines[i + 1].focus);
+                          }
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -307,20 +313,25 @@ extension _Lines on _S {
                     padding: const EdgeInsets.only(top: 12),
                     child: Directionality(
                       textDirection: TextDirection.ltr,
-                      child: Text(
-                        fmtMoney(_lineTotal(l), cur),
-                        textAlign: TextAlign.end,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      child: _figured(
+                        () => Text(
+                          fmtMoney(_lineTotal(l), cur),
+                          textAlign: TextAlign.end,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
                       ),
                     ),
                   ),
                 ),
                 if (!isReturn) ...[
                   _stockCell(l.productId == null ? null : l.stockBase),
-                  _stockCell(
-                    note == null ? null : _expected(l),
-                    warn: note?.$2 ?? false,
-                  ),
+                  _figured(() {
+                    final note = _stockNote(l);
+                    return _stockCell(
+                      note == null ? null : _expected(l),
+                      warn: note?.$2 ?? false,
+                    );
+                  }),
                 ],
                 SizedBox(
                   width: _delW,
@@ -343,18 +354,22 @@ extension _Lines on _S {
               ],
             ),
             // the columns show the figures; a shortage is also spelled out
-            if (note != null && note.$2)
-              Padding(
-                padding: const EdgeInsetsDirectional.only(start: 26, top: 2),
-                child: Text(
-                  note.$1,
-                  style: const TextStyle(
-                    color: C.danger,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
+            if (!isReturn)
+              _figured(() {
+                final note = _stockNote(l);
+                if (note == null || !note.$2) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 26, top: 2),
+                  child: Text(
+                    note.$1,
+                    style: const TextStyle(
+                      color: C.danger,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                ),
-              ),
+                );
+              }),
           ],
         ),
       ),

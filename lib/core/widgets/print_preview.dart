@@ -1,4 +1,5 @@
 // The pages as they will print, beside the choices that shape them.
+import '../../app/actions.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -102,13 +103,14 @@ class _PrintPreviewState extends State<PrintPreview> {
     final chosen = printers
         .where((p) => p.name == settings.printer)
         .firstOrNull;
-    if (chosen == null) {
-      // the system dialog asks which printer
-      await _run(() => ExportService.print(widget.doc, settings));
-      return;
-    }
-    await _run(() => ExportService.printDirect(widget.doc, settings, chosen));
-    if (mounted) toast(context, 'أُرسلت إلى ${chosen.name}');
+    await _run(() async {
+      // with no printer chosen the system dialog asks
+      final result = chosen == null
+          ? await ExportService.print(widget.doc, settings)
+          : await ExportService.printDirect(widget.doc, settings, chosen);
+      if (mounted) announcePrint(context, result);
+      return result.ok;
+    });
   }
 
   Widget _choices() {
@@ -190,15 +192,24 @@ class _PrintPreviewState extends State<PrintPreview> {
           value: settings.grayscale,
           onChanged: (v) => _set(() => settings.grayscale = v),
         ),
-        DD(
-          label: 'النسخ (للطباعة المباشرة)',
-          options: [for (var i = 1; i <= 5; i++) Opt(i, '$i')],
-          value: settings.copies.clamp(1, 5),
-          onChanged: (v) =>
-              _set(() => settings.copies = v as int, redraw: false),
-        ),
-        gap(),
-        TF(pagesText, 'الصفحات (فارغ: الكل، مثل 1-3)'),
+        if (printers.any((p) => p.name == settings.printer)) ...[
+          DD(
+            label: 'النسخ',
+            options: [for (var i = 1; i <= 5; i++) Opt(i, '$i')],
+            value: settings.copies.clamp(1, 5),
+            onChanged: (v) =>
+                _set(() => settings.copies = v as int, redraw: false),
+          ),
+          gap(),
+          TF(pagesText, 'الصفحات (فارغ: الكل، مثل 1-3)'),
+        ] else
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text(
+              'الطابعة والنسخ والصفحات تُختار من حوار ويندوز.',
+              style: TextStyle(color: C.muted, fontSize: 12),
+            ),
+          ),
       ],
     );
   }
@@ -339,13 +350,13 @@ class _PrintPreviewState extends State<PrintPreview> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  FilledButton.icon(
+                  FilledButton.icon(style: Act.print.filled, 
                     autofocus: true,
                     onPressed: _print,
                     icon: const Icon(Icons.print),
                     label: const Text('طباعة (Ctrl+P)'),
                   ),
-                  OutlinedButton.icon(
+                  OutlinedButton.icon(style: Act.print.quiet, 
                     onPressed: () => _run(() async {
                       final p = await ExportService.savePdf(
                         widget.doc,
@@ -359,7 +370,7 @@ class _PrintPreviewState extends State<PrintPreview> {
                     icon: const Icon(Icons.picture_as_pdf),
                     label: const Text('حفظ PDF'),
                   ),
-                  OutlinedButton(
+                  OutlinedButton(style: Act.close.quiet, 
                     onPressed: () => Navigator.pop(context),
                     child: const Text('إغلاق (Esc)'),
                   ),

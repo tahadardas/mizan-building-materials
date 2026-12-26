@@ -1,3 +1,4 @@
+import '../../app/actions.dart';
 import '../../core/fixed.dart';
 import '../reports/delete_doc.dart';
 import '../../core/widgets/min_height.dart';
@@ -392,7 +393,7 @@ class _CT extends ConsumerState<CustodyTab> {
             ),
           Align(
             alignment: AlignmentDirectional.centerStart,
-            child: TextButton.icon(
+            child: TextButton.icon(style: Act.add.quiet, 
               onPressed: () => set(addLine),
               icon: const Icon(Icons.add),
               label: const Text('إضافة بند'),
@@ -560,7 +561,7 @@ class _CT extends ConsumerState<CustodyTab> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (s.can('custody.issue') || s.can('custody.settle')) ...[
-                  FilledButton.icon(
+                  FilledButton.icon(style: Act.add.filled, 
                     onPressed: () => _simple('issue'),
                     icon: const Icon(Icons.north_east),
                     label: const Text('صرف عهدة'),

@@ -1,7 +1,7 @@
+import '../../app/actions.dart';
+import '../../core/widgets/grid_model.dart' show sqlWords;
 import 'depreciation_tab.dart';
 import '../reports/delete_doc.dart';
-import '../../core/excavation.dart';
-import '../../core/fixed.dart';
 import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,17 +29,11 @@ class EquipmentScreen extends ConsumerWidget {
           title: 'نقلة جديدة',
           add: showTripDialog,
           sql:
-              "SELECT t.*, e.name ename, p.name pname, COALESCE(i.fiscal_year||'-'||i.number, s.fiscal_year||'-'||s.number,'') inv FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products p ON p.id=t.product_id LEFT JOIN invoices i ON i.id=t.purchase_invoice_id LEFT JOIN invoices s ON s.id=t.sale_invoice_id WHERE t.stock_state<>'cancelled' ORDER BY t.date DESC,t.id DESC",
+              "SELECT t.*, ${sqlWords('t.kind', const {'inbound': 'من المقلع إلى المركز', 'outbound': 'من المركز إلى الزبون'})} kind_h, e.name ename, COALESCE(p.name, (SELECT group_concat(n,'، ') FROM (SELECT DISTINCT x.name n FROM invoice_items it JOIN products x ON x.id=it.product_id WHERE it.invoice_id=COALESCE(t.purchase_invoice_id,t.sale_invoice_id)))) pname, COALESCE('فا-مش '||i.fiscal_year||'-'||i.number, 'فا-مب '||s.fiscal_year||'-'||s.number,'') inv FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products p ON p.id=t.product_id LEFT JOIN invoices i ON i.id=t.purchase_invoice_id LEFT JOIN invoices s ON s.id=t.sale_invoice_id WHERE t.stock_state<>'cancelled' ORDER BY t.date DESC,t.id DESC",
           cols: [
             const Col('التاريخ', 'date'),
             const Col('الآلية', 'ename'),
-            Col(
-              'النوع',
-              'kind',
-              fmt: (r) => r['kind'] == 'inbound'
-                  ? 'من المقلع إلى المركز'
-                  : 'من المركز إلى الزبون',
-            ),
+            const Col('النوع', 'kind_h'),
             const Col('المقلع', 'quarry'),
             const Col('المادة', 'pname'),
             const Col('النقلات', 'trips_count', type: CT.int_),
@@ -79,24 +73,12 @@ class EquipmentScreen extends ConsumerWidget {
           add: showEquipExpenseDialog,
           cancelType: 'exp',
           sql:
-              "SELECT x.*, e.name ename, c.name party FROM equipment_expenses x JOIN equipment e ON e.id=x.equipment_id LEFT JOIN contacts c ON c.id=x.contact_id WHERE x.number>0 ORDER BY x.date DESC,x.id DESC",
+              "SELECT x.*, ${sqlWords('x.kind', const {'fuel': 'مازوت', 'oil': 'زيوت', 'maintenance': 'صيانة', 'parts': 'قطع غيار', 'other': 'أخرى'})} kind_h, CASE WHEN x.payment='cash' THEN 'نقدي' ELSE 'آجل: '||COALESCE(c.name,'') END pay_h, e.name ename, c.name party FROM equipment_expenses x JOIN equipment e ON e.id=x.equipment_id LEFT JOIN contacts c ON c.id=x.contact_id WHERE x.number>0 ORDER BY x.date DESC,x.id DESC",
           cols: [
             Col('الرقم', 'number', fmt: docNo),
             const Col('التاريخ', 'date'),
             const Col('الآلية', 'ename'),
-            Col(
-              'النوع',
-              'kind',
-              fmt: (r) =>
-                  const {
-                    'fuel': 'مازوت',
-                    'oil': 'زيوت',
-                    'maintenance': 'صيانة',
-                    'parts': 'قطع غيار',
-                    'other': 'أخرى',
-                  }[r['kind']] ??
-                  '${r['kind']}',
-            ),
+            const Col('النوع', 'kind_h'),
             const Col('الليترات', 'liters', type: CT.qty),
             const Col(
               'المبلغ',
@@ -105,12 +87,7 @@ class EquipmentScreen extends ConsumerWidget {
               curKey: 'currency_code',
             ),
             const Col('العملة', 'currency_code'),
-            Col(
-              'الدفع',
-              'payment',
-              fmt: (r) =>
-                  r['payment'] == 'cash' ? 'نقدي' : 'آجل: ${r['party'] ?? ''}',
-            ),
+            const Col('الدفع', 'pay_h'),
             const Col('الحالة', 'status', type: CT.status),
           ],
         ),
@@ -123,22 +100,12 @@ class EquipmentScreen extends ConsumerWidget {
           add: showMaintenanceDialog,
           cancelType: 'exp',
           sql:
-              "SELECT x.*, e.name ename, c.name party, b.name box FROM equipment_expenses x JOIN equipment e ON e.id=x.equipment_id LEFT JOIN contacts c ON c.id=x.contact_id LEFT JOIN cashboxes b ON b.id=x.cashbox_id WHERE x.number>0 AND x.kind IN ('oil','maintenance','parts') ORDER BY x.date DESC,x.id DESC",
+              "SELECT x.*, ${sqlWords('x.kind', const {'oil': 'غيار زيت', 'maintenance': 'صيانة', 'parts': 'قطع غيار'})} kind_h, CASE WHEN x.payment='cash' THEN COALESCE(b.name,'نقدي') ELSE 'آجل: '||COALESCE(c.name,'') END pay_h, e.name ename, c.name party, b.name box FROM equipment_expenses x JOIN equipment e ON e.id=x.equipment_id LEFT JOIN contacts c ON c.id=x.contact_id LEFT JOIN cashboxes b ON b.id=x.cashbox_id WHERE x.number>0 AND x.kind IN ('oil','maintenance','parts') ORDER BY x.date DESC,x.id DESC",
           cols: [
             Col('الرقم', 'number', fmt: docNo),
             const Col('التاريخ', 'date'),
             const Col('الآلية', 'ename'),
-            Col(
-              'النوع',
-              'kind',
-              fmt: (r) =>
-                  const {
-                    'oil': 'غيار زيت',
-                    'maintenance': 'صيانة',
-                    'parts': 'قطع غيار',
-                  }[r['kind']] ??
-                  '${r['kind']}',
-            ),
+            const Col('النوع', 'kind_h'),
             const Col('من قام بها', 'done_by'),
             const Col('المركز / الميكانيكي', 'workshop', flex: 2),
             const Col('القطع المستبدلة', 'parts_note', flex: 2),
@@ -161,13 +128,7 @@ class EquipmentScreen extends ConsumerWidget {
               curKey: 'currency_code',
             ),
             const Col('العملة', 'currency_code'),
-            Col(
-              'الدفع',
-              'payment',
-              fmt: (r) => r['payment'] == 'cash'
-                  ? '${r['box'] ?? 'نقدي'}'
-                  : 'آجل: ${r['party'] ?? ''}',
-            ),
+            const Col('الدفع', 'pay_h'),
             const Col('فاتورة المركز', 'bill_no'),
             const Col('الحالة', 'status', type: CT.status),
           ],
@@ -181,32 +142,15 @@ class EquipmentScreen extends ConsumerWidget {
           add: showRentalDialog,
           cancelType: 'rental',
           sql:
-              "SELECT r.*, e.name ename, c.name party FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id WHERE r.number>0 ORDER BY r.date DESC,r.id DESC",
+              "SELECT r.*, CASE WHEN r.notes LIKE 'حفر بالمتر المكعب:%' THEN NULL ELSE r.hours END op_hours, CASE WHEN r.notes LIKE 'حفر بالمتر المكعب:%' THEN r.hours END volume, COALESCE(c.name,'نقدي') party_h, e.name ename, c.name party FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id WHERE r.number>0 ORDER BY r.date DESC,r.id DESC",
           cols: [
             Col('الرقم', 'number', fmt: docNo),
             const Col('التاريخ', 'date'),
             const Col('الآلية', 'ename'),
-            Col(
-              'الزبون',
-              'party',
-              flex: 2,
-              fmt: (r) => '${r['party'] ?? 'نقدي'}',
-            ),
+            const Col('الزبون', 'party_h', flex: 2),
             const Col('الموقع', 'site'),
-            Col(
-              'الساعات',
-              'hours',
-              fmt: (r) => parseExcavationNote(r['notes'] as String?) != null
-                  ? ''
-                  : Fx.qty(r['hours'] as int),
-            ),
-            Col(
-              'الحجم م³',
-              'hours',
-              fmt: (r) => parseExcavationNote(r['notes'] as String?) != null
-                  ? Fx.qty(r['hours'] as int)
-                  : '',
-            ),
+            const Col('الساعات', 'op_hours', type: CT.qty),
+            const Col('الحجم م³', 'volume', type: CT.qty),
             const Col(
               'السعر',
               'hour_rate',
@@ -312,7 +256,7 @@ class _LS extends ConsumerState<_List> {
                 s.can('equipment.hours') ||
                 s.can('equipment.expenses') ||
                 s.can('equipment.rentals')))
-              FilledButton.icon(
+              FilledButton.icon(style: Act.add.filled, 
                 onPressed: () async {
                   if (await widget.add(context)) reload();
                 },

@@ -6,7 +6,7 @@ import '../../core/widgets/common.dart';
 
 Future<TableDoc> invoiceDoc(Services sv, int id) async {
   final h = (await sv.db.q1(
-    'SELECT v.*, c.name party, c.phone phone FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.id=?',
+    'SELECT v.*, c.name party, c.phone phone, c.code pcode, c.address paddress FROM invoices v LEFT JOIN contacts c ON c.id=v.contact_id WHERE v.id=?',
     [id],
   ))!;
   final items = await sv.db.q(
@@ -39,6 +39,20 @@ Future<TableDoc> invoiceDoc(Services sv, int id) async {
       'document.notes': (h['notes'] as String?) ?? '',
       'document.total': '${m(h['total'] as int)} $cur',
       'customer.name': (h['party'] as String?) ?? '',
+      'customer.code': (h['pcode'] as String?) ?? '',
+      'customer.phone': (h['phone'] as String?) ?? '',
+      'customer.address': (h['paddress'] as String?) ?? '',
+      'document.type': typeLabel(type),
+      'document.currency': cur,
+      'document.rate': Fx.fmt(h['rate'] as int, Fx.rScale)
+          .replaceFirst(RegExp(r'\.?0+$'), ''),
+      'document.subtotal': m(h['subtotal'] as int),
+      'document.discount': m(h['discount'] as int),
+      'document.transport': h['transport_mode'] == 'separate'
+          ? m(h['transport_amount'] as int)
+          : '',
+      'document.paid': m(h['paid'] as int),
+      'document.remaining': m(h['remaining'] as int),
       'user.name': sv.session?.fullName ?? '',
     },
     title: '${typeLabel(type)} رقم ${docNo(h)}',

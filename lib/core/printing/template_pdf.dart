@@ -313,6 +313,27 @@ Future<Uint8List> _buildTemplate(
         pageFormat: format,
         textDirection: pw.TextDirection.rtl,
         theme: pw.ThemeData.withFont(base: font),
+        // over everything, so no element can hide it
+        buildForeground: (values['document.mark'] ?? '').isEmpty
+            ? null
+            : (_) => pw.FullPage(
+                ignoreMargins: true,
+                child: pw.Align(
+                  alignment: pw.Alignment.topCenter,
+                  child: pw.Container(
+                    margin: const pw.EdgeInsets.only(top: 4),
+                    padding: const pw.EdgeInsets.all(3),
+                    decoration: pw.BoxDecoration(
+                      color: PdfColors.white,
+                      border: pw.Border.all(width: 1),
+                    ),
+                    child: _pdfText(
+                      values['document.mark']!,
+                      style: pw.TextStyle(font: font, fontSize: 11),
+                    ),
+                  ),
+                ),
+              ),
         buildBackground: marks.isEmpty
             ? null
             : (_) => pw.FullPage(

@@ -1,4 +1,5 @@
 // The journal entry behind a document: which accounts of the chart it moved.
+import '../../app/actions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
@@ -60,7 +61,7 @@ Future<void> showEntries(
       ),
       actions: [
         gap(),
-        TextButton(
+        TextButton(style: Act.close.quiet, 
           onPressed: () => Navigator.pop(c),
           child: const Text('إغلاق'),
         ),

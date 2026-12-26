@@ -20,7 +20,12 @@ class PagedBox extends StatefulWidget {
     this.stamp,
     this.pageSize = 200,
     this.upward = false,
+    this.totals,
   });
+
+  /// Figures shown under the pager, of every record that passes: [sql] is the
+  /// list's own query as searched, filtered and ordered.
+  final Future<Widget> Function(String sql, List<Object?> args)? totals;
   final Future<List<DRow>> Function(String sql, List<Object?> args) query;
   final String sql;
   final List<Object?> args;
@@ -41,6 +46,7 @@ class _PagedBoxState extends State<PagedBox> {
   int page = 0;
   bool more = false;
   int total = 0, _gen = 0;
+  Future<Widget>? foot;
   late Future<List<DRow>> f = _load();
 
   /// Sorting and filters of the shown table, applied inside the query so they
@@ -58,18 +64,13 @@ class _PagedBoxState extends State<PagedBox> {
   Future<List<DRow>> _load() async {
     final n = widget.pageSize, gen = ++_gen;
     final (sql, args) = _asked;
-    final count = await widget.query(
-      'SELECT COUNT(*) c FROM ($sql)',
-      args,
-    );
+    foot = widget.totals?.call(sql, args);
+    final count = await widget.query('SELECT COUNT(*) c FROM ($sql)', args);
     final all = count.isEmpty ? 0 : count.first['c'] as int;
     // the last record of the last page was removed: show the page that exists
     var at = page;
     if (at > 0 && at * n >= all) at = all == 0 ? 0 : (all - 1) ~/ n;
-    final rows = await widget.query(
-      '$sql LIMIT $n OFFSET ${at * n}',
-      args,
-    );
+    final rows = await widget.query('$sql LIMIT $n OFFSET ${at * n}', args);
     if (rows.isNotEmpty && rows.first.containsKey('id')) tie = 'id';
     // an older answer never overrides what a newer search shows
     if (mounted && gen == _gen) {
@@ -80,9 +81,7 @@ class _PagedBoxState extends State<PagedBox> {
       });
     }
     // an order the user chose is read as chosen
-    return widget.upward && model.sorts.isEmpty
-        ? rows.reversed.toList()
-        : rows;
+    return widget.upward && model.sorts.isEmpty ? rows.reversed.toList() : rows;
   }
 
   @override
@@ -116,6 +115,7 @@ class _PagedBoxState extends State<PagedBox> {
           },
           child: GridHost(
             model: model,
+            ready: columns.isNotEmpty,
             changed: (c) {
               columns = c;
               _go(0);
@@ -151,6 +151,16 @@ class _PagedBoxState extends State<PagedBox> {
               label: const Text('الأقدم'),
             ),
           ],
+        ),
+      if (widget.totals != null)
+        FutureBuilder<Widget>(
+          future: foot,
+          builder: (_, snap) => snap.hasError
+              ? Text(
+                  'تعذر حساب الإجماليات: ${snap.error}',
+                  style: const TextStyle(color: Colors.red),
+                )
+              : snap.data ?? const SizedBox.shrink(),
         ),
     ],
   );

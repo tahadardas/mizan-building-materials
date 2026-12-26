@@ -1,4 +1,5 @@
 // Recovery file and rotation of the signing keys.
+import '../../app/actions.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -27,7 +28,7 @@ class SigningKeysMenu extends StatelessWidget {
           onSubmitted: (v) => Navigator.pop(c, v),
         ),
         actions: [
-          TextButton(
+          TextButton(style: Act.close.quiet, 
             onPressed: () => Navigator.pop(c),
             child: const Text('رجوع'),
           ),
