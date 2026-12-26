@@ -28,6 +28,17 @@ class TickNotifier extends Notifier<int> {
 
 final tickProvider = NotifierProvider<TickNotifier, int>(TickNotifier.new);
 
+/// The business's name from the settings; null until the app has read it.
+final centerNameProvider = NotifierProvider<CenterNameNotifier, String?>(
+  CenterNameNotifier.new,
+);
+
+class CenterNameNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+  void set(String v) => state = v;
+}
+
 /// First-run flag.
 final firstRunProvider = NotifierProvider<FirstRunNotifier, bool>(
   FirstRunNotifier.new,
@@ -44,7 +55,9 @@ typedef NavState = ({int section, int tab, int nonce});
 class NavNotifier extends Notifier<NavState> {
   @override
   NavState build() => (section: 0, tab: 0, nonce: 0);
-  void go(int section, [int tab = 0]) =>
+
+  /// Without a [tab] the section reopens on the one it was left on.
+  void go(int section, [int tab = -1]) =>
       state = (section: section, tab: tab, nonce: state.nonce + 1);
 }
 
@@ -58,8 +71,9 @@ class Sec {
       purchases = 3,
       accounts = 4,
       treasury = 5,
-      workers = 6,
-      equipment = 7,
-      reports = 8,
-      settings = 9;
+      accounting = 6,
+      workers = 7,
+      equipment = 8,
+      reports = 9,
+      settings = 10;
 }

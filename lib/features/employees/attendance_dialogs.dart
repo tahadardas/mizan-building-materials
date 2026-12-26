@@ -4,6 +4,7 @@ import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/busy.dart';
 import '../../core/widgets/fields.dart';
 
 Future<void> showAttendanceDialog(BuildContext c) => showDialog(
@@ -139,10 +140,11 @@ class _S extends ConsumerState<AttendanceSheet> {
               ),
             ),
             const Spacer(),
-            FilledButton.icon(
+            BusyButton(
+              busy: busy,
               onPressed: busy ? null : _save,
-              icon: const Icon(Icons.save),
-              label: const Text('حفظ الدوام'),
+              icon: Icons.save,
+              label: 'حفظ الدوام',
             ),
           ],
         ),
@@ -241,15 +243,18 @@ class _S extends ConsumerState<AttendanceSheet> {
         gap(6),
         Row(
           children: [
-            const Text(
-              'الأيام الغائبة لا تُحتسب لها ساعات إضافية أو تأخير (منعاً لتكرار الخصم).',
-              style: TextStyle(color: C.muted, fontSize: 12),
+            const Expanded(
+              child: Text(
+                'الأيام الغائبة لا تُحتسب لها ساعات إضافية أو تأخير (منعاً لتكرار الخصم).',
+                style: TextStyle(color: C.muted, fontSize: 12),
+              ),
             ),
-            const Spacer(),
-            OutlinedButton(
-              onPressed: () => Navigator.maybePop(context),
-              child: const Text('إغلاق'),
-            ),
+            // as a tab of the workers section there is nothing to close
+            if (ModalRoute.of(context) is DialogRoute)
+              OutlinedButton(
+                onPressed: () => Navigator.maybePop(context),
+                child: const Text('إغلاق'),
+              ),
           ],
         ),
       ],

@@ -1,9 +1,22 @@
+import 'dart:math' as math;
+import '../permissions/permissions.dart';
+import 'commands.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../app/theme.dart';
+import '../../app/view_prefs.dart';
 import '../database/app_database.dart';
 import '../fixed.dart';
 import 'common.dart';
+import 'grid_dialogs.dart';
+import 'grid_layout.dart';
+import 'grid_model.dart';
+
+export 'grid_layout.dart' show GridStore;
+export 'grid_model.dart' show GridModel, GridColumn, ColKind;
+
+part 'grid_state.dart';
+part 'grid_tools.dart';
 
 enum CT { text, money, qty, date, int_, status, bool_ }
 
@@ -49,11 +62,47 @@ class Col {
 }
 
 class MenuAct {
-  const MenuAct(this.label, this.run, {this.icon, this.when});
+  const MenuAct(this.label, this.run, {this.icon, this.when, this.cmd});
+
+  /// The command this action is; its shortcut runs exactly this action.
+  final Cmd? cmd;
   final String label;
   final void Function(DRow r) run;
   final IconData? icon;
   final bool Function(DRow r)? when;
+}
+
+/// A list fetched by a query: sorting and filtering then happen in the database
+/// over every record, not over the page in hand.
+class GridHost extends InheritedWidget {
+  const GridHost({
+    super.key,
+    required this.model,
+    required this.changed,
+    required this.all,
+    required super.child,
+  });
+  final GridModel model;
+
+  /// The model was changed; [columns] says how to read it.
+  final void Function(Map<String, GridColumn> columns) changed;
+
+  /// Every record that passes, without paging.
+  final Future<List<DRow>> Function() all;
+
+  static GridHost? of(BuildContext c) =>
+      c.dependOnInheritedWidgetOfExactType<GridHost>();
+
+  @override
+  bool updateShouldNotify(GridHost old) => true;
+}
+
+/// What a table is showing now: for printing exactly that.
+typedef GridShown = ({List<Col> cols, List<DRow> rows, bool filtering});
+
+class GridController {
+  GridShown Function()? _view;
+  GridShown? get view => _view?.call();
 }
 
 class DataGrid extends StatefulWidget {
@@ -66,7 +115,30 @@ class DataGrid extends StatefulWidget {
     this.empty = 'لا توجد بيانات',
     this.footer,
     this.dense = false,
+    this.rowColor,
+    this.ruled = false,
+    this.controller,
+    this.copyModule,
+    this.copyNeeds = const {},
+    this.detail,
   });
+
+  /// Draws a row marked `_line`: a sub-line of the record above it, carrying
+  /// that record's fields so that opening it opens the record.
+  final Widget Function(DRow r)? detail;
+  final Color? Function(DRow r)? rowColor;
+
+  /// Lines between the columns, as in a ledger. A row marked `_strong` is a
+  /// previous-balance or total line.
+  final bool ruled;
+
+  /// Access scope of the data shown; copying re-checks the LIVE session
+  /// against it through [copyAuthorizer] (hiding a menu item is not security).
+  final GridController? controller;
+  final String? copyModule;
+  final Set<String> copyNeeds;
+  static Future<void> Function(String? module, Set<String> needs)?
+  copyAuthorizer;
   final List<Col> cols;
   final List<DRow> rows;
   final void Function(DRow r)? onOpen;
@@ -79,208 +151,3 @@ class DataGrid extends StatefulWidget {
   State<DataGrid> createState() => _DataGridState();
 }
 
-class _DataGridState extends State<DataGrid> {
-  int _sel = -1;
-  final _focus = FocusNode();
-  final _scroll = ScrollController();
-
-  @override
-  void dispose() {
-    _focus.dispose();
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  String _rowText(DRow r) => widget.cols.map((c) => c.text(r)).join('\t');
-
-  Widget _cell(Col c, DRow r, {bool head = false, bool bold = false}) {
-    final t = head ? c.title : c.text(r);
-    final style = TextStyle(
-      fontSize: 13,
-      fontWeight: head || bold ? FontWeight.w700 : FontWeight.w400,
-      color: head
-          ? Colors.white
-          : (c.type == CT.status && r[c.key] == 'cancelled'
-                ? C.danger
-                : C.text),
-    );
-    Widget w = Text(
-      t,
-      style: style,
-      overflow: TextOverflow.ellipsis,
-      maxLines: 1,
-    );
-    if (c.numeric && !head)
-      w = Directionality(textDirection: TextDirection.ltr, child: w);
-    final align = c.numeric
-        ? AlignmentDirectional.centerEnd
-        : AlignmentDirectional.centerStart;
-    final box = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Align(
-        alignment: align,
-        child: Tooltip(
-          message: head ? '' : t,
-          waitDuration: const Duration(milliseconds: 600),
-          child: w,
-        ),
-      ),
-    );
-    return c.width != null
-        ? SizedBox(width: c.width, child: box)
-        : Expanded(flex: c.flex, child: box);
-  }
-
-  void _menu(Offset pos, DRow r) {
-    final acts = widget.menu.where((m) => m.when?.call(r) ?? true).toList();
-    final items = <PopupMenuEntry<int>>[
-      for (var i = 0; i < acts.length; i++)
-        PopupMenuItem(
-          value: i,
-          height: 36,
-          child: Row(
-            children: [
-              if (acts[i].icon != null) ...[
-                Icon(acts[i].icon, size: 18),
-                const SizedBox(width: 8),
-              ],
-              Text(acts[i].label),
-            ],
-          ),
-        ),
-      const PopupMenuItem(
-        value: -1,
-        height: 36,
-        child: Row(
-          children: [
-            Icon(Icons.copy, size: 18),
-            SizedBox(width: 8),
-            Text('نسخ السطر'),
-          ],
-        ),
-      ),
-    ];
-    showMenu<int>(
-      context: context,
-      position: RelativeRect.fromLTRB(pos.dx, pos.dy, pos.dx, pos.dy),
-      items: items,
-    ).then((v) {
-      if (v == null) return;
-      if (v == -1) {
-        Clipboard.setData(ClipboardData(text: _rowText(r)));
-        toast(context, 'تم نسخ السطر');
-      } else {
-        acts[v].run(r);
-      }
-    });
-  }
-
-  KeyEventResult _key(FocusNode n, KeyEvent e) {
-    if (e is! KeyDownEvent) return KeyEventResult.ignored;
-    final rows = widget.rows;
-    if (e.logicalKey == LogicalKeyboardKey.arrowDown &&
-        _sel < rows.length - 1) {
-      setState(() => _sel++);
-      return KeyEventResult.handled;
-    }
-    if (e.logicalKey == LogicalKeyboardKey.arrowUp && _sel > 0) {
-      setState(() => _sel--);
-      return KeyEventResult.handled;
-    }
-    if (e.logicalKey == LogicalKeyboardKey.enter &&
-        _sel >= 0 &&
-        _sel < rows.length) {
-      widget.onOpen?.call(rows[_sel]);
-      return KeyEventResult.handled;
-    }
-    if (e.logicalKey == LogicalKeyboardKey.keyC &&
-        HardwareKeyboard.instance.isControlPressed &&
-        _sel >= 0 &&
-        _sel < rows.length) {
-      final txt = HardwareKeyboard.instance.isShiftPressed
-          ? rows.map(_rowText).join('\n')
-          : _rowText(rows[_sel]);
-      Clipboard.setData(ClipboardData(text: txt));
-      toast(context, 'تم النسخ');
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final h = widget.dense ? 30.0 : 36.0;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: Focus(
-        focusNode: _focus,
-        onKeyEvent: _key,
-        child: Column(
-          children: [
-            Container(
-              color: C.primary,
-              height: 38,
-              child: Row(
-                children: [
-                  for (final c in widget.cols) _cell(c, const {}, head: true),
-                ],
-              ),
-            ),
-            Expanded(
-              child: widget.rows.isEmpty
-                  ? Center(
-                      child: Text(
-                        widget.empty,
-                        style: const TextStyle(color: C.muted),
-                      ),
-                    )
-                  : ListView.builder(
-                      controller: _scroll,
-                      itemExtent: h,
-                      itemCount: widget.rows.length,
-                      itemBuilder: (_, i) {
-                        final r = widget.rows[i];
-                        return GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            setState(() => _sel = i);
-                            _focus.requestFocus();
-                          },
-                          onDoubleTap: widget.onOpen == null
-                              ? null
-                              : () => widget.onOpen!(r),
-                          onSecondaryTapDown: (d) {
-                            setState(() => _sel = i);
-                            _menu(d.globalPosition, r);
-                          },
-                          child: Container(
-                            color: i == _sel
-                                ? C.secondary.withValues(alpha: .18)
-                                : (i.isOdd ? C.stripe : C.surface),
-                            child: Row(
-                              children: [
-                                for (final c in widget.cols) _cell(c, r),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-            ),
-            if (widget.footer != null)
-              Container(
-                color: const Color(0xFFE2E8F0),
-                height: 36,
-                child: Row(
-                  children: [
-                    for (final c in widget.cols)
-                      _cell(c, widget.footer!, bold: true),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}

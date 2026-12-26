@@ -1,11 +1,16 @@
+import '../../core/widgets/commands.dart';
+import '../../core/widgets/unsaved.dart';
+import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/accounting/product_service.dart';
+import '../../core/permissions/permissions.dart';
 import '../../core/fixed.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/busy.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
 
@@ -19,12 +24,13 @@ class _UnitRow {
     String val = '1',
     this.canBuy = true,
     this.canSell = true,
+    this.confirmed = false,
   }) : val = TextEditingController(text: val);
   int? unitId;
   bool
   perBase; // true: "N of this unit in one base unit"; false: "1 unit = X base"
   final TextEditingController val;
-  bool canBuy, canSell;
+  bool canBuy, canSell, confirmed;
   final prices = <String, TextEditingController>{}; // "CUR|kind"
 }
 
@@ -36,7 +42,7 @@ class ProductCard extends ConsumerStatefulWidget {
 }
 
 class _S extends ConsumerState<ProductCard>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, Unsaved<ProductCard> {
   late final TabController tc;
   final code = TextEditingController(),
       name = TextEditingController(),
@@ -86,7 +92,7 @@ class _S extends ConsumerState<ProductCard>
       notes.text = (p!['notes'] as String?) ?? '';
       active = p!['active'] == 1;
       final us = await db.q(
-        'SELECT * FROM product_units WHERE product_id=? ORDER BY id',
+        'SELECT * FROM product_units WHERE product_id=? AND active=1 ORDER BY id',
         [widget.id],
       );
       final pr = await db.q('SELECT * FROM product_prices WHERE product_id=?', [
@@ -111,6 +117,7 @@ class _S extends ConsumerState<ProductCard>
                 ).replaceAll(',', ''),
           canBuy: u['can_buy'] == 1,
           canSell: u['can_sell'] == 1,
+          confirmed: u['factor_confirmed'] == 1,
         );
         if (!small && f != Fx.fScale) r.perBase = false;
         _ensurePrices(r);
@@ -126,7 +133,9 @@ class _S extends ConsumerState<ProductCard>
     } else {
       code.text = await sv.products.nextCode();
     }
-    if (mounted) setState(() => loading = false);
+    if (!mounted) return;
+    setState(() => loading = false);
+    markClean();
   }
 
   void _ensurePrices(_UnitRow r) {
@@ -136,6 +145,32 @@ class _S extends ConsumerState<ProductCard>
       }
     }
   }
+
+  @override
+  bool get saving => busy;
+
+  @override
+  String snapshot() => [
+    code.text,
+    name.text,
+    minStock.text,
+    barcode.text,
+    notes.text,
+    category,
+    baseUnit,
+    active,
+    for (final r in rows)
+      [
+        r.unitId,
+        r.val.text,
+        r.perBase,
+        r.canBuy,
+        r.canSell,
+        r.confirmed,
+        for (final e in r.prices.entries)
+          if (e.value.text.isNotEmpty) '${e.key}=${e.value.text}',
+      ].join(','),
+  ].join('|');
 
   Future<void> _save() async {
     if (busy) return;
@@ -157,7 +192,9 @@ class _S extends ConsumerState<ProductCard>
             : (r.perBase
                   ? Fx.mulDiv(Fx.fScale, Fx.mScale, v)
                   : Fx.mulDiv(v, Fx.fScale, Fx.mScale));
-        us.add(PUnit(r.unitId!, f, r.canBuy, r.canSell));
+        us.add(
+          PUnit(r.unitId!, f, r.canBuy, r.canSell, confirmed: r.confirmed),
+        );
         for (final e in r.prices.entries) {
           final price = Fx.tryParse(e.value.text, Fx.mScale) ?? 0;
           if (price > 0)
@@ -349,6 +386,24 @@ class _S extends ConsumerState<ProductCard>
                   onChanged: (v) => setState(() => r.canSell = v ?? false),
                 ),
                 const Text('بيع'),
+                if (!isBase) ...[
+                  gap(),
+                  Checkbox(
+                    value: r.confirmed,
+                    onChanged: ref.read(sessionProvider).allows('units.approve')
+                        ? (v) => setState(() => r.confirmed = v ?? false)
+                        : null,
+                  ),
+                  Text(
+                    r.confirmed
+                        ? 'معامل معتمد'
+                        : 'معامل غير معتمد (لن تعمل الوحدة)',
+                    style: TextStyle(
+                      color: r.confirmed ? C.success : C.danger,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
               ],
             ),
             if (!isBase && r.unitId != null)
@@ -358,7 +413,7 @@ class _S extends ConsumerState<ProductCard>
                   r.perBase
                       ? 'كل $baseName = ${r.val.text} $unitName'
                       : '1 $unitName = ${r.val.text} $baseName',
-                  style: const TextStyle(color: C.secondary, fontSize: 12),
+                  style: const TextStyle(color: C.accent, fontSize: 12),
                 ),
               ),
             gap(),
@@ -432,16 +487,19 @@ class _S extends ConsumerState<ProductCard>
     },
   );
 
-  Widget _moves() => AsyncBox<List<DRow>>(
-    future: ref.read(servicesProvider).db.q(
-      "SELECT date,type,qty_base,unit_cost_base,value_base,doc_no,notes FROM inventory_movements WHERE product_id=? ORDER BY id DESC LIMIT 500",
-      [widget.id],
-    ),
+  Widget _moves() => PagedBox(
+    upward: true,
+    query: ref.read(servicesProvider).db.q,
+    // cost columns are not even read without the right to see them
+    sql:
+        "SELECT date,type,qty_base,${ref.read(sessionProvider)!.canSeeCost ? 'unit_cost_base,value_base,' : ''}doc_no,notes FROM inventory_movements WHERE product_id=? AND NOT (source_type='invoice' AND source_id IN (SELECT id FROM invoices WHERE number<0)) ORDER BY date DESC,id DESC",
+    args: [widget.id],
     builder: (_, rows) {
       final s = ref.read(sessionProvider)!;
       return Padding(
         padding: const EdgeInsets.all(10),
         child: DataGrid(
+          copyModule: 'inventory',
           cols: [
             const Col('التاريخ', 'date', flex: 2),
             Col('النوع', 'type', flex: 2, fmt: (r) => _mt(r['type'] as String)),
@@ -449,7 +507,12 @@ class _S extends ConsumerState<ProductCard>
             if (s.canSeeCost)
               const Col('تكلفة الوحدة', 'unit_cost_base', type: CT.money),
             if (s.canSeeCost) const Col('القيمة', 'value_base', type: CT.money),
-            const Col('المستند', 'doc_no', flex: 2),
+            Col(
+              'المستند',
+              'doc_no',
+              flex: 2,
+              fmt: (r) => docCode('${r['doc_no'] ?? ''}'),
+            ),
           ],
           rows: rows,
         ),
@@ -471,21 +534,30 @@ class _S extends ConsumerState<ProductCard>
       }[t] ??
       t;
 
-  Widget _docs() => AsyncBox<List<DRow>>(
-    future: ref.read(servicesProvider).db.q(
-      "SELECT v.date,v.doc_type,v.fiscal_year,v.number,v.currency_code cur,v.status,i.qty,i.unit_price,i.line_total,u.name unit,c.name party FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN units u ON u.id=i.unit_id LEFT JOIN contacts c ON c.id=v.contact_id WHERE i.product_id=? ORDER BY v.date DESC, v.id DESC LIMIT 500",
-      [widget.id],
-    ),
+  Widget _docs() => PagedBox(
+    upward: true,
+    query: ref.read(servicesProvider).db.q,
+    sql:
+        "SELECT v.date,v.doc_type,v.fiscal_year,v.number,v.currency_code cur,v.status,i.qty,i.unit_price,i.line_total,u.name unit,c.name party FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id JOIN units u ON u.id=i.unit_id LEFT JOIN contacts c ON c.id=v.contact_id WHERE i.product_id=? AND ((? AND v.doc_type IN ('sale','sale_return')) OR (? AND v.doc_type IN ('purchase','purchase_return'))) ORDER BY v.date DESC, v.id DESC",
+    args: [
+      widget.id,
+      ref.read(sessionProvider).allows('sales:view') ? 1 : 0,
+      ref.read(sessionProvider).allows('purchases:view') &&
+              ref.read(sessionProvider).allows('cost.view')
+          ? 1
+          : 0,
+    ],
     builder: (_, rows) => Padding(
       padding: const EdgeInsets.all(10),
       child: DataGrid(
+        copyModule: 'products',
         cols: [
           const Col('التاريخ', 'date', flex: 2),
           Col(
             'النوع',
             'doc_type',
             flex: 2,
-            fmt: (r) => typeLabel(r['doc_type'] as String),
+            fmt: (r) => typeCode(r['doc_type'] as String),
           ),
           Col('الرقم', 'number', fmt: docNo),
           const Col('الطرف', 'party', flex: 2),
@@ -510,10 +582,15 @@ class _S extends ConsumerState<ProductCard>
         ),
       );
     return AsyncBox<DRow?>(
-      future: ref.read(servicesProvider).db.q1(
-        "SELECT COALESCE(SUM(i.qty_base),0) q, COALESCE(SUM(i.line_total*v.rate/10000000000),0) rev, COALESCE(SUM(i.qty_base*i.unit_cost_base/10000),0) cost FROM invoice_items i JOIN invoices v ON v.id=i.invoice_id WHERE i.product_id=? AND v.doc_type='sale' AND v.status='posted'",
-        [widget.id],
-      ),
+      future: ref
+          .read(servicesProvider)
+          .profit
+          .byProduct(from: '0000-01-01', to: '9999-12-31', productId: widget.id)
+          .then(
+            (l) => l.isEmpty
+                ? {'q': 0, 'rev': 0, 'cost': 0, 'provisional': false}
+                : l.first,
+          ),
       builder: (_, r) {
         final rev = r!['rev'] as int, cost = r['cost'] as int;
         return Padding(
@@ -523,7 +600,12 @@ class _S extends ConsumerState<ProductCard>
             children: [
               Text('الكمية المباعة: ${Fx.qty(r['q'] as int)}'),
               Text('المبيعات (عملة محاسبية): ${Fx.money(rev)}'),
-              Text('تكلفة المباع: ${Fx.money(cost)}'),
+              Text('تكلفة المباع (صافي المرتجعات): ${Fx.money(cost)}'),
+              if (r['provisional'] == true)
+                Text(
+                  'حالة التكلفة — ${r['status']}؛ الربح غير نهائي.',
+                  style: const TextStyle(color: C.danger),
+                ),
               Text(
                 'الربح الإجمالي: ${Fx.money(rev - cost)}',
                 style: const TextStyle(
@@ -542,87 +624,99 @@ class _S extends ConsumerState<ProductCard>
   @override
   Widget build(BuildContext context) {
     final isNew = widget.id == null;
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
-      },
-      child: Dialog(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 920, maxHeight: 660),
-          child: loading
-              ? const SizedBox(
-                  height: 200,
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              : Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            isNew
-                                ? 'بطاقة مادة جديدة'
-                                : 'بطاقة مادة: ${name.text}',
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                              color: C.primary,
-                            ),
-                          ),
-                          const Spacer(),
-                          FilledButton(
-                            onPressed: busy ? null : _save,
-                            child: const Text('حفظ (Ctrl+S)'),
-                          ),
-                          gap(),
-                          OutlinedButton(
-                            onPressed: () => Navigator.pop(context),
-                            child: const Text('إغلاق'),
-                          ),
-                        ],
-                      ),
-                      TabBar(
-                        controller: tc,
-                        isScrollable: true,
-                        tabAlignment: TabAlignment.start,
-                        tabs: [
-                          for (final t in [
-                            'المعلومات الأساسية',
-                            'الوحدات والأسعار',
-                            'الرصيد الحالي',
-                            'حركة المادة',
-                            'المشتريات والمبيعات',
-                            'التكلفة والربحية',
-                          ])
-                            Tab(text: t, height: 38),
-                        ],
-                      ),
-                      Expanded(
-                        child: TabBarView(
-                          controller: tc,
-                          physics: const NeverScrollableScrollPhysics(),
+    return guarded(
+      KeyScope(
+        bindings: {
+          once(LogicalKeyboardKey.keyS, control: true): _save,
+          once(LogicalKeyboardKey.escape): closeWindow,
+        },
+        child: Dialog(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 920, maxHeight: 660),
+            child: loading
+                ? const SizedBox(
+                    height: 200,
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                : Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      children: [
+                        Row(
                           children: [
-                            _basic(),
-                            _unitsTab(),
-                            isNew
-                                ? const Center(child: Text('احفظ المادة أولاً'))
-                                : _balanceTab(),
-                            isNew
-                                ? const Center(child: Text('احفظ المادة أولاً'))
-                                : _moves(),
-                            isNew
-                                ? const Center(child: Text('احفظ المادة أولاً'))
-                                : _docs(),
-                            isNew
-                                ? const Center(child: Text('احفظ المادة أولاً'))
-                                : _profit(),
+                            Text(
+                              isNew
+                                  ? 'بطاقة مادة جديدة'
+                                  : 'بطاقة مادة: ${name.text}',
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: C.primary,
+                              ),
+                            ),
+                            const Spacer(),
+                            BusyButton(
+                              busy: busy,
+                              onPressed: busy ? null : _save,
+                              label: 'حفظ (Ctrl+S)',
+                            ),
+                            gap(),
+                            OutlinedButton(
+                              onPressed: closeWindow,
+                              child: const Text('إغلاق'),
+                            ),
                           ],
                         ),
-                      ),
-                    ],
+                        TabBar(
+                          controller: tc,
+                          isScrollable: true,
+                          tabAlignment: TabAlignment.start,
+                          tabs: [
+                            for (final t in [
+                              'المعلومات الأساسية',
+                              'الوحدات والأسعار',
+                              'الرصيد الحالي',
+                              'حركة المادة',
+                              'المشتريات والمبيعات',
+                              'التكلفة والربحية',
+                            ])
+                              Tab(text: t, height: 38),
+                          ],
+                        ),
+                        Expanded(
+                          child: TabBarView(
+                            controller: tc,
+                            physics: const NeverScrollableScrollPhysics(),
+                            children: [
+                              _basic(),
+                              _unitsTab(),
+                              isNew
+                                  ? const Center(
+                                      child: Text('احفظ المادة أولاً'),
+                                    )
+                                  : _balanceTab(),
+                              isNew
+                                  ? const Center(
+                                      child: Text('احفظ المادة أولاً'),
+                                    )
+                                  : _moves(),
+                              isNew
+                                  ? const Center(
+                                      child: Text('احفظ المادة أولاً'),
+                                    )
+                                  : _docs(),
+                              isNew
+                                  ? const Center(
+                                      child: Text('احفظ المادة أولاً'),
+                                    )
+                                  : _profit(),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+          ),
         ),
       ),
     );

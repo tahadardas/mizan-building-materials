@@ -1,3 +1,8 @@
+import 'depreciation_tab.dart';
+import '../reports/delete_doc.dart';
+import '../../core/excavation.dart';
+import '../../core/fixed.dart';
+import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
@@ -6,7 +11,9 @@ import '../../core/widgets/fields.dart';
 import '../../core/widgets/grid.dart';
 import '../../core/widgets/master_screen.dart';
 import '../../core/widgets/tabs_page.dart';
+import '../reports/doc_opener.dart';
 import 'equipment_dialogs.dart';
+import '../accounting/entry_dialog.dart';
 
 class EquipmentScreen extends ConsumerWidget {
   const EquipmentScreen({super.key});
@@ -22,15 +29,16 @@ class EquipmentScreen extends ConsumerWidget {
           title: 'نقلة جديدة',
           add: showTripDialog,
           sql:
-              "SELECT t.*, e.name ename, p.name pname, COALESCE(i.fiscal_year||'-'||i.number, s.fiscal_year||'-'||s.number,'') inv FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products p ON p.id=t.product_id LEFT JOIN invoices i ON i.id=t.purchase_invoice_id LEFT JOIN invoices s ON s.id=t.sale_invoice_id ORDER BY t.date DESC,t.id DESC LIMIT 500",
+              "SELECT t.*, e.name ename, p.name pname, COALESCE(i.fiscal_year||'-'||i.number, s.fiscal_year||'-'||s.number,'') inv FROM equipment_trips t JOIN equipment e ON e.id=t.equipment_id LEFT JOIN products p ON p.id=t.product_id LEFT JOIN invoices i ON i.id=t.purchase_invoice_id LEFT JOIN invoices s ON s.id=t.sale_invoice_id WHERE t.stock_state<>'cancelled' ORDER BY t.date DESC,t.id DESC",
           cols: [
             const Col('التاريخ', 'date'),
             const Col('الآلية', 'ename'),
             Col(
               'النوع',
               'kind',
-              fmt: (r) =>
-                  r['kind'] == 'inbound' ? 'مقلع ← مركز' : 'مركز ← زبون',
+              fmt: (r) => r['kind'] == 'inbound'
+                  ? 'من المقلع إلى المركز'
+                  : 'من المركز إلى الزبون',
             ),
             const Col('المقلع', 'quarry'),
             const Col('المادة', 'pname'),
@@ -54,7 +62,7 @@ class EquipmentScreen extends ConsumerWidget {
           title: 'تسجيل ساعات',
           add: showHoursDialog,
           sql:
-              'SELECT h.*, e.name ename FROM equipment_hours h JOIN equipment e ON e.id=h.equipment_id ORDER BY h.date DESC,h.id DESC LIMIT 500',
+              'SELECT h.*, e.name ename FROM equipment_hours h JOIN equipment e ON e.id=h.equipment_id ORDER BY h.date DESC,h.id DESC',
           cols: const [
             Col('التاريخ', 'date'),
             Col('الآلية', 'ename'),
@@ -71,7 +79,7 @@ class EquipmentScreen extends ConsumerWidget {
           add: showEquipExpenseDialog,
           cancelType: 'exp',
           sql:
-              "SELECT x.*, e.name ename, c.name party FROM equipment_expenses x JOIN equipment e ON e.id=x.equipment_id LEFT JOIN contacts c ON c.id=x.contact_id ORDER BY x.date DESC,x.id DESC LIMIT 500",
+              "SELECT x.*, e.name ename, c.name party FROM equipment_expenses x JOIN equipment e ON e.id=x.equipment_id LEFT JOIN contacts c ON c.id=x.contact_id WHERE x.number>0 ORDER BY x.date DESC,x.id DESC",
           cols: [
             Col('الرقم', 'number', fmt: docNo),
             const Col('التاريخ', 'date'),
@@ -108,6 +116,64 @@ class EquipmentScreen extends ConsumerWidget {
         ),
       ),
       (
+        'الصيانة وغيار الزيت',
+        _List(
+          key: const ValueKey('job'),
+          title: 'صيانة جديدة',
+          add: showMaintenanceDialog,
+          cancelType: 'exp',
+          sql:
+              "SELECT x.*, e.name ename, c.name party, b.name box FROM equipment_expenses x JOIN equipment e ON e.id=x.equipment_id LEFT JOIN contacts c ON c.id=x.contact_id LEFT JOIN cashboxes b ON b.id=x.cashbox_id WHERE x.number>0 AND x.kind IN ('oil','maintenance','parts') ORDER BY x.date DESC,x.id DESC",
+          cols: [
+            Col('الرقم', 'number', fmt: docNo),
+            const Col('التاريخ', 'date'),
+            const Col('الآلية', 'ename'),
+            Col(
+              'النوع',
+              'kind',
+              fmt: (r) =>
+                  const {
+                    'oil': 'غيار زيت',
+                    'maintenance': 'صيانة',
+                    'parts': 'قطع غيار',
+                  }[r['kind']] ??
+                  '${r['kind']}',
+            ),
+            const Col('من قام بها', 'done_by'),
+            const Col('المركز / الميكانيكي', 'workshop', flex: 2),
+            const Col('القطع المستبدلة', 'parts_note', flex: 2),
+            const Col(
+              'أجرة اليد',
+              'labor',
+              type: CT.money,
+              curKey: 'currency_code',
+            ),
+            const Col(
+              'ثمن القطع',
+              'parts',
+              type: CT.money,
+              curKey: 'currency_code',
+            ),
+            const Col(
+              'الإجمالي',
+              'amount',
+              type: CT.money,
+              curKey: 'currency_code',
+            ),
+            const Col('العملة', 'currency_code'),
+            Col(
+              'الدفع',
+              'payment',
+              fmt: (r) => r['payment'] == 'cash'
+                  ? '${r['box'] ?? 'نقدي'}'
+                  : 'آجل: ${r['party'] ?? ''}',
+            ),
+            const Col('فاتورة المركز', 'bill_no'),
+            const Col('الحالة', 'status', type: CT.status),
+          ],
+        ),
+      ),
+      (
         'تأجير التركس',
         _List(
           key: const ValueKey('rent'),
@@ -115,7 +181,7 @@ class EquipmentScreen extends ConsumerWidget {
           add: showRentalDialog,
           cancelType: 'rental',
           sql:
-              "SELECT r.*, e.name ename, c.name party FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id ORDER BY r.date DESC,r.id DESC LIMIT 500",
+              "SELECT r.*, e.name ename, c.name party FROM equipment_rentals r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN contacts c ON c.id=r.contact_id WHERE r.number>0 ORDER BY r.date DESC,r.id DESC",
           cols: [
             Col('الرقم', 'number', fmt: docNo),
             const Col('التاريخ', 'date'),
@@ -127,7 +193,20 @@ class EquipmentScreen extends ConsumerWidget {
               fmt: (r) => '${r['party'] ?? 'نقدي'}',
             ),
             const Col('الموقع', 'site'),
-            const Col('الساعات', 'hours', type: CT.qty),
+            Col(
+              'الساعات',
+              'hours',
+              fmt: (r) => parseExcavationNote(r['notes'] as String?) != null
+                  ? ''
+                  : Fx.qty(r['hours'] as int),
+            ),
+            Col(
+              'الحجم م³',
+              'hours',
+              fmt: (r) => parseExcavationNote(r['notes'] as String?) != null
+                  ? Fx.qty(r['hours'] as int)
+                  : '',
+            ),
             const Col(
               'السعر',
               'hour_rate',
@@ -156,6 +235,7 @@ class EquipmentScreen extends ConsumerWidget {
           ],
         ),
       ),
+      ('الإهلاك', const DepreciationTab()),
     ],
   );
 }
@@ -213,16 +293,12 @@ class _List extends ConsumerStatefulWidget {
 }
 
 class _LS extends ConsumerState<_List> {
-  late Future<List<DRow>> f;
+  int stamp = 0;
 
-  @override
-  void initState() {
-    super.initState();
-    f = ref.read(servicesProvider).db.q(widget.sql);
+  void reload() {
+    // a window may close after its list is gone
+    if (mounted) setState(() => stamp++);
   }
-
-  void reload() =>
-      setState(() => f = ref.read(servicesProvider).db.q(widget.sql));
 
   @override
   Widget build(BuildContext context) {
@@ -232,7 +308,10 @@ class _LS extends ConsumerState<_List> {
         Row(
           children: [
             const Spacer(),
-            if (s.can('equipment:add'))
+            if ((s.can('equipment.trips') ||
+                s.can('equipment.hours') ||
+                s.can('equipment.expenses') ||
+                s.can('equipment.rentals')))
               FilledButton.icon(
                 onPressed: () async {
                   if (await widget.add(context)) reload();
@@ -244,12 +323,124 @@ class _LS extends ConsumerState<_List> {
         ),
         gap(),
         Expanded(
-          child: AsyncBox<List<DRow>>(
-            future: f,
+          child: PagedBox(
+            upward: true,
+            query: ref.read(servicesProvider).db.q,
+            sql: widget.sql,
+            stamp: stamp,
             builder: (_, rows) => DataGrid(
+              copyModule: 'equipment',
+              empty: 'لا سجلات بعد. أضف أول سجل بالزر أعلاه',
+              onOpen: (r) async {
+                final k = switch ((widget.key as ValueKey?)?.value) {
+                  'trips' => 'trip',
+                  'exp' || 'job' => 'equip_exp',
+                  'rent' => 'rental',
+                  _ => null,
+                };
+                if ((widget.key as ValueKey?)?.value == 'hours') {
+                  if (s.can('equipment.hours') &&
+                      await showHoursDialog(context, row: r)) {
+                    reload();
+                  }
+                  return;
+                }
+                if (k == null) return;
+                if (await openDocument(context, ref, '$k:${r['id']}')) reload();
+              },
               cols: widget.cols,
               rows: rows,
               menu: [
+                if ((widget.key as ValueKey?)?.value == 'hours' &&
+                    s.can('equipment.hours')) ...[
+                  MenuAct('تعديل', (r) async {
+                    if (await showHoursDialog(context, row: r)) reload();
+                  }, icon: Icons.edit_outlined),
+                  MenuAct('حذف', (r) async {
+                    if (!await confirm(
+                      context,
+                      'حذف ساعات ${r['ename']} بتاريخ ${r['date']}؟',
+                    )) {
+                      return;
+                    }
+                    if (!context.mounted) return;
+                    final ok = await guard(
+                      context,
+                      () => ref
+                          .read(servicesProvider)
+                          .equipment
+                          .deleteHours(r['id'] as int),
+                      ok: 'تم الحذف',
+                    );
+                    if (ok) {
+                      ref.read(tickProvider.notifier).bump();
+                      reload();
+                    }
+                  }, icon: Icons.delete_outline),
+                ],
+                if ((widget.key as ValueKey?)?.value == 'trips' &&
+                    s.can('equipment.trips'))
+                  MenuAct('حذف', (r) async {
+                    if (await deleteDocument(
+                      context,
+                      ref,
+                      'trip',
+                      r['id'] as int,
+                      '${r['ename']} ${r['date']}',
+                    )) {
+                      reload();
+                    }
+                  }, icon: Icons.delete_outline),
+                if (widget.cancelType != null && s.can('equipment:cancel'))
+                  MenuAct('حذف', (r) async {
+                    if (await deleteDocument(
+                      context,
+                      ref,
+                      widget.cancelType == 'rental' ? 'rental' : 'equip_exp',
+                      r['id'] as int,
+                      docNo(r),
+                    )) {
+                      reload();
+                    }
+                  }, icon: Icons.delete_outline),
+                if ((widget.key as ValueKey?)?.value == 'trips' &&
+                    s.can('equipment.trips'))
+                  MenuAct(
+                    'إلغاء النقلة',
+                    (r) async {
+                      if (!await confirm(
+                        context,
+                        'إلغاء نقلة ${r['ename']} بتاريخ ${r['date']}؟',
+                      )) {
+                        return;
+                      }
+                      if (!context.mounted) return;
+                      final ok = await guard(
+                        context,
+                        () => ref
+                            .read(servicesProvider)
+                            .equipment
+                            .cancelTrip(r['id'] as int, 'إلغاء يدوي'),
+                        ok: 'تم الإلغاء',
+                      );
+                      if (ok) {
+                        ref.read(tickProvider.notifier).bump();
+                        reload();
+                      }
+                    },
+                    icon: Icons.block,
+                    when: (r) => r['stock_state'] != 'cancelled',
+                  ),
+                if (widget.cancelType != null && s.can('reports.financial'))
+                  MenuAct(
+                    'القيد المحاسبي',
+                    (r) => showEntries(
+                      context,
+                      ref,
+                      '${widget.cancelType == 'rental' ? 'rental' : 'equip_exp'}:${r['id']}',
+                    ),
+                    icon: Icons.account_tree_outlined,
+                  ),
                 if (widget.cancelType != null && s.can('equipment:cancel'))
                   MenuAct(
                     'إلغاء المستند',
