@@ -9,6 +9,7 @@ import 'package:mizan/core/backup/backup_service.dart';
 import 'package:mizan/core/database/app_database.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:mizan/core/widgets/grid.dart';
+import 'package:mizan/features/treasury/treasury_screen.dart';
 import 'package:mizan/features/reports/report_defs.dart';
 
 import 'core_test.dart' hide main;
@@ -307,5 +308,24 @@ void main() {
       RParams(from: '2026-03-01', to: '2030-12-31'),
     );
     expect(late.rows.where((r) => r.join().contains('عكس')), hasLength(1));
+  });
+
+  test('09 searching the cash box chooses rows, never changes a balance', () {
+    final rows = <Map<String, Object?>>[
+      {'date': '2026-12-01', 'description': 'رصيد سابق', 'din': 0, 'dout': 0, 'run': 100, 'cur': 'SYP'},
+      {'date': '2026-12-25', 'source_type': 'voucher', 'description': 'سند مصروف 2026-29 مازوت من أبو الجود', 'din': 0, 'dout': 15000000000, 'run': 7, 'cur': 'SYP'},
+      {'date': '2026-12-26', 'source_type': 'voucher', 'description': 'إضافة رأس مال', 'din': 20000000000, 'dout': 0, 'run': 9, 'cur': 'SYP'},
+    ];
+    expect(cashSearch(rows, ''), rows);
+    // hamza forms, Arabic digits, several words, and an amount without commas
+    expect(cashSearch(rows, 'ابو الجود مازوت'), [rows[1]]);
+    expect(cashSearch(rows, '٢٩'), [rows[1]]);
+    expect(cashSearch(rows, '2000000'), [rows[2]]);
+    expect(cashSearch(rows, '1,500,000'), [rows[1]]);
+    expect(cashSearch(rows, 'لا شيء'), isEmpty);
+    final doc = cashStatementDoc('صندوق', 'a', 'b', [rows[1]], search: 'مازوت');
+    expect(doc.strong, isEmpty);
+    expect(doc.totals!.last, '');
+    expect(doc.subtitle, contains('مازوت'));
   });
 }

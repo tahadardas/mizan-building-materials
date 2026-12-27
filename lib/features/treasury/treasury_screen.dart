@@ -2,7 +2,7 @@ import '../../core/printing/export_service.dart';
 import '../../core/widgets/export_bar.dart';
 import '../../core/accounting/chart_service.dart';
 import '../../app/actions.dart';
-import '../../core/widgets/grid_model.dart' show sqlWords;
+import '../../core/widgets/grid_model.dart' show fold, sqlWords;
 import '../../core/widgets/paged.dart';
 import '../../core/widgets/attachments_dialog.dart';
 import 'cheques_tab.dart';
@@ -122,14 +122,38 @@ class _Movements extends ConsumerStatefulWidget {
   ConsumerState<_Movements> createState() => _MS();
 }
 
+/// The movements holding every word of [query], in the text, number, date,
+/// document kind or amounts. It chooses what is shown; balances stay as they are.
+List<DRow> cashSearch(List<DRow> rows, String query) {
+  String key(String t) => fold(Fx.latinDigits(t)).replaceAll(',', '');
+  final words = key(query).split(' ').where((w) => w.isNotEmpty).toList();
+  if (words.isEmpty) return rows;
+  return [
+    for (final r in rows)
+      if (r['source_type'] != null)
+        if (key(
+          [
+            r['date'],
+            typeCode('${r['source_type']}'),
+            r['description'] ?? '',
+            fmtMoney((r['din'] as int?) ?? 0, '${r['cur']}'),
+            fmtMoney((r['dout'] as int?) ?? 0, '${r['cur']}'),
+          ].join(' '),
+        )
+            case final text when words.every(text.contains))
+          r,
+  ];
+}
+
 /// A box's statement as printed: the rows of the screen, first the balance
 /// carried in, and the period's receipts and payments under them.
 TableDoc cashStatementDoc(
   String box,
   String from,
   String to,
-  List<DRow> rows,
-) {
+  List<DRow> rows, {
+  String search = '',
+}) {
   final cur = '${rows.first['cur']}';
   String m(Object? v) => fmtMoney((v as int?) ?? 0, cur);
   int sum(String k) => rows.fold(0, (a, r) => a + ((r[k] as int?) ?? 0));
@@ -137,10 +161,14 @@ TableDoc cashStatementDoc(
     module: 'treasury',
     needs: const {'treasury:view'},
     title: 'كشف $box',
-    subtitle: 'من $from إلى $to',
+    subtitle: [
+      'من $from إلى $to',
+      if (search.isNotEmpty) 'البحث: $search',
+    ].join(' • '),
     headers: const ['التاريخ', 'المستند', 'البيان', 'وارد', 'صادر', 'الرصيد'],
     numeric: const {3, 4, 5},
-    strong: const {0},
+    // a search leaves out the opening line
+    strong: search.isEmpty ? const {0} : const {},
     // one movement a line, as on screen
     landscape: true,
     screenColors: true,
@@ -161,7 +189,8 @@ TableDoc cashStatementDoc(
       cur,
       m(sum('din')),
       m(sum('dout')),
-      m(rows.last['run']),
+      // beside the sums of a search the box's balance would mislead
+      search.isEmpty ? m(rows.last['run']) : '',
     ],
   );
 }
@@ -170,7 +199,8 @@ class _MS extends ConsumerState<_Movements> {
   late final kept = Kept(ref, 'cash');
   late int? box = kept.get<int?>('box', null);
   late final from = kept.text('from', monthStart()),
-      to = kept.text('to', today());
+      to = kept.text('to', today()),
+      q = kept.text('q');
   late Future<(List<DRow>, List<DRow>)> f;
 
   @override
@@ -346,16 +376,38 @@ class _MS extends ConsumerState<_Movements> {
             children: [
               SizedBox(width: 180, child: DateF(from, 'من', onChanged: reload)),
               SizedBox(width: 180, child: DateF(to, 'إلى', onChanged: reload)),
+              SizedBox(
+                width: 260,
+                child: TextField(
+                  controller: q,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    labelText: 'بحث في الكشف',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: q.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'مسح البحث',
+                            icon: const Icon(Icons.close),
+                            onPressed: () => setState(q.clear),
+                          ),
+                  ),
+                ),
+              ),
               UndoneChip(onChanged: reload),
               ExportBar(
-                doc: () => d.$2.isEmpty
-                    ? null
-                    : cashStatementDoc(
-                        '${d.$1.firstWhere((b) => b['id'] == box)['name']}',
-                        from.text,
-                        to.text,
-                        d.$2,
-                      ),
+                doc: () {
+                  final found = cashSearch(d.$2, q.text);
+                  return found.isEmpty
+                      ? null
+                      : cashStatementDoc(
+                          '${d.$1.firstWhere((b) => b['id'] == box)['name']}',
+                          from.text,
+                          to.text,
+                          found,
+                          search: q.text.trim(),
+                        );
+                },
               ),
             ],
           ),
@@ -377,7 +429,7 @@ class _MS extends ConsumerState<_Movements> {
                 const Col('صادر', 'dout', type: CT.money, curKey: 'cur'),
                 const Col('الرصيد', 'run', type: CT.money, curKey: 'cur'),
               ],
-              rows: d.$2,
+              rows: cashSearch(d.$2, q.text),
               // the movement's own document; a voucher opens ready to edit
               onOpen: (r) async {
                 if (r['source_type'] == null) return; // opening balance
