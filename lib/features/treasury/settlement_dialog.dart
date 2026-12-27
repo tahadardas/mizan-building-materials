@@ -5,6 +5,7 @@ import '../../app/providers.dart';
 import '../../core/accounting/accounting_service.dart';
 import '../../core/accounting/settlement.dart';
 import '../../core/fixed.dart';
+import '../../core/widgets/reason_dialog.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/form_dialog.dart';
@@ -63,6 +64,7 @@ Future<bool> showSettlementDialog(BuildContext context, {int? editId}) async {
 
   await balances();
   if (!context.mounted) return false;
+  final reason = TextEditingController();
   return formDialog(
     context,
     editId == null ? 'تسوية ذمة بلا صندوق' : 'تعديل تسوية ذمة',
@@ -71,6 +73,7 @@ Future<bool> showSettlementDialog(BuildContext context, {int? editId}) async {
     (set) {
       void again() => balances().then((_) => set(() {}));
       return [
+        if (editId != null) ReasonField(reason),
         DD(
           label: 'نوع التسوية',
           options: [for (final k in Settle.values) Opt(k, k.label)],
@@ -127,11 +130,12 @@ Future<bool> showSettlementDialog(BuildContext context, {int? editId}) async {
           editId,
           () => sv.treasury.cancel(
             editId,
-            'تعديل',
+            'تعديل: ${reason.text}',
             reverseDate: old!['date'] as String,
             checkCash: false,
           ),
           create,
+          reason: reason.text,
         );
       }
       box.read(tickProvider.notifier).bump();

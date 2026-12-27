@@ -439,12 +439,14 @@ class PayrollService {
     int otherDeduction = 0,
     int advanceDeduct = 0,
     required int rate,
+    required String reason,
   }) => acc.editInPlace(
     table: 'payroll_entries',
     source: 'payroll',
     docType: 'payroll',
     id: id,
-    cancelOld: () => cancel(id, 'تعديل', editing: true),
+    reason: reason,
+    cancelOld: () => cancel(id, 'تعديل: $reason', editing: true),
     create: () => post(
       employeeId,
       start,

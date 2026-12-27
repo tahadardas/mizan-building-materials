@@ -134,8 +134,7 @@ void main() {
           cashboxId: usdBox,
           amount: d('7'),
           partnerCode: b,
-        ),
-      );
+        ), reason: 'تصحيح');
       final now = DateTime.now().toIso8601String().substring(0, 10);
       final s = await sv.partners.statement(from, now);
       expect(s.partners.first.drawn, 0);

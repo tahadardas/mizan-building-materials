@@ -10,6 +10,7 @@ import '../../app/theme.dart';
 import '../../core/accounting/partner_service.dart';
 import '../../core/accounting/treasury_service.dart';
 import '../../core/fixed.dart';
+import '../../core/widgets/reason_dialog.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 import '../treasury/voucher_dialog.dart';
@@ -64,17 +65,19 @@ class _Month extends ConsumerState<PartnerMonthTab> {
   }
 
   Future<void> _unapprove() async {
-    if (!await confirm(
+    final reason = await askReason(
       context,
-      'إلغاء توزيع شهر $month؟ تُسحب الحصص من حسابات الشركاء.',
-      yes: 'إلغاء التوزيع',
-    )) {
-      return;
-    }
+      title: 'إلغاء توزيع شهر $month',
+      message: 'تُسحب الحصص من حسابات الشركاء، ويبقى القيد السابق مع عكسه.',
+    );
+    if (reason == null) return;
     if (!mounted) return;
     if (await guard(
       context,
-      () => ref.read(servicesProvider).partners.undistribute(month),
+      () => ref
+          .read(servicesProvider)
+          .partners
+          .undistribute(month, reason: reason),
       ok: 'تم إلغاء التوزيع',
     )) {
       _changed();

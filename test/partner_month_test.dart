@@ -80,7 +80,7 @@ void main() {
   test('a deleted distribution leaves the partners as before it', () async {
     await start();
     await sv.partners.distribute('2026-02');
-    await sv.partners.undistribute('2026-02');
+    await sv.partners.undistribute('2026-02', reason: 'تصحيح');
     final m = await sv.partners.month('2026-02');
     expect(m.approved, isEmpty);
     expect(m.owed.values.every((v) => v == 0), isTrue);

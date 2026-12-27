@@ -713,8 +713,9 @@ class InventoryService {
 
   /// Takes the opening stock back so it can be entered again. Refused once
   /// later sales were costed on it.
-  Future<void> deleteOpening(int productId) async {
+  Future<void> deleteOpening(int productId, {required String reason}) async {
     acc.session().need('inventory:add');
+    final why = AccountingService.needReason(reason);
     await db.transaction(() async {
       final m = await db.q1(
         "SELECT * FROM inventory_movements WHERE product_id=? AND type='opening' AND source_type='opening'",
@@ -723,21 +724,21 @@ class InventoryService {
       if (m == null) throw AppException('لا رصيد افتتاحي لهذه المادة');
       final date = m['date'] as String;
       await acc.checkPeriodOpen(date);
+      final was = await acc.entriesOf('opening_stock', productId);
       await reverseSource('opening', productId, date);
-      await db.upd(
-        "DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type='opening_stock' AND source_id=?)",
-        [productId],
-      );
-      await db.upd(
-        "DELETE FROM journal_entries WHERE source_type='opening_stock' AND source_id=?",
-        [productId],
-      );
+      await acc.supersede('opening_stock', productId, why: why);
       // the movement and its undoing stay as history, out of a new entry's way
       await db.upd(
         "UPDATE inventory_movements SET source_type='opening_deleted' WHERE source_type='opening' AND source_id=?",
         [productId],
       );
-      await acc.audit('delete', 'opening_stock', productId, oldData: m);
+      await acc.audit(
+        'delete',
+        'opening_stock',
+        productId,
+        oldData: {...m, 'entries': was},
+        newData: {'reason': why},
+      );
     });
   }
 

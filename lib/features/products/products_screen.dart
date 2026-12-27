@@ -3,6 +3,7 @@ import '../reports/delete_doc.dart';
 import '../../core/accounting/accounting_service.dart';
 import '../../core/accounting/inventory_service.dart';
 import '../../core/accounting/stock_outlook.dart';
+import '../../core/widgets/reason_dialog.dart';
 import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import '../../core/widgets/screen_keys.dart';
@@ -362,20 +363,19 @@ class _SB extends ConsumerState<StockBalances> {
                 menu: [
                   if (s.can('inventory:add'))
                     MenuAct('حذف الرصيد الافتتاحي', (r) async {
-                      if (!await confirm(
+                      final reason = await askReason(
                         context,
-                        'حذف الرصيد الافتتاحي للمادة «${r['name']}»؟ تستطيع إدخاله من جديد بعدها.',
-                        yes: 'حذف',
-                      )) {
-                        return;
-                      }
-                      if (!context.mounted) return;
+                        title: 'حذف الرصيد الافتتاحي',
+                        message:
+                            'حذف الرصيد الافتتاحي للمادة «${r['name']}»؟ تستطيع إدخاله من جديد بعدها.',
+                      );
+                      if (reason == null || !context.mounted) return;
                       if (await guard(
                         context,
                         () => ref
                             .read(servicesProvider)
                             .inventory
-                            .deleteOpening(r['id'] as int),
+                            .deleteOpening(r['id'] as int, reason: reason),
                         ok: 'تم الحذف',
                       )) {
                         ref.read(tickProvider.notifier).bump();

@@ -157,13 +157,15 @@ class SettlementService {
   Future<int> replace(
     int oldId,
     Future<void> Function() cancelOld,
-    Future<int> Function() createNew,
-  ) => db.transaction(
+    Future<int> Function() createNew, {
+    required String reason,
+  }) => db.transaction(
     () => acc.editInPlace(
       table: 'vouchers',
       source: 'voucher',
       docType: 'adjustment',
       id: oldId,
+      reason: reason,
       cancelOld: cancelOld,
       create: createNew,
     ),

@@ -592,11 +592,16 @@ class EquipmentService {
 
   /// Edit = the document itself takes the new content, atomically. A trip has
   /// no number of its own: it is voided and logged again.
-  Future<T> replaceDoc<T>(String kind, int? id, Future<T> Function() create) {
+  Future<T> replaceDoc<T>(
+    String kind,
+    int? id,
+    Future<T> Function() create, {
+    String reason = '',
+  }) {
     if (id == null) return create();
     if (kind == 'trip') {
       return db.transaction(() async {
-        await cancelTrip(id, 'تعديل');
+        await cancelTrip(id, 'تعديل: ${AccountingService.needReason(reason)}');
         return create();
       });
     }
@@ -610,7 +615,8 @@ class EquipmentService {
       source: kind,
       docType: kind,
       id: id,
-      cancelOld: () => cancel(id, 'تعديل'),
+      reason: reason,
+      cancelOld: () => cancel(id, 'تعديل: $reason'),
       create: create,
     );
   }

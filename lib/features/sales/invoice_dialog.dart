@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../../app/actions.dart';
+import '../../core/widgets/reason_dialog.dart';
 import '../../core/widgets/commands.dart';
 import '../../core/widgets/unsaved.dart';
 import 'package:flutter/material.dart';
@@ -1373,6 +1374,12 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
       }
       if (!mounted || busy) return;
     }
+    var reason = '';
+    if (widget.editId != null && widget.correct) {
+      final r = await askReason(context);
+      if (r == null || !mounted || busy) return;
+      reason = r;
+    }
     setState(() {
       busy = true;
       _how = trip
@@ -1387,7 +1394,7 @@ class _S extends ConsumerState<InvoiceDialog> with Unsaved<InvoiceDialog> {
         () => sv.db.transaction(() async {
           final inp = _input(post: post);
           if (widget.editId != null && widget.correct) {
-            id = await sv.trading.correctPosted(widget.editId!, inp, 'تعديل');
+            id = await sv.trading.correctPosted(widget.editId!, inp, reason);
           } else if (widget.editId != null) {
             id = await sv.trading.updateDraft(widget.editId!, inp, post: post);
           } else {

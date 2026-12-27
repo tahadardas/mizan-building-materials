@@ -1,6 +1,7 @@
 import '../../app/actions.dart';
 import '../../core/accounting/chart_service.dart';
 import '../../core/tafqeet.dart';
+import '../../core/widgets/reason_dialog.dart';
 import '../../core/widgets/attachments_dialog.dart';
 import '../../core/widgets/commands.dart';
 import '../../core/widgets/unsaved.dart';
@@ -646,7 +647,14 @@ class _S extends ConsumerState<VoucherDialog> with Unsaved<VoucherDialog> {
         prepayment: isDebt && prepay,
       );
       if (widget.editId != null) {
-        saved = await sv.treasury.replace(widget.editId!, input);
+        if (!mounted) return;
+        final reason = await askReason(context);
+        if (reason == null) throw AppException('لم يُختر سبب التصحيح');
+        saved = await sv.treasury.replace(
+          widget.editId!,
+          input,
+          reason: reason,
+        );
       } else {
         saved = await sv.treasury.create(input);
       }

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import '../../app/actions.dart';
 import '../reports/report_tools.dart' show asShown;
 import '../../core/tafqeet.dart';
+import '../../core/widgets/reason_dialog.dart';
 import '../../core/widgets/doc_preview.dart';
 import '../../core/accounting/credit.dart';
 import 'package:flutter/material.dart';
@@ -142,6 +143,12 @@ class AccountsScreen extends ConsumerWidget {
       }
     }
     if (!ctx.mounted) return;
+    final reason = TextEditingController();
+    bool explained(BuildContext c) {
+      if (old == null || reason.text.trim().isNotEmpty) return true;
+      toast(c, 'اختر سبب التصحيح', error: true);
+      return false;
+    }
     final ok = await showDialog<bool>(
       context: ctx,
       builder: (c) => AlertDialog(
@@ -151,6 +158,7 @@ class AccountsScreen extends ConsumerWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (old != null) ...[ReasonField(reason), gap()],
               for (final cur in rec.keys)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
@@ -187,6 +195,7 @@ class AccountsScreen extends ConsumerWidget {
           if (old != null)
             TextButton(style: Act.delete.quiet, 
               onPressed: () {
+                if (!explained(c)) return;
                 remove = true;
                 Navigator.pop(c, true);
               },
@@ -197,7 +206,9 @@ class AccountsScreen extends ConsumerWidget {
             child: const Text('إلغاء'),
           ),
           FilledButton(style: Act.save.filled, 
-            onPressed: () => Navigator.pop(c, true),
+            onPressed: () {
+              if (explained(c)) Navigator.pop(c, true);
+            },
             child: const Text('حفظ'),
           ),
         ],
@@ -215,7 +226,11 @@ class AccountsScreen extends ConsumerWidget {
       }
       await sv.db.transaction(() async {
         if (old != null) {
-          await sv.treasury.removeOpening('opening_contact', r['id'] as int);
+          await sv.treasury.removeOpening(
+            'opening_contact',
+            r['id'] as int,
+            reason: reason.text,
+          );
         }
         if (!remove) {
           await sv.treasury.openContact(

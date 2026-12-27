@@ -5,6 +5,7 @@ import '../../core/accounting/accounting_service.dart';
 import '../../core/excavation.dart';
 import '../../core/fixed.dart';
 import '../../core/services.dart';
+import '../../core/widgets/reason_dialog.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/form_dialog.dart';
@@ -162,12 +163,14 @@ Future<bool> showTripDialog(BuildContext context, {int? editId}) async {
     notes.text = (o['notes'] as String?) ?? '';
   }
   if (!context.mounted) return false;
+  final reason = TextEditingController();
   return formDialog(
     context,
     editId == null ? 'تسجيل نقلة' : 'تعديل نقلة',
     window: true,
     windowKey: editId == null ? null : 'trip:$editId',
     (set) => [
+      if (editId != null) ReasonField(reason),
       Row(
         children: [
           Expanded(
@@ -276,6 +279,7 @@ Future<bool> showTripDialog(BuildContext context, {int? editId}) async {
           estUnitCost: estCost.text.trim().isEmpty ? null : moneyOf(estCost),
           requestKey: key,
         ),
+        reason: reason.text,
       );
       _bump(context);
     },
@@ -403,6 +407,7 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
   if (!context.mounted) return false;
   int volume() =>
       excavationVolume(qtyOf(len), qtyOf(wid), qtyOf(hei), qtyOf(cnt));
+  final reason = TextEditingController();
   return formDialog(
     context,
     editId == null ? 'فاتورة تأجير آلية' : 'تعديل فاتورة تأجير',
@@ -413,6 +418,7 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
       final gross = Fx.lineTotal(qty, moneyOf(rate));
       final total = agreed.text.trim().isEmpty ? gross : moneyOf(agreed);
       return [
+        if (editId != null) ReasonField(reason),
         Row(
           children: [
             Expanded(
@@ -610,6 +616,7 @@ Future<bool> showRentalDialog(BuildContext context, {int? editId}) async {
               : notes.text.trim(),
           requestKey: key,
         ),
+        reason: reason.text,
       );
       _bump(context);
     },
@@ -790,12 +797,14 @@ Future<bool> showEquipExpenseDialog(
   }
   if (!context.mounted) return false;
   final what = isJob() ? 'صيانة آلية' : 'مصروف آلية';
+  final reason = TextEditingController();
   return formDialog(
     context,
     editId == null ? what : 'تعديل $what',
     window: true,
     windowKey: editId == null ? null : 'equip_exp:$editId',
     (set) => [
+      if (editId != null) ReasonField(reason),
       Row(
         children: [
           Expanded(
@@ -955,6 +964,7 @@ Future<bool> showEquipExpenseDialog(
           billNo: isJob() ? billNo.text.trim() : null,
           requestKey: key,
         ),
+        reason: reason.text,
       );
       _bump(context);
     },

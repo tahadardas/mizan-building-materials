@@ -217,7 +217,7 @@ void main() {
     );
     final before = await sv.accounting.cashboxBalance(usdBox);
     final wrong = await sv.treasury.create(drawing('15'));
-    final fixed = await sv.treasury.replace(wrong, drawing('10'));
+    final fixed = await sv.treasury.replace(wrong, drawing('10'), reason: 'تصحيح');
     expect(await sv.accounting.cashboxBalance(usdBox), before - d('10'));
     await sv.treasury.cancel(fixed, 'تجربة');
     expect(await sv.accounting.cashboxBalance(usdBox), before);

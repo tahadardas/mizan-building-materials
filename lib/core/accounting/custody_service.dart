@@ -571,6 +571,7 @@ class CustodyService {
   /// bought from a custody are not edited, their quantity lives in the stock.
   Future<void> replace(
     int id, {
+    required String reason,
     required int employeeId,
     int? cashboxId,
     required int amount,
@@ -592,7 +593,8 @@ class CustodyService {
       source: 'custody',
       docType: 'custody',
       id: id,
-      cancelOld: () => cancel(id, 'تعديل'),
+      reason: reason,
+      cancelOld: () => cancel(id, 'تعديل: $reason'),
       create: () async {
         switch (kind) {
           case 'issue':

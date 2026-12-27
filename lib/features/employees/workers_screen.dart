@@ -2,6 +2,7 @@ import '../../core/accounting/chart_service.dart';
 import '../../app/view_memory.dart';
 import '../../app/actions.dart';
 import '../reports/delete_doc.dart';
+import '../../core/widgets/reason_dialog.dart';
 import '../../core/widgets/paged.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -196,6 +197,12 @@ class _PS extends ConsumerState<_Payroll> {
     if (busy || calc == null || e == null) return;
     final sv = ref.read(servicesProvider);
     final cur = e!['currency_code'] as String;
+    var reason = '';
+    if (editing != null) {
+      final r = await askReason(context);
+      if (r == null || !mounted || busy) return;
+      reason = r;
+    }
     setState(() => busy = true);
     final ok = await guard(context, () async {
       final r = await sv.currency.latestRate(cur);
@@ -213,6 +220,7 @@ class _PS extends ConsumerState<_Payroll> {
           advanceDeduct: moneyOf(adv),
           // the sheet keeps the rate it was posted at
           rate: old['rate'] as int,
+          reason: reason,
         );
       } else {
         await sv.payroll.post(

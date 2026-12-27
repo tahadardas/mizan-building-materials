@@ -86,8 +86,7 @@ void main() {
     final y = await sv.equipment.replaceDoc(
       'equip_exp',
       x,
-      () => job(labor: d('25'), parts: d('35')),
-    );
+      () => job(labor: d('25'), parts: d('35')), reason: 'تصحيح');
     final r = (await db.q1('SELECT * FROM equipment_expenses WHERE id=?', [
       y,
     ]))!;

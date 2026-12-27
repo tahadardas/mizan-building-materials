@@ -1,6 +1,7 @@
 import '../../app/actions.dart';
 import '../../core/fixed.dart';
 import '../reports/delete_doc.dart';
+import '../../core/widgets/reason_dialog.dart';
 import '../../core/widgets/min_height.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -122,10 +123,12 @@ class _CT extends ConsumerState<CustodyTab> {
           ]
         : <Opt>[];
     if (!mounted) return;
+    final reason = TextEditingController();
     final ok = await formDialog(
       context,
       '${row == null ? '' : 'تعديل: '}${CustodyService.labels[kind]!}',
       (set) => [
+        if (row != null) ReasonField(reason),
         Picker(
           label: 'الموظف',
           options: emps,
@@ -163,6 +166,7 @@ class _CT extends ConsumerState<CustodyTab> {
         if (row != null) {
           await sv.custody.replace(
             row['id'] as int,
+            reason: reason.text,
             employeeId: e!,
             cashboxId: box,
             amount: a,

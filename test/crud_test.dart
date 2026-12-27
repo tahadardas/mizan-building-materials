@@ -110,8 +110,7 @@ void main() {
       '2026-03-01',
       '2026-03-31',
       bonus: d('20'),
-      rate: r1,
-    );
+      rate: r1, reason: 'تصحيح');
     final p = await db.q('SELECT * FROM payroll_entries WHERE number>0');
     expect(p.single['id'], neu);
     expect(p.single['number'], 1);
@@ -128,8 +127,7 @@ void main() {
       employeeId: emp,
       cashboxId: usdBox,
       amount: d('15'),
-      date: '2026-03-02',
-    );
+      date: '2026-03-02', reason: 'تصحيح');
     final c = await db.q('SELECT * FROM custody_txns WHERE number>0');
     expect(c.single['amount'], d('15'));
     expect(c.single['number'], 1);
@@ -139,9 +137,9 @@ void main() {
   test('opening balances are removed and entered again', () async {
     await setupDeleting();
     await sv.inventory.postOpening(sand, d('5') , d('50'), '2026-01-01');
-    await sv.inventory.deleteOpening(sand);
+    await sv.inventory.deleteOpening(sand, reason: 'تصحيح');
     await sv.inventory.postOpening(sand, d('2'), d('20'), '2026-01-01');
-    await sv.inventory.deleteOpening(sand);
+    await sv.inventory.deleteOpening(sand, reason: 'تصحيح');
     expect((await sv.inventory.balance(sand)).qty, 0);
 
     Future<int> cash() => _count(
@@ -149,18 +147,21 @@ void main() {
     );
     final before = await cash();
     await sv.treasury.setCashOpening(usdBox, d('100'), r1, '2026-01-01');
-    await sv.treasury.setCashOpening(usdBox, d('40'), r1, '2026-01-01');
+    await sv.treasury.setCashOpening(usdBox, d('40'), r1, '2026-01-01', reason: 'تصحيح');
     final opened = await cash();
-    await sv.treasury.setCashOpening(usdBox, 0, r1, '2026-01-01');
+    await sv.treasury.setCashOpening(usdBox, 0, r1, '2026-01-01', reason: 'تصحيح');
     expect(opened - await cash(), d('40'));
     expect(before, isNotNull);
 
     await sv.treasury.openContact(cust, {
       'USD': (rate: r1, receivable: d('7'), payable: 0),
     }, '2026-01-01');
-    await sv.treasury.removeOpening('opening_contact', cust);
+    await sv.treasury.removeOpening('opening_contact', cust, reason: 'تصحيح');
+    // the entry stays beside its undoing: nothing is owed
     expect(
-      await _count('SELECT COUNT(*) FROM journal_lines WHERE contact_id=$cust'),
+      await _count(
+        'SELECT COALESCE(SUM(debit_base-credit_base),0) FROM journal_lines WHERE contact_id=$cust',
+      ),
       0,
     );
   });
@@ -181,7 +182,7 @@ void main() {
     );
     expect(await sv.inventory.verifyBalances(), isEmpty);
     await expectLater(
-      sv.partners.undistribute('2026-02'),
+      sv.partners.undistribute('2026-02', reason: 'تصحيح'),
       throwsA(isA<AppException>()),
     );
   });

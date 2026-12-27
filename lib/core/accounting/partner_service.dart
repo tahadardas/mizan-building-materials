@@ -278,7 +278,10 @@ class PartnerService {
 
   /// Credits each partner's current account with their net share of the month,
   /// by one entry dated at its end. Approving again replaces that entry.
-  Future<void> distribute(String month) async {
+  Future<void> distribute(
+    String month, {
+    String reason = 'إعادة اعتماد التوزيع بعد تغيّر الأرقام',
+  }) async {
     session().need('treasury.capital');
     final (from, to, key) = _monthRange(month);
     await db.transaction(() async {
@@ -290,18 +293,22 @@ class PartnerService {
       );
       if (old.isNotEmpty) {
         await acc.checkPeriodOpen('${old.first['date']}');
-        await db.upd(
-          "DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type='profit_share' AND source_id=?)",
-          [key],
-        );
-        await db.upd(
-          "DELETE FROM journal_entries WHERE source_type='profit_share' AND source_id=?",
-          [key],
+        await acc.supersede(
+          'profit_share',
+          key,
+          why: AccountingService.needReason(reason),
         );
       }
       final total = s.partners.fold<int>(0, (a, d) => a + d.net);
       if (s.partners.every((d) => d.net == 0)) {
         if (old.isEmpty) throw AppException('لا ربح ولا خسارة في هذا الشهر');
+        await acc.audit(
+          'delete',
+          'profit_share',
+          key,
+          oldData: old,
+          newData: {'reason': reason.trim()},
+        );
         return;
       }
       if (await db.q1('SELECT 1 FROM accounts WHERE code=?', [
@@ -334,14 +341,18 @@ class PartnerService {
         'profit_share',
         key,
         oldData: old.isEmpty ? null : old,
-        newData: {for (final d in s.partners) d.partner.code: d.net},
+        newData: {
+          for (final d in s.partners) d.partner.code: d.net,
+          if (old.isNotEmpty) 'reason': reason.trim(),
+        },
       );
     });
   }
 
   /// Takes a month's approval back: the partners' accounts lose its shares.
-  Future<void> undistribute(String month) async {
+  Future<void> undistribute(String month, {required String reason}) async {
     session().need('treasury.capital');
+    final why = AccountingService.needReason(reason);
     final (_, _, key) = _monthRange(month);
     await db.transaction(() async {
       final old = await db.q(
@@ -350,15 +361,14 @@ class PartnerService {
       );
       if (old.isEmpty) throw AppException('لم يُعتمد توزيع لهذا الشهر');
       await acc.checkPeriodOpen('${old.first['date']}');
-      await db.upd(
-        "DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type='profit_share' AND source_id=?)",
-        [key],
+      await acc.supersede('profit_share', key, why: why);
+      await acc.audit(
+        'delete',
+        'profit_share',
+        key,
+        oldData: old,
+        newData: {'reason': why},
       );
-      await db.upd(
-        "DELETE FROM journal_entries WHERE source_type='profit_share' AND source_id=?",
-        [key],
-      );
-      await acc.audit('delete', 'profit_share', key, oldData: old);
     });
   }
 
@@ -408,13 +418,13 @@ class PartnerService {
         ..profit = profit[i]
         ..levy = levy[i];
       final m = await db.q1(
-        'SELECT COALESCE(SUM(CASE WHEN e.date>=? AND e.source_type<>\'profit_share\' THEN l.debit_base ELSE 0 END),0) d,COALESCE(SUM(CASE WHEN e.date>=? AND e.source_type<>\'profit_share\' THEN l.credit_base ELSE 0 END),0) c,COALESCE(SUM(l.credit_base-l.debit_base),0) b FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE a.code=? AND e.date<=?',
+        'SELECT COALESCE(SUM(CASE WHEN e.date>=? AND e.source_type NOT LIKE \'profit_share%\' THEN l.debit_base ELSE 0 END),0) d,COALESCE(SUM(CASE WHEN e.date>=? AND e.source_type NOT LIKE \'profit_share%\' THEN l.credit_base ELSE 0 END),0) c,COALESCE(SUM(l.credit_base-l.debit_base),0) b FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE a.code=? AND e.date<=?',
         [from, from, active[i].code, to],
       );
       // a cancelled drawing comes back on the credit side: net the two
       final d = m!['d'] as int, c = m['c'] as int;
       final undone = await db.q1(
-        "SELECT COALESCE(SUM(l.debit_base),0) d,COALESCE(SUM(l.credit_base),0) c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE a.code=? AND e.kind='reversal' AND e.date BETWEEN ? AND ?",
+        "SELECT COALESCE(SUM(l.debit_base),0) d,COALESCE(SUM(l.credit_base),0) c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE a.code=? AND e.kind='reversal' AND e.source_type NOT LIKE 'profit_share%' AND e.date BETWEEN ? AND ?",
         [active[i].code, from, to],
       );
       due

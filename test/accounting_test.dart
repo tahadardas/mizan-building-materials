@@ -586,7 +586,7 @@ void main() {
         amount: d(amt),
       );
       await expectLater(
-        () => sv.treasury.replace(r, v('60')),
+        () => sv.treasury.replace(r, v('60'), reason: 'تصحيح'),
         throwsA(isA<AppException>()),
       );
       expect(await cash(usdBox), 0);

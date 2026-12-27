@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import '../../core/printing/export_service.dart';
+import '../../core/widgets/reason_dialog.dart';
 import '../../core/widgets/export_bar.dart';
 import '../../core/accounting/chart_service.dart';
 import '../../app/actions.dart';
@@ -70,10 +71,12 @@ Future<void> _boxOpening(BuildContext ctx, DRow r, VoidCallback reload) async {
       ),
       date = TextEditingController(text: (old?['date'] as String?) ?? today());
   if (!ctx.mounted) return;
+  final reason = TextEditingController();
   final ok = await formDialog(
     ctx,
     'رصيد افتتاحي: ${r['name']}',
     (_) => [
+      if (old != null) ReasonField(reason),
       TF(amount, 'المبلغ ($cur) — اتركه فارغاً للحذف', num: true),
       if (cur != base) TF(rate, 'سعر الصرف', num: true),
       DateF(date, 'التاريخ'),
@@ -82,7 +85,13 @@ Future<void> _boxOpening(BuildContext ctx, DRow r, VoidCallback reload) async {
       final a = amount.text.trim().isEmpty ? 0 : moneyOf(amount);
       final x = cur == base ? Fx.rScale : rateOf(rate);
       if (a > 0 && x <= 0) throw AppException('أدخل سعر الصرف');
-      await sv.treasury.setCashOpening(id, a, x, date.text);
+      await sv.treasury.setCashOpening(
+        id,
+        a,
+        x,
+        date.text,
+        reason: reason.text,
+      );
     },
   );
   if (ok) reload();

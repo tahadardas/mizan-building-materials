@@ -249,7 +249,7 @@ void main() {
     final a = await sv.treasury.create(expense('100', '2026-02-03'));
     final before = await doc('vouchers', a);
     final cash = await bal('1010');
-    final b = await sv.treasury.replace(a, expense('110', '2026-02-03'));
+    final b = await sv.treasury.replace(a, expense('110', '2026-02-03'), reason: 'تصحيح');
     final after = await doc('vouchers', b);
     expect(after['number'], before['number']);
     expect(await bal('1010'), cash + d('10'));
@@ -262,7 +262,7 @@ void main() {
     final a = await sv.treasury.create(expense('100', '2026-02-03'));
     final before = await doc('vouchers', a);
     await expectLater(
-      sv.treasury.replace(a, expense('0', '2026-02-03')),
+      sv.treasury.replace(a, expense('0', '2026-02-03'), reason: 'تصحيح'),
       throwsA(anything),
     );
     expect(await doc('vouchers', a), before);
@@ -281,7 +281,7 @@ void main() {
     );
     final a = await rent(3);
     final before = await doc('equipment_rentals', a);
-    final b = await sv.equipment.replaceDoc('rental', a, () => rent(4));
+    final b = await sv.equipment.replaceDoc('rental', a, () => rent(4), reason: 'تصحيح');
     expect((await doc('equipment_rentals', b))['number'], before['number']);
     expect(await bal('1200'), d('80'));
     await kept();

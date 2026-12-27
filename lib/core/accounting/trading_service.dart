@@ -42,11 +42,30 @@ bool netPriceBelow(int price, int subtotal, int discount, int cost) =>
         : price) <
     cost;
 
-/// A rewritten invoice keeps the balance it was issued with, while it stays
-/// with the same party and currency.
+/// The party's balance on the invoice's own day, in its currency, without the
+/// invoice itself: what was recorded up to then, as the books stand now.
+const _balanceBefore =
+    '(SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) '
+    'FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id '
+    "WHERE l.contact_id=invoices.contact_id AND l.currency_code=invoices.currency_code AND a.code=CASE WHEN invoices.doc_type LIKE 'sale%' THEN '1200' ELSE '2100' END "
+    "AND e.date<=invoices.date AND NOT (e.source_type='invoice' AND e.source_id=invoices.id))";
+
+/// A rewritten invoice keeps the balance it was issued with only while its
+/// party, currency, kind and day all stand: change one and the new version
+/// takes the balance of what it now says.
 Future<void> keepIssuedBalance(AppDatabase db, DRow old, int id) => db.upd(
-  'UPDATE invoices SET balance_before=? WHERE id=? AND contact_id IS ? AND currency_code=?',
-  [old['balance_before'], id, old['contact_id'], old['currency_code']],
+  'UPDATE invoices SET balance_before=CASE '
+  'WHEN contact_id IS NULL THEN NULL '
+  'WHEN contact_id IS ? AND currency_code=? AND date=? AND doc_type=? THEN ? '
+  'ELSE $_balanceBefore END WHERE id=?',
+  [
+    old['contact_id'],
+    old['currency_code'],
+    old['date'],
+    old['doc_type'],
+    old['balance_before'],
+    id,
+  ],
 );
 
 /// Quantity (base units) of a quarry trip billed by a purchase invoice;
@@ -237,7 +256,7 @@ class TradingService {
       throw AppException('لا يمكن تغيير نوع المستند');
     return db.transaction(() async {
       final old = await db.q1(
-        'SELECT number,fiscal_year,created_by,created_at,posted_at,balance_before,contact_id,currency_code FROM invoices WHERE id=?',
+        'SELECT number,fiscal_year,date,doc_type,created_by,created_at,posted_at,balance_before,contact_id,currency_code FROM invoices WHERE id=?',
         [id],
       );
       await _releaseTrips(id);
@@ -294,11 +313,13 @@ class TradingService {
       final sale = h['doc_type'] == 'sale';
       if ((sale || h['doc_type'] == 'purchase') &&
           await recost.needed(id, newProducts, sale ? null : i.date)) {
-        if (!sale) return _editRecosting(h, i, newProducts);
+        if (!sale) return _editRecosting(h, i, newProducts, reason);
         // exact costing when the ledger allows it; a sale is never refused
         // for that alone, it then takes today's average cost
         try {
-          return await db.transaction(() => _editRecosting(h, i, newProducts));
+          return await db.transaction(
+            () => _editRecosting(h, i, newProducts, reason),
+          );
         } on AppException {
           // fall through to the edit on its own date
         }
@@ -313,6 +334,7 @@ class TradingService {
           source: 'invoice',
           docType: h['doc_type'] as String,
           id: id,
+          reason: reason,
           cancelOld: () async {
             try {
               await cancel(
@@ -595,6 +617,7 @@ class TradingService {
     DRow old,
     InvoiceInput i,
     Set<int> newProducts,
+    String reason,
   ) async {
     final id = old['id'] as int;
     var result = id;
@@ -643,6 +666,7 @@ class TradingService {
       'invoice',
       result,
       oldData: {...old, 'items': lines, 'entries': was},
+      newData: {'reason': reason.trim()},
     );
     return result;
   }
@@ -1408,10 +1432,7 @@ class TradingService {
     // posted again keep the one they had
     if (!_reposting) {
       await db.upd(
-        'UPDATE invoices SET balance_before=(SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) '
-        'FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id '
-        "WHERE l.contact_id=invoices.contact_id AND l.currency_code=invoices.currency_code AND a.code=CASE WHEN invoices.doc_type LIKE 'sale%' THEN '1200' ELSE '2100' END "
-        "AND e.date<=invoices.date AND NOT (e.source_type='invoice' AND e.source_id=invoices.id)) "
+        'UPDATE invoices SET balance_before=$_balanceBefore '
         'WHERE id=? AND balance_before IS NULL AND contact_id IS NOT NULL',
         [id],
       );

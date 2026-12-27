@@ -96,7 +96,12 @@ class TreasuryService {
   /// see), in one transaction: nothing changes if the new data is rejected.
   /// The cash rule is checked on the end state (correcting a receipt that was
   /// already spent stays possible).
-  Future<int> replace(int oldId, VoucherInput v) => db.transaction(() async {
+  Future<int> replace(
+    int oldId,
+    VoucherInput v, {
+    required String reason,
+  }) => db.transaction(() async {
+    final why = AccountingService.needReason(reason);
     final old = await db.q1('SELECT * FROM vouchers WHERE id=?', [oldId]);
     if (old == null) throw AppException('السند غير موجود');
     if (await db.q1(
@@ -119,9 +124,10 @@ class TreasuryService {
       source: 'voucher',
       docType: old['voucher_type'] as String,
       id: oldId,
+      reason: why,
       cancelOld: () => cancel(
         oldId,
-        'تعديل',
+        'تعديل: $why',
         reverseDate: old['date'] as String,
         checkCash: false,
       ),
@@ -820,44 +826,55 @@ class TreasuryService {
 
   // ---- opening balances ----
   /// Takes back the opening balance of a cash box ('opening_cash') or a party
-  /// ('opening_contact'), so it can be entered again.
-  Future<void> removeOpening(String source, int id) async {
+  /// ('opening_contact'), so it can be entered again. The entry stays in the
+  /// journal beside one that undoes it.
+  Future<void> removeOpening(
+    String source,
+    int id, {
+    required String reason,
+  }) async {
     session().need(
       source == 'opening_cash' ? 'treasury:cancel' : 'contacts:edit',
     );
     await db.transaction(() async {
-      final old = await db.q(
-        'SELECT date FROM journal_entries WHERE source_type=? AND source_id=?',
-        [source, id],
-      );
-      if (old.isEmpty) throw AppException('لا رصيد افتتاحي مسجل');
-      for (final e in old) {
-        await acc.checkPeriodOpen(e['date'] as String);
-      }
-      await db.upd(
-        'DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type=? AND source_id=?)',
-        [source, id],
-      );
-      await db.upd(
-        'DELETE FROM journal_entries WHERE source_type=? AND source_id=?',
-        [source, id],
-      );
-      if (source == 'opening_cash') {
-        await db.upd('UPDATE cashboxes SET opening_balance=0 WHERE id=?', [id]);
-      } else {
-        await db.upd('DELETE FROM contact_openings WHERE contact_id=?', [id]);
-      }
-      await acc.audit('delete', source, id);
+      final cash = source == 'opening_cash';
+      final boxes = cash ? await acc.cashLows([id]) : null;
+      await _takeBackOpening(source, id, reason);
+      if (cash) await acc.assertCash([id], boxes!);
     });
   }
 
+  Future<void> _takeBackOpening(String source, int id, String reason) async {
+    final why = AccountingService.needReason(reason);
+    final was = await acc.entriesOf(source, id);
+    if (was.isEmpty) throw AppException('لا رصيد افتتاحي مسجل');
+    for (final e in was) {
+      await acc.checkPeriodOpen(e['date'] as String);
+    }
+    await acc.supersede(source, id, why: why);
+    if (source == 'opening_cash') {
+      await db.upd('UPDATE cashboxes SET opening_balance=0 WHERE id=?', [id]);
+    } else {
+      await db.upd('DELETE FROM contact_openings WHERE contact_id=?', [id]);
+    }
+    await acc.audit(
+      'delete',
+      source,
+      id,
+      oldData: {'entries': was},
+      newData: {'reason': why},
+    );
+  }
+
   /// Sets a cash box's opening balance, replacing the one it has; 0 removes it.
+  /// Replacing one needs a [reason].
   Future<void> setCashOpening(
     int cashboxId,
     int amount,
     int rate,
-    String date,
-  ) async {
+    String date, {
+    String reason = '',
+  }) async {
     session().need('treasury:cancel');
     await db.transaction(() async {
       final boxes = await acc.cashLows([cashboxId]);
@@ -865,7 +882,9 @@ class TreasuryService {
         "SELECT COUNT(*) FROM journal_entries WHERE source_type='opening_cash' AND source_id=?",
         [cashboxId],
       );
-      if (has > 0) await removeOpening('opening_cash', cashboxId);
+      if (has > 0) {
+        await _takeBackOpening('opening_cash', cashboxId, reason);
+      }
       await openCashbox(cashboxId, amount, rate, date);
       // money already spent from the box must still be covered
       await acc.assertCash([cashboxId], boxes);

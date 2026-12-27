@@ -73,7 +73,7 @@ void main() {
     final had = await boxBal(usdBox);
     final a = await sv.treasury.create(pay('999999999'));
     expect(await boxBal(usdBox), had - d('999999999'));
-    await sv.treasury.replace(a, pay('5'));
+    await sv.treasury.replace(a, pay('5'), reason: 'تصحيح');
     expect(await boxBal(usdBox), had - d('5'));
     await sound();
   });
@@ -95,8 +95,7 @@ void main() {
     );
     await sv.treasury.replace(
       a,
-      pay('900000', box: sypBox, rate: sypRate, type: 'capital'),
-    );
+      pay('900000', box: sypBox, rate: sypRate, type: 'capital'), reason: 'تصحيح');
     expect(await boxBal(sypBox), d('500000'));
     // a forgotten payment, entered with its old date
     await sv.treasury.create(
@@ -112,7 +111,7 @@ void main() {
     await sv.trading.saveAndPost(sell('2', '2026-02-02'));
     final a = await sv.treasury.create(receipt('50'));
     expect(await bal('1200'), d('-26'));
-    await sv.treasury.replace(a, receipt('10'));
+    await sv.treasury.replace(a, receipt('10'), reason: 'تصحيح');
     expect(await bal('1200'), d('14'));
     await sound();
   });
@@ -207,7 +206,7 @@ void main() {
     );
     // recorded first as an advance, then edited into a wage
     final a = await sv.treasury.create(v('advance', '40'));
-    await sv.treasury.replace(a, v('wage', '40'));
+    await sv.treasury.replace(a, v('wage', '40'), reason: 'تصحيح');
     expect(await bal('5200'), d('40'));
     expect(await bal('2200'), 0);
     expect(await bal('1300'), 0);

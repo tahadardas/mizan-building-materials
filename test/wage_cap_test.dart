@@ -55,7 +55,7 @@ void main() {
     await earn('30', '2026-02-01');
     final v = await sv.treasury.create(wage('10'));
 
-    await sv.treasury.replace(v, wage('60'));
+    await sv.treasury.replace(v, wage('60'), reason: 'تصحيح');
 
     expect(await bal('5200'), d('60'));
     expect(await bal('2200'), 0);

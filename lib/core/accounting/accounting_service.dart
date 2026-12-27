@@ -140,7 +140,7 @@ class AccountingService {
   /// Keeps the entry of a document that is about to be posted again under the
   /// same id: it moves to "<source>_v", beside an entry that takes it back on
   /// the same day, so nothing posted is erased and no balance changes.
-  Future<void> supersede(String source, int id) async {
+  Future<void> supersede(String source, int id, {String? why}) async {
     final orig = await db.q1(
       "SELECT * FROM journal_entries WHERE source_type=? AND source_id=? AND kind='orig'",
       [source, id],
@@ -164,7 +164,7 @@ class AccountingService {
         date,
         '${source}_v',
         eid,
-        'تصحيح: ${orig['description'] ?? ''}',
+        'تصحيح: ${orig['description'] ?? ''}${why == null ? '' : ' - $why'}',
         userId,
         DateTime.now().toIso8601String(),
       ],
@@ -174,6 +174,13 @@ class AccountingService {
       'SELECT ?,account_id,credit_base,debit_base,currency_code,credit_orig,debit_orig,rate,contact_id,cashbox_id,employee_id,equipment_id,memo FROM journal_lines WHERE entry_id=?',
       [mirror, eid],
     );
+  }
+
+  /// Whoever takes back something posted says why.
+  static String needReason(String? reason) {
+    final r = reason?.trim() ?? '';
+    if (r.isEmpty) throw AppException('اكتب سبب التصحيح');
+    return r;
   }
 
   /// Edits a posted document as itself: [cancelOld] undoes it (with all its
@@ -187,7 +194,9 @@ class AccountingService {
     required int id,
     required Future<void> Function() cancelOld,
     required Future<T> Function() create,
+    required String reason,
   }) => db.transaction(() async {
+    final why = needReason(reason);
     final old = await db.q1('SELECT * FROM $table WHERE id=?', [id]);
     if (old == null) throw AppException('المستند غير موجود');
     // removing an entry rewrites its day: that day must still be open
@@ -216,7 +225,13 @@ class AccountingService {
           id,
         ]);
       }
-      await audit('update', source, id, oldData: {...old, 'entries': was});
+      await audit(
+        'update',
+        source,
+        id,
+        oldData: {...old, 'entries': was},
+        newData: {'reason': why, 'new_id': result is int ? result : id},
+      );
       return result;
     } finally {
       _keep.clear();

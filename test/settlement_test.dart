@@ -88,8 +88,7 @@ void main() {
         reverseDate: '2026-02-10',
         checkCash: false,
       ),
-      () => settle(Settle.allowance, '5'),
-    );
+      () => settle(Settle.allowance, '5'), reason: 'تصحيح');
     expect((await owed()).$1, d('145'));
     await sv.treasury.delete(next);
     expect((await owed()).$1, d('150'));
