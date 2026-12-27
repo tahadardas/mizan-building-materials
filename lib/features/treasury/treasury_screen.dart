@@ -1,3 +1,5 @@
+import '../../core/printing/export_service.dart';
+import '../../core/widgets/export_bar.dart';
 import '../../core/accounting/chart_service.dart';
 import '../../app/actions.dart';
 import '../../core/widgets/grid_model.dart' show sqlWords;
@@ -118,6 +120,50 @@ class _Movements extends ConsumerStatefulWidget {
   const _Movements();
   @override
   ConsumerState<_Movements> createState() => _MS();
+}
+
+/// A box's statement as printed: the rows of the screen, first the balance
+/// carried in, and the period's receipts and payments under them.
+TableDoc cashStatementDoc(
+  String box,
+  String from,
+  String to,
+  List<DRow> rows,
+) {
+  final cur = '${rows.first['cur']}';
+  String m(Object? v) => fmtMoney((v as int?) ?? 0, cur);
+  int sum(String k) => rows.fold(0, (a, r) => a + ((r[k] as int?) ?? 0));
+  return TableDoc(
+    module: 'treasury',
+    needs: const {'treasury:view'},
+    title: 'كشف $box',
+    subtitle: 'من $from إلى $to',
+    headers: const ['التاريخ', 'المستند', 'البيان', 'وارد', 'صادر', 'الرصيد'],
+    numeric: const {3, 4, 5},
+    strong: const {0},
+    // one movement a line, as on screen
+    landscape: true,
+    screenColors: true,
+    rows: [
+      for (final r in rows)
+        [
+          '${r['date']}',
+          r['source_type'] == null ? '' : typeCode('${r['source_type']}'),
+          '${r['description'] ?? ''}',
+          m(r['din']),
+          m(r['dout']),
+          m(r['run']),
+        ],
+    ],
+    totals: [
+      'المجموع',
+      '',
+      cur,
+      m(sum('din')),
+      m(sum('dout')),
+      m(rows.last['run']),
+    ],
+  );
 }
 
 class _MS extends ConsumerState<_Movements> {
@@ -301,6 +347,16 @@ class _MS extends ConsumerState<_Movements> {
               SizedBox(width: 180, child: DateF(from, 'من', onChanged: reload)),
               SizedBox(width: 180, child: DateF(to, 'إلى', onChanged: reload)),
               UndoneChip(onChanged: reload),
+              ExportBar(
+                doc: () => d.$2.isEmpty
+                    ? null
+                    : cashStatementDoc(
+                        '${d.$1.firstWhere((b) => b['id'] == box)['name']}',
+                        from.text,
+                        to.text,
+                        d.$2,
+                      ),
+              ),
             ],
           ),
           gap(),

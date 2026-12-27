@@ -49,9 +49,13 @@ class TableDoc {
     this.signatures = const [],
     this.fields = const {},
     this.seal,
+    this.screenColors = false,
   });
 
   final DocSeal? seal;
+
+  /// Headed in the program's black, as on screen.
+  final bool screenColors;
 
   TableDoc withFields(Map<String, String> extra) => TableDoc(
     title: title,
@@ -70,6 +74,7 @@ class TableDoc {
     signatures: signatures,
     fields: {...fields, ...extra},
     seal: seal,
+    screenColors: screenColors,
   );
 
   /// Named values of this document for a print template.
@@ -125,6 +130,7 @@ typedef Letterhead = ({String name, String phone, String address});
 const Letterhead _noHead = (name: '', phone: '', address: '');
 
 const _navy = PdfColor.fromInt(0xFF1F3A5F);
+const _black = PdfColor.fromInt(0xFF18181B);
 const _muted = PdfColor.fromInt(0xFF5F6B7A);
 const _line = PdfColor.fromInt(0xFFC9D2DD);
 const _band = PdfColor.fromInt(0xFFF4F7FA);
@@ -271,7 +277,7 @@ Future<Uint8List> _buildPdf((Uint8List, TableDoc, Letterhead, String) a) async {
     return PdfColor(l, l, l);
   }
 
-  final navy = tone(_navy),
+  final navy = tone(d.screenColors ? _black : _navy),
       muted = tone(_muted),
       rule = tone(_line),
       band = tone(_band),
