@@ -141,8 +141,9 @@ class DepreciationService {
 
   /// Ends a schedule. What was written in open months is reversed; a closed
   /// month stays as it was reported.
-  Future<void> cancel(int assetId) async {
+  Future<void> cancel(int assetId, {required String reason}) async {
     acc.session().need('equipment:edit');
+    AccountingService.needReason(reason);
     await db.transaction(() async {
       final a = (await db.q1('SELECT * FROM equipment_assets WHERE id=?', [
         assetId,
@@ -158,7 +159,7 @@ class DepreciationService {
           'depreciation',
           r['id'] as int,
           r['date'] as String,
-          'إلغاء جدول إهلاك',
+          'إلغاء جدول إهلاك: $reason',
         );
         await db.upd('DELETE FROM depreciation_runs WHERE id=?', [r['id']]);
       }
@@ -168,13 +169,18 @@ class DepreciationService {
           assetId,
           // today, when the month it was entered in is closed
           await acc.reversalDate('asset_opening', assetId),
-          'إلغاء جدول إهلاك',
+          'إلغاء جدول إهلاك: $reason',
         );
       }
       await db.upd('UPDATE equipment_assets SET active=0 WHERE id=?', [
         assetId,
       ]);
-      await acc.audit('cancel', 'depreciation', assetId);
+      await acc.audit(
+        'cancel',
+        'depreciation',
+        assetId,
+        newData: {'reason': reason},
+      );
     });
   }
 }

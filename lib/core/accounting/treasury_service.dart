@@ -635,6 +635,7 @@ class TreasuryService {
     bool viaCheque = false,
     bool checkCash = true,
   }) async {
+    AccountingService.needReason(reason);
     session().need('treasury:cancel');
     await db.transaction(() async {
       final v = await db.q1('SELECT * FROM vouchers WHERE id=?', [id]);

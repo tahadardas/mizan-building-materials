@@ -132,9 +132,7 @@ Future<void> springBooks() async {
     ),
   );
   // the loader: 5 hours at 20, 40 paid; fuel for it, 30
-  loader = await db.ins(
-    "INSERT INTO equipment(code,name) VALUES('B1','تركس')",
-  );
+  loader = await db.ins("INSERT INTO equipment(code,name) VALUES('B1','تركس')");
   tractor = await db.ins(
     "INSERT INTO equipment(code,name) VALUES('T2','جرار')",
   );

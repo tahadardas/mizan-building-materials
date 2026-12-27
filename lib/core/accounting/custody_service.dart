@@ -655,6 +655,7 @@ class CustodyService {
   }
 
   Future<void> cancel(int id, String reason) async {
+    AccountingService.needReason(reason);
     session().need('treasury:cancel');
     await db.transaction(() async {
       final t = await db.q1('SELECT * FROM custody_txns WHERE id=?', [id]);

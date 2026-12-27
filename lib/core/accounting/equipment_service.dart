@@ -690,6 +690,7 @@ class EquipmentService {
       _cancel('equipment_expenses', 'equip_exp', id, reason);
 
   Future<void> _cancel(String table, String src, int id, String reason) async {
+    AccountingService.needReason(reason);
     session().need('equipment:cancel');
     await db.transaction(() async {
       final r = await db.q1('SELECT status FROM $table WHERE id=?', [id]);

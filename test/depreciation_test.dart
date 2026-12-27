@@ -48,14 +48,14 @@ void main() {
     final a = await truck();
     await sv.accounting.closePeriod('2026-01-31', acknowledgeOpen: true);
     await sv.depreciation.run('2026-02-28');
-    await sv.depreciation.cancel(a);
+    await sv.depreciation.cancel(a, reason: 'خطأ إدخال');
     await expectBalanced();
   });
 
   test('cancelling takes it back and allows a new schedule', () async {
     final a = await truck();
     await sv.depreciation.run('2026-03-31');
-    await sv.depreciation.cancel(a);
+    await sv.depreciation.cancel(a, reason: 'خطأ إدخال');
     final s = await sv.partners.statement('2026-01-01', '2026-03-31');
     expect(s.beforeLevies, 0);
     await truck();

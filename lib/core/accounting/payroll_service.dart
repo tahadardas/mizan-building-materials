@@ -459,6 +459,7 @@ class PayrollService {
   );
 
   Future<void> cancel(int id, String reason, {bool editing = false}) async {
+    AccountingService.needReason(reason);
     session().need('payroll.cancel');
     await db.transaction(() async {
       final p = await db.q1('SELECT * FROM payroll_entries WHERE id=?', [id]);

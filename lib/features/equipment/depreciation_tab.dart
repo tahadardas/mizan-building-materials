@@ -8,6 +8,7 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/fields.dart';
 import '../../core/widgets/form_dialog.dart';
 import '../../core/widgets/grid.dart';
+import '../../core/widgets/reason_dialog.dart';
 
 /// The machines that wear out, and the button that writes their months.
 class DepreciationTab extends ConsumerWidget {
@@ -28,7 +29,8 @@ class DepreciationTab extends ConsumerWidget {
             Wrap(
               spacing: 12,
               children: [
-                FilledButton.icon(style: Act.add.filled, 
+                FilledButton.icon(
+                  style: Act.add.filled,
                   onPressed: () async {
                     if (await _add(context, ref)) bump();
                   },
@@ -70,15 +72,17 @@ class DepreciationTab extends ConsumerWidget {
               menu: [
                 if (can)
                   MenuAct('إلغاء الجدول', (r) async {
-                    if (!await confirm(
+                    final reason = await askReason(
                       context,
-                      'إلغاء جدول إهلاك ${r['name']}؟ تُعكس أشهر الفترة المفتوحة.',
-                    )) {
-                      return;
-                    }
-                    if (!context.mounted) return;
+                      title: 'إلغاء جدول إهلاك ${r['name']}',
+                      message: 'تُعكس أشهر الفترة المفتوحة.',
+                    );
+                    if (reason == null || !context.mounted) return;
                     await guard(context, () async {
-                      await sv.depreciation.cancel(r['id'] as int);
+                      await sv.depreciation.cancel(
+                        r['id'] as int,
+                        reason: reason,
+                      );
                       bump();
                     });
                   }, icon: Icons.delete_outline),

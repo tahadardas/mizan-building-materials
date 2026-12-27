@@ -2145,6 +2145,7 @@ class TradingService {
     String? reverseDate,
     bool forCorrection = false,
   }) async {
+    AccountingService.needReason(reason);
     final h = await db.q1('SELECT * FROM invoices WHERE id=?', [id]);
     if (h == null) throw AppException('الفاتورة غير موجودة');
     _req('${_mod(h['doc_type'] as String)}:cancel');
