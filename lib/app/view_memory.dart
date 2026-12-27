@@ -27,3 +27,29 @@ class Kept {
     return c;
   }
 }
+
+/// One choice for every statement, hidden until asked for.
+bool undoneShown(WidgetRef ref) =>
+    ref.read(viewMemoryProvider)['statements.undone'] == true;
+
+/// The switch of that choice, above a statement.
+class UndoneChip extends ConsumerStatefulWidget {
+  const UndoneChip({super.key, required this.onChanged});
+  final VoidCallback onChanged;
+
+  @override
+  ConsumerState<UndoneChip> createState() => _UndoneChipState();
+}
+
+class _UndoneChipState extends ConsumerState<UndoneChip> {
+  @override
+  Widget build(BuildContext context) => FilterChip(
+    label: const Text('إظهار الملغاة'),
+    tooltip: 'المستندات الملغاة أو المصحّحة وقيودها العكسية',
+    selected: undoneShown(ref),
+    onSelected: (v) {
+      setState(() => ref.read(viewMemoryProvider)['statements.undone'] = v);
+      widget.onChanged();
+    },
+  );
+}

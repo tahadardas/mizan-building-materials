@@ -257,7 +257,7 @@ class _SV extends ConsumerState<StatementView> {
   late bool showAging = kept.get('aging', false);
 
   /// Off: a movement and its cancellation add to nothing and are left out.
-  late bool showUndone = kept.get('undone', false);
+  late bool showUndone = undoneShown(ref);
   int _run_ = 0; // only the latest answer is shown
 
   late bool showUser = kept.get('user', false);
@@ -312,8 +312,9 @@ class _SV extends ConsumerState<StatementView> {
       ..set('side', side)
       ..set('summary', summary)
       ..set('aging', showAging)
-      ..set('undone', showUndone)
       ..set('user', showUser);
+    // one choice for every statement
+    ref.read(viewMemoryProvider)['statements.undone'] = showUndone;
     if (contact == null) return;
     final sv = ref.read(servicesProvider);
     final db = sv.db;
@@ -968,6 +969,12 @@ class _SV extends ConsumerState<StatementView> {
               onPressed: _options,
               icon: const Icon(Icons.tune, size: 18),
               label: const Text('خيارات الكشف'),
+            ),
+            UndoneChip(
+              onChanged: () {
+                showUndone = undoneShown(ref);
+                _run();
+              },
             ),
             // a choice that hides movements is never invisible
             if (summary)

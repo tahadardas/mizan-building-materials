@@ -168,6 +168,7 @@ class _S extends ConsumerState<ReportsScreen> {
       q: def.filters.contains('q') ? f.q.text : '',
       productId: def.filters.contains('product') ? productId : 0,
       account: def.filters.contains('account') ? f.account : '',
+      undone: undoneShown(ref),
     );
     kept.set('report', def.id);
     final product = def.filters.contains('product') && productId != 0
@@ -504,6 +505,10 @@ class _S extends ConsumerState<ReportsScreen> {
                                 },
                               ),
                             ),
+                            gap(),
+                          ],
+                          if (cur!.filters.contains('undone')) ...[
+                            UndoneChip(onChanged: _run),
                             gap(),
                           ],
                           if (cur!.filters.contains('account')) ...[

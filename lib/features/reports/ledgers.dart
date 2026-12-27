@@ -94,6 +94,7 @@ Future<RData> generalLedger(Services sv, RParams p) async {
     [for (final n in nodes) n.lines],
     p.from,
     p.to,
+    undone: p.undone,
   );
   for (var i = 0; i < nodes.length; i++) {
     final n = nodes[i];

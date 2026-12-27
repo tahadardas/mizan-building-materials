@@ -1,3 +1,5 @@
+import '../../core/accounting/chart_service.dart';
+import '../../app/view_memory.dart';
 import '../../app/actions.dart';
 import '../reports/delete_doc.dart';
 import '../../core/widgets/paged.dart';
@@ -552,9 +554,14 @@ class _ES extends ConsumerState<_EmpStatement> {
     if (emp == null) return;
     final sv = ref.read(servicesProvider);
     bal = await sv.payroll.balances(emp!);
+    final (skip, skipArgs) = undoneHidden(
+      undoneShown(ref),
+      '0000-01-01',
+      '9999-12-31',
+    );
     rows = await sv.db.q(
-      "SELECT e.date,e.source_type,e.description,a.code acc,l.currency_code cur,l.debit_orig d,l.credit_orig c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE l.employee_id=? AND a.code IN ('1300','2200') ORDER BY e.date,e.id,l.id",
-      [emp],
+      "SELECT e.date,e.source_type,e.description,a.code acc,l.currency_code cur,l.debit_orig d,l.credit_orig c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE l.employee_id=? AND a.code IN ('1300','2200')$skip ORDER BY e.date,e.id,l.id",
+      [emp, ...skipArgs],
     );
     name = emps.firstWhere((o) => o.id == emp).label;
     if (mounted) setState(() {});
@@ -607,6 +614,8 @@ class _ES extends ConsumerState<_EmpStatement> {
               },
             ),
           ),
+          gap(),
+          UndoneChip(onChanged: _run),
           Expanded(
             child: Align(
               alignment: AlignmentDirectional.centerEnd,

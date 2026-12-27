@@ -1,3 +1,4 @@
+import '../../core/accounting/chart_service.dart';
 import '../../app/actions.dart';
 import '../../core/widgets/grid_model.dart' show sqlWords;
 import '../../core/widgets/paged.dart';
@@ -143,9 +144,14 @@ class _MS extends ConsumerState<_Movements> {
       'SELECT COALESCE(SUM(l.debit_orig-l.credit_orig),0) FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.cashbox_id=? AND e.date<?',
       [box, from.text],
     );
+    final (skip, skipArgs) = undoneHidden(
+      undoneShown(ref),
+      from.text,
+      to.text,
+    );
     final rows = await db.q(
-      "SELECT e.date,e.source_type,e.source_id,e.kind,e.description,l.debit_orig din,l.credit_orig dout,l.currency_code cur FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.cashbox_id=? AND e.date BETWEEN ? AND ? ORDER BY e.date,e.id,l.id",
-      [box, from.text, to.text],
+      "SELECT e.date,e.source_type,e.source_id,e.kind,e.description,l.debit_orig din,l.credit_orig dout,l.currency_code cur FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.cashbox_id=? AND e.date BETWEEN ? AND ?$skip ORDER BY e.date,e.id,l.id",
+      [box, from.text, to.text, ...skipArgs],
     );
     var run = opening;
     final out = <DRow>[
@@ -287,11 +293,14 @@ class _MS extends ConsumerState<_Movements> {
             ],
           ),
           gap(),
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               SizedBox(width: 180, child: DateF(from, 'من', onChanged: reload)),
-              gap(),
               SizedBox(width: 180, child: DateF(to, 'إلى', onChanged: reload)),
+              UndoneChip(onChanged: reload),
             ],
           ),
           gap(),

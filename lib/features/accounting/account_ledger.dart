@@ -1,4 +1,6 @@
 // Every movement of one account, with its running balance.
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../app/view_memory.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/actions.dart';
@@ -14,12 +16,14 @@ Future<void> showAccountLedger(
   String title,
   String base,
 ) async {
-  final (_, lines) = await ledgerOf(
+  Future<List<LedgerLine>> read(bool undone) async => (await ledgerOf(
     sv.db,
     ('a.code=?', [code]),
     '0000-01-01',
     '9999-12-31',
-  );
+    undone: undone,
+  )).$2;
+  final live = await read(false), all = await read(true);
   if (!context.mounted) return;
   // a partner's account is owed to them when it leans to credit
   String side(int v) => v == 0
@@ -27,7 +31,11 @@ Future<void> showAccountLedger(
       : '${fmtMoney(v.abs(), base)} ${v < 0 ? 'له' : 'عليه'}';
   await showDialog<void>(
     context: context,
-    builder: (c) => AlertDialog(
+    builder: (c) => Consumer(
+      builder: (c, ref, _) => StatefulBuilder(
+        builder: (c, set) {
+          final lines = undoneShown(ref) ? all : live;
+          return AlertDialog(
       title: Text(title),
       content: SizedBox(
         width: 820,
@@ -57,12 +65,16 @@ Future<void> showAccountLedger(
         ),
       ),
       actions: [
+        UndoneChip(onChanged: () => set(() {})),
         TextButton(
           style: Act.close.quiet,
           onPressed: () => Navigator.pop(c),
           child: const Text('إغلاق'),
         ),
       ],
+    );
+        },
+      ),
     ),
   );
 }

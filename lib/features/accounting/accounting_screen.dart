@@ -1,5 +1,6 @@
 // Accounting: chart of accounts with ledgers, partners, the partners' report and
 // the trial balance.
+import '../../app/view_memory.dart';
 import 'dart:math' as math;
 import '../reports/account_picker.dart';
 import '../../app/actions.dart';
@@ -85,7 +86,13 @@ class _Chart extends ConsumerState<ChartTab> {
     final node = picked == null ? null : find(tree, picked!.code);
     final lines = node == null
         ? (0, <LedgerLine>[])
-        : await ledgerOf(sv.db, node.lines, from.text, to.text);
+        : await ledgerOf(
+            sv.db,
+            node.lines,
+            from.text,
+            to.text,
+            undone: undoneShown(ref),
+          );
     if (!mounted || mine != _ask) return;
     setState(() {
       base = b;
@@ -535,6 +542,7 @@ class _Chart extends ConsumerState<ChartTab> {
                         width: 180,
                         child: DateF(to, 'إلى', onChanged: _load),
                       ),
+                      UndoneChip(onChanged: _load),
                       ExportBar(doc: _doc),
                     ],
                   ),
@@ -840,7 +848,12 @@ class _Report extends ConsumerState<ReportTab> {
     try {
       final r = await def.build(
         ref.read(servicesProvider),
-        RParams(from: from.text, to: to.text, account: account),
+        RParams(
+          from: from.text,
+          to: to.text,
+          account: account,
+          undone: undoneShown(ref),
+        ),
       );
       if (mounted && mine == _ask) {
         setState(() {
@@ -897,6 +910,7 @@ class _Report extends ConsumerState<ReportTab> {
           children: [
             SizedBox(width: 180, child: DateF(from, 'من', onChanged: _load)),
             SizedBox(width: 180, child: DateF(to, 'إلى', onChanged: _load)),
+            if (def.filters.contains('undone')) UndoneChip(onChanged: _load),
             if (def.filters.contains('account'))
               AccountPicker(
                 account,

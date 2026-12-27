@@ -330,6 +330,16 @@ Future<void> _place(
   roots.forEach(gather);
 }
 
+/// Leaves out a cancelled or corrected entry together with the one undoing it
+/// when both fall between the two dates: they add to nothing, so no balance
+/// changes. Needs the entry table under the alias e.
+(String, List<Object?>) undoneHidden(bool show, String from, String to) => show
+    ? ('', const [])
+    : (
+        ' AND NOT EXISTS(SELECT 1 FROM journal_entries x WHERE x.source_type=e.source_type AND x.source_id=e.source_id AND x.kind<>e.kind AND x.date BETWEEN ? AND ?)',
+        [from, to],
+      );
+
 class LedgerLine {
   LedgerLine(this.row, this.debit, this.credit, this.balance);
   final DRow row;
@@ -342,8 +352,10 @@ Future<List<(int, List<LedgerLine>)>> ledgersOf(
   AppDatabase db,
   List<Lines> lines,
   String from,
-  String to,
-) async {
+  String to, {
+  bool undone = true,
+}) async {
+  final (skip, skipArgs) = undoneHidden(undone, from, to);
   if (lines.isEmpty) return [];
   final which =
       'CASE ${[for (var i = 0; i < lines.length; i++) 'WHEN ${lines[i].$1} THEN $i'].join(' ')} END';
@@ -360,8 +372,8 @@ Future<List<(int, List<LedgerLine>)>> ledgersOf(
   final opening = [...balance];
   final out = [for (var i = 0; i < lines.length; i++) <LedgerLine>[]];
   for (final r in await db.q(
-    'SELECT $which k,e.date,e.source_type st,e.source_id sid,e.description,a.name acc,l.debit_base d,l.credit_base c $joined WHERE e.date BETWEEN ? AND ? ORDER BY e.date,e.id,l.id',
-    [...args, from, to],
+    'SELECT $which k,e.date,e.source_type st,e.source_id sid,e.description,a.name acc,l.debit_base d,l.credit_base c $joined WHERE e.date BETWEEN ? AND ?$skip ORDER BY e.date,e.id,l.id',
+    [...args, from, to, ...skipArgs],
   )) {
     final k = r['k'] as int?;
     if (k == null) continue;
@@ -377,9 +389,11 @@ Future<(int, List<LedgerLine>)> ledgerOf(
   AppDatabase db,
   Lines lines,
   String from,
-  String to,
-) async {
+  String to, {
+  bool undone = true,
+}) async {
   final (where, args) = lines;
+  final (skip, skipArgs) = undoneHidden(undone, from, to);
   final opening = await db.q1(
     'SELECT COALESCE(SUM(l.debit_base-l.credit_base),0) v FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE $where AND e.date<?',
     [...args, from],
@@ -387,8 +401,8 @@ Future<(int, List<LedgerLine>)> ledgerOf(
   var balance = opening!['v'] as int;
   final start = balance;
   final rows = await db.q(
-    'SELECT e.date,e.source_type st,e.source_id sid,e.description,a.name acc,l.debit_base d,l.credit_base c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE $where AND e.date BETWEEN ? AND ? ORDER BY e.date,e.id,l.id',
-    [...args, from, to],
+    'SELECT e.date,e.source_type st,e.source_id sid,e.description,a.name acc,l.debit_base d,l.credit_base c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE $where AND e.date BETWEEN ? AND ?$skip ORDER BY e.date,e.id,l.id',
+    [...args, from, to, ...skipArgs],
   );
   return (
     start,

@@ -20,7 +20,11 @@ class RParams {
     this.q = '',
     this.productId = 0,
     this.account = '',
+    this.undone = false,
   });
+
+  /// Statements: also the cancelled entries and the ones undoing them.
+  bool undone;
   /// A node of the chart the report is narrowed to; empty for all of it.
   String account;
   String from, to, cur, q;
@@ -1018,9 +1022,10 @@ Future<RData> _ledger(
   String where,
   List<Object?> args,
 ) async {
+  final (skip, skipArgs) = undoneHidden(p.undone, p.from, p.to);
   final rows = await sv.db.q(
-    "SELECT e.date,e.source_type st,e.source_id sid,e.description,a.name acc,l.currency_code cur,l.debit_orig d,l.credit_orig c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE $where AND e.date BETWEEN ? AND ? AND has(COALESCE(e.description,''),?)${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
-    [...args, p.from, p.to, _like(p)],
+    "SELECT e.date,e.source_type st,e.source_id sid,e.description,a.name acc,l.currency_code cur,l.debit_orig d,l.credit_orig c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN accounts a ON a.id=l.account_id WHERE $where AND e.date BETWEEN ? AND ? AND has(COALESCE(e.description,''),?)${_cur(p, 'l.currency_code')}$skip ORDER BY e.date,e.id,l.id",
+    [...args, p.from, p.to, _like(p), ...skipArgs],
   );
   final sums = <String, List<int>>{};
   for (final r in rows) {
@@ -1064,9 +1069,10 @@ final reportDefs2 = <RDef>[
     filters: {'range', 'q'},
   ),
   RDef('cash_moves', 'دفتر الصندوق', 'مالية', (sv, p) async {
+    final (skip, skipArgs) = undoneHidden(p.undone, p.from, p.to);
     final rows = await sv.db.q(
-      "SELECT e.date,c.id boxid,c.name box,e.source_type st,e.source_id sid,e.description,l.currency_code cur,l.debit_orig d,l.credit_orig cr FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ?${_cur(p, 'l.currency_code')} ORDER BY e.date,e.id,l.id",
-      [p.from, p.to],
+      "SELECT e.date,c.id boxid,c.name box,e.source_type st,e.source_id sid,e.description,l.currency_code cur,l.debit_orig d,l.credit_orig cr FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ?${_cur(p, 'l.currency_code')}$skip ORDER BY e.date,e.id,l.id",
+      [p.from, p.to, ...skipArgs],
     );
     // the search only chooses which movements are SHOWN: balances, totals and
     // the closing figure always come from every movement of the box
@@ -1162,15 +1168,17 @@ final reportDefs2 = <RDef>[
             '$c المطابق للبحث: وارد ${_m(foundIn[c] ?? 0, c)} • صادر ${_m(foundOut[c] ?? 0, c)}',
       ].join('\n'),
     );
-  }, needs: 'reports.financial'),
+  }, needs: 'reports.financial',
+    filters: {'range', 'cur', 'q', 'undone'}),
   RDef(
     'cash_in_out',
     'المقبوضات والمدفوعات',
     'مالية',
     (sv, p) async {
+      final (skip, skipArgs) = undoneHidden(p.undone, p.from, p.to);
       final rows = await sv.db.q(
-        "SELECT c.name box,l.currency_code cur,e.source_type st,SUM(l.debit_orig) din,SUM(l.credit_orig) dout FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ?${_cur(p, 'l.currency_code')} GROUP BY c.id,l.currency_code,e.source_type ORDER BY c.id,l.currency_code,e.source_type",
-        [p.from, p.to],
+        "SELECT c.name box,l.currency_code cur,e.source_type st,SUM(l.debit_orig) din,SUM(l.credit_orig) dout FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id JOIN cashboxes c ON c.id=l.cashbox_id WHERE e.date BETWEEN ? AND ?${_cur(p, 'l.currency_code')}$skip GROUP BY c.id,l.currency_code,e.source_type ORDER BY c.id,l.currency_code,e.source_type",
+        [p.from, p.to, ...skipArgs],
       );
       final sums = <String, List<int>>{};
       for (final r in rows) {
@@ -1201,7 +1209,7 @@ final reportDefs2 = <RDef>[
       );
     },
     needs: 'reports.financial',
-    filters: {'range', 'cur'},
+    filters: {'range', 'cur', 'undone'},
   ),
   RDef(
     'customers_bal',
@@ -1254,6 +1262,7 @@ final reportDefs2 = <RDef>[
       [],
     ),
     needs: 'reports.financial',
+    filters: {'range', 'cur', 'q', 'undone'},
   ),
   RDef(
     'pnl',
@@ -1301,7 +1310,7 @@ final reportDefs2 = <RDef>[
     'مالية',
     generalLedger,
     needs: 'reports.financial',
-    filters: {'range', 'account'},
+    filters: {'range', 'account', 'undone'},
   ),
   RDef(
     'trial',

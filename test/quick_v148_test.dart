@@ -272,4 +272,40 @@ void main() {
     await up.close();
     await dir.delete(recursive: true);
   });
+
+  test('08 a cancelled voucher leaves the statement, not the balance', () async {
+    Future<int> capital(String day, String amount) => sv.treasury.create(
+      VoucherInput(
+        type: 'capital',
+        date: day,
+        cashboxId: usdBox,
+        amount: d(amount),
+        rate: r1,
+      ),
+    );
+    await capital('2026-02-01', '100');
+    final wrong = await capital('2026-02-02', '70');
+    await capital('2026-02-03', '5');
+    await sv.treasury.cancel(wrong, 'خطأ');
+    Future<List<List<String>>> book({bool undone = false}) async {
+      final def = reportDefs2.firstWhere((r) => r.id == 'cash_moves');
+      return (await def.build(
+        sv,
+        RParams(from: '2026-01-01', to: '2030-12-31', undone: undone),
+      )).rows;
+    }
+
+    final shown = await book(), all = await book(undone: true);
+    expect(all, hasLength(shown.length + 2));
+    expect(shown.where((r) => r.join().contains('عكس')), isEmpty);
+    expect(shown.last.last, '10,105.00');
+    expect(all.last.last, '10,105.00');
+    // a period holding only the cancellation keeps it: it moved the balance
+    final def = reportDefs2.firstWhere((r) => r.id == 'cash_moves');
+    final late = await def.build(
+      sv,
+      RParams(from: '2026-03-01', to: '2030-12-31'),
+    );
+    expect(late.rows.where((r) => r.join().contains('عكس')), hasLength(1));
+  });
 }

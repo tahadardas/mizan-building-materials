@@ -128,6 +128,8 @@ void main() {
     final ctx = t.element(find.byType(Shell));
     void close() => Navigator.of(ctx, rootNavigator: true).pop();
     await shot('home');
+    c.read(navProvider.notifier).go(Sec.treasury);
+    await shot('cash');
     showPriceManager(ctx);
     await shot('prices');
     close();

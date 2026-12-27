@@ -1,6 +1,6 @@
 # MIZAN — حالة المشروع (V1.4.8)
 
-الفرع: `maintenance/v1.4.8-production-stabilization`. قاعدة البيانات: **Schema V10** (عمودان جديدان بلا تغيير للبيانات). الإصدار: **1.4.8+18**.
+الفرع: `maintenance/v1.4.8-production-stabilization`. قاعدة البيانات: **Schema V10** (عمودان جديدان بلا تغيير للبيانات). الإصدار: **1.4.8+19**.
 تفاصيل هذه النسخة ونتائج التحقق في `docs/FINAL_MAINTENANCE_1.4.1.md`.
 
 ---
