@@ -455,6 +455,21 @@ void main() {
       );
       expect('${kept['old_data']}', contains('${d('40')}'));
       expect('${kept['new_data']}', contains('${d('48')}'));
+      // once the month is closed, neither its price nor its date can move
+      await sv.accounting.closePeriod('2025-12-31', acknowledgeOpen: true);
+      final closed = await db.scalarInt('SELECT SUM(id) FROM journal_lines');
+      for (final date in ['2025-12-02', '2026-01-05']) {
+        await expectLater(
+          sv.trading.correctPosted(
+            bought,
+            syInvoice('purchase', date, '10', '90000', contact: supp),
+            'تصحيح السعر',
+          ),
+          throwsA(isA<AppException>()),
+        );
+      }
+      expect(await db.scalarInt('SELECT SUM(id) FROM journal_lines'), closed);
+      expect(await book('5100'), d('48'));
       await sound();
     },
   );
