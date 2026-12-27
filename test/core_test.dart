@@ -21,11 +21,10 @@ late int usdBox, sypBox, sand, gravel, cement, m3, bag, ton, cust, supp;
 Future<int> id(String sql, [List<Object?> a = const []]) async =>
     (await db.q1(sql, a))!.values.first as int;
 
-/// For tests of deletion itself: erasing posted documents is off unless the
-/// center turns it on (1.4.7).
+/// For tests of deletion itself: the program never erases posted documents.
 Future<void> setupDeleting() async {
   await setup();
-  await sv.accounting.setSetting('allow_delete_posted', '1');
+  sv.accounting.erasePosted = true;
 }
 
 Future<void> setup() async {

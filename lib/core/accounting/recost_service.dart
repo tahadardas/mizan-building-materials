@@ -234,6 +234,11 @@ class RecostService {
   /// and their settlements, and ledger entries.
   Future<void> takeOut(Reposting plan) async {
     Future<void> dropEntries(String source, int sid) async {
+      // what stood before the documents are posted again stays on record
+      final was = await acc.entriesOf(source, sid);
+      if (was.isNotEmpty) {
+        await acc.audit('recost', source, sid, oldData: {'entries': was});
+      }
       await db.upd(
         'DELETE FROM journal_lines WHERE entry_id IN (SELECT id FROM journal_entries WHERE source_type=? AND source_id=?)',
         [source, sid],
@@ -667,6 +672,7 @@ class RecostService {
     final type = doc['doc_type'] as String;
     if (type == 'purchase') return;
     final base = await acc.baseCurrency();
+    final was = await acc.entriesOf(source, sid);
     for (final e in await db.q(
       'SELECT id,kind FROM journal_entries WHERE source_type=? AND source_id=?',
       [source, sid],
@@ -714,5 +720,13 @@ class RecostService {
         );
       }
     }
+    // the old and the new cost of the document, both on record
+    await acc.audit(
+      'recost',
+      source,
+      sid,
+      oldData: {'entries': was},
+      newData: {'entries': await acc.entriesOf(source, sid)},
+    );
   }
 }

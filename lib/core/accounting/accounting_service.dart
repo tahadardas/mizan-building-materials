@@ -62,6 +62,10 @@ class AccountingService {
 
   int? get userId => session()?.userId;
 
+  /// A posted document is cancelled and kept. Nothing stored in the database
+  /// can change that; only code that builds this service can.
+  bool erasePosted = false;
+
   /// Wired by Services: re-validates the logged-in user before any mutation.
   Future<void> Function(Session s)? sessionValidator;
 
@@ -253,9 +257,7 @@ class AccountingService {
     if (old == null || (old['number'] as int) < 0) {
       throw AppException('المستند غير موجود أو محذوف');
     }
-    if (!postedToo &&
-        old['status'] != 'draft' &&
-        await setting('allow_delete_posted', '0') != '1') {
+    if (!postedToo && !erasePosted && old['status'] != 'draft') {
       throw AppException(
         'المستند المرحّل لا يُحذف حفاظاً على التاريخ المحاسبي. استعمل «إلغاء»: يبقى محفوظاً مع قيده العكسي. ',
       );

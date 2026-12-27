@@ -289,4 +289,119 @@ void main() {
     expect([for (final u in await units()) u.unitId], [bag]);
     await sound();
   });
+
+  test('TEST-04 editing and cancelling keep the entries and the reasons', () async {
+    await sv.trading.saveAndPost(
+      syInvoice('purchase', '2025-12-02', '10', '50000', contact: supp),
+    );
+    final sold = await sv.trading.saveAndPost(
+      syInvoice('sale', '2025-12-10', '2', '100000', contact: cust),
+    );
+    final entries = await db.scalarInt('SELECT COUNT(*) FROM journal_entries');
+    final fixed = syInvoice('sale', '2025-12-10', '2', '90000', contact: cust);
+    for (final blank in ['', '   ']) {
+      await expectLater(
+        sv.trading.correctPosted(sold, fixed, blank),
+        throwsA(anything),
+      );
+    }
+    expect(await db.scalarInt('SELECT COUNT(*) FROM journal_entries'), entries);
+    final now = await sv.trading.correctPosted(sold, fixed, 'تصحيح السعر');
+    expect(await owed(cust), d('180000'));
+    // the old entry, its undoing and the new one
+    expect(
+      await db.scalarInt('SELECT COUNT(*) FROM journal_entries'),
+      entries + 2,
+    );
+    final log = await row(
+      "SELECT old_data,new_data FROM audit_logs WHERE entity='invoice' AND act='update' ORDER BY id DESC LIMIT 1",
+    );
+    expect('${log['new_data']}', contains('تصحيح السعر'));
+    expect('${log['old_data']}', contains('entries'));
+
+    final paid = await sv.treasury.create(receipt('2025-12-11', '50000'));
+    await expectLater(
+      sv.treasury.replace(paid, receipt('2025-12-11', '60000'), reason: ' '),
+      throwsA(anything),
+    );
+    final paid2 = await sv.treasury.replace(
+      paid,
+      receipt('2025-12-11', '60000'),
+      reason: 'تصحيح خطأ إدخال',
+    );
+    expect(await owed(cust), d('120000'));
+    await sv.treasury.cancel(paid2, 'خطأ');
+    await sv.trading.cancel(now, 'خطأ');
+    expect(await owed(cust), 0);
+    // nothing posted can be erased, whatever the database says
+    await db.upd(
+      "INSERT OR REPLACE INTO app_settings(skey,svalue) VALUES('allow_delete_posted','1')",
+    );
+    final before = await db.scalarInt('SELECT COUNT(*) FROM journal_lines');
+    await expectLater(sv.trading.delete(now), throwsA(anything));
+    await expectLater(sv.treasury.delete(paid2), throwsA(anything));
+    expect(await db.scalarInt('SELECT COUNT(*) FROM journal_lines'), before);
+    // a draft has no accounting in it and can go
+    final draft = await sv.trading.saveDraft(
+      syInvoice('sale', '2025-12-12', '1', '100000', contact: cust),
+    );
+    await sv.trading.delete(draft);
+    await sound();
+  });
+
+  test('TEST-05 a corrected purchase price reaches the cost of what was sold', () async {
+    final bought = await sv.trading.saveAndPost(
+      syInvoice('purchase', '2025-12-02', '10', '100000', contact: supp),
+    );
+    await sv.trading.saveAndPost(
+      syInvoice('sale', '2025-12-10', '4', '150000', contact: cust),
+    );
+    // base currency at 1 SYP = 0.0001 USD
+    Future<List<int>> books() async => [
+      await book('1100'),
+      await book('5100'),
+      -await book('4100'),
+      await owed(supp, '2100'),
+      await owed(cust),
+      await stock(gravel),
+    ];
+    final was = [d('60'), d('40'), d('60'), -d('1000000'), d('600000'), d('6')];
+    expect(await books(), was);
+
+    // fewer than were sold: refused, and nothing moved
+    final count = await db.scalarInt('SELECT COUNT(*) FROM journal_lines');
+    await expectLater(
+      sv.trading.correctPosted(
+        bought,
+        syInvoice('purchase', '2025-12-02', '3', '100000', contact: supp),
+        'تصحيح الكمية',
+      ),
+      throwsA(anything),
+    );
+    expect(await books(), was);
+    expect(await db.scalarInt('SELECT COUNT(*) FROM journal_lines'), count);
+
+    await sv.trading.correctPosted(
+      bought,
+      syInvoice('purchase', '2025-12-02', '10', '120000', contact: supp),
+      'تصحيح السعر',
+    );
+    expect(await books(), [
+      d('72'),
+      d('48'),
+      d('60'),
+      -d('1200000'),
+      d('600000'),
+      d('6'),
+    ]);
+    expect((await sv.inventory.balance(gravel)).value, d('72'));
+    // revenue 60 less cost 48: a profit of 12 (120,000 SYP)
+    expect(-await book('4100') - await book('5100'), d('12'));
+    final kept = await row(
+      "SELECT old_data,new_data FROM audit_logs WHERE act='recost' ORDER BY id DESC LIMIT 1",
+    );
+    expect('${kept['old_data']}', contains('${d('40')}'));
+    expect('${kept['new_data']}', contains('${d('48')}'));
+    await sound();
+  });
 }

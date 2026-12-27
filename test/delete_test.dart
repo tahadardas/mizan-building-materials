@@ -173,7 +173,7 @@ void main() {
   testWidgets('a purchase row deletes, and shows up in the bin', (t) async {
     final c = await pumpShell(t);
     await t.runAsync(
-      () => sv.accounting.setSetting('allow_delete_posted', '1'),
+      () async => sv.accounting.erasePosted = true,
     );
     final today = DateTime.now().toIso8601String().substring(0, 10);
     await t.runAsync(

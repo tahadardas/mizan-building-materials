@@ -43,7 +43,7 @@ void main() {
     await expectLater(sv.trading.delete(sale1), throwsA(anything));
     await expectLater(sv.treasury.delete(receipt), throwsA(anything));
     expect(await moved(), kept);
-    await sv.accounting.setSetting('allow_delete_posted', '1');
+    sv.accounting.erasePosted = true;
     await sv.trading.delete(sale1);
     await sv.treasury.delete(receipt);
     expect(await moved(), before);
