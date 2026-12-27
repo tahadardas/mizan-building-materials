@@ -232,12 +232,14 @@ class AccountingService {
     required int id,
     required Future<void> Function() cancelOld,
     Map<String, Object?> extra = const {},
+    bool postedToo = false,
   }) => db.transaction(() async {
     final old = await db.q1('SELECT * FROM $table WHERE id=?', [id]);
     if (old == null || (old['number'] as int) < 0) {
       throw AppException('المستند غير موجود أو محذوف');
     }
-    if (old['status'] != 'draft' &&
+    if (!postedToo &&
+        old['status'] != 'draft' &&
         await setting('allow_delete_posted', '0') != '1') {
       throw AppException(
         'المستند المرحّل لا يُحذف حفاظاً على التاريخ المحاسبي. استعمل «إلغاء»: يبقى محفوظاً مع قيده العكسي. ',

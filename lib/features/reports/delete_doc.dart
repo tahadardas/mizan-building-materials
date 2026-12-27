@@ -34,12 +34,15 @@ Future<bool> deleteDocument(
   WidgetRef ref,
   String kind,
   int id,
-  String label,
-) async {
+  String label, {
+  bool forGood = false,
+}) async {
   final what = _names[kind]!;
   if (!await confirm(
     context,
-    'حذف $what $label؟ سيُلغى أثره على الأرصدة والمخزون ويُنقل إلى سلة المحذوفات.',
+    forGood
+        ? 'حذف $what $label نهائياً؟ سيزول من الصندوق والكشوف والتقارير ولا يمكن استرجاعه. يبقى سطر به في سلة المحذوفات للاطلاع فقط.'
+        : 'حذف $what $label؟ سيُلغى أثره على الأرصدة والمخزون ويُنقل إلى سلة المحذوفات.',
     yes: 'حذف',
   )) {
     return false;

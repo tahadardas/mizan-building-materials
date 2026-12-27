@@ -155,6 +155,9 @@ class TreasuryService {
       table: 'vouchers',
       source: 'voucher',
       id: id,
+      // the owner erases a mistaken expense for good; other vouchers are
+      // cancelled
+      postedToo: v['voucher_type'] == 'expense',
       cancelOld: () =>
           cancel(id, 'حذف', reverseDate: v['date'] as String, checkCash: false),
     );

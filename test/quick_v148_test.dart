@@ -328,4 +328,38 @@ void main() {
     expect(doc.totals!.last, '');
     expect(doc.subtitle, contains('مازوت'));
   });
+
+  test('11 an expense voucher can be erased; other vouchers only cancelled', () async {
+    Future<int> voucher(String type, {int? expense}) => sv.treasury.create(
+      VoucherInput(
+        type: type,
+        date: '2026-02-02',
+        cashboxId: usdBox,
+        amount: d('30'),
+        rate: r1,
+        expenseTypeId: expense,
+      ),
+    );
+    Future<int> box() => id(
+      'SELECT COALESCE(SUM(debit_orig-credit_orig),0) FROM journal_lines WHERE cashbox_id=$usdBox',
+    );
+    final before = await box();
+    final kind = await id('SELECT id FROM expense_types ORDER BY id LIMIT 1');
+    final live = await voucher('expense', expense: kind);
+    final cancelled = await voucher('expense', expense: kind);
+    await sv.treasury.cancel(cancelled, 'خطأ');
+    for (final v in [live, cancelled]) {
+      await sv.treasury.delete(v);
+      expect(
+        await id(
+          "SELECT COUNT(*) FROM journal_entries WHERE source_type='voucher' AND source_id=$v",
+        ),
+        0,
+      );
+    }
+    expect(await box(), before);
+    final capital = await voucher('capital');
+    await expectLater(sv.treasury.delete(capital), throwsA(anything));
+    expect(await box(), before + d('30'));
+  });
 }

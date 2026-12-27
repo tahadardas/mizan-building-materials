@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import '../../core/printing/export_service.dart';
 import '../../core/widgets/export_bar.dart';
 import '../../core/accounting/chart_service.dart';
@@ -226,7 +227,7 @@ class _MS extends ConsumerState<_Movements> {
       to.text,
     );
     final rows = await db.q(
-      "SELECT e.date,e.source_type,e.source_id,e.kind,e.description,l.debit_orig din,l.credit_orig dout,l.currency_code cur FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE l.cashbox_id=? AND e.date BETWEEN ? AND ?$skip ORDER BY e.date,e.id,l.id",
+      "SELECT e.date,e.source_type,e.source_id,e.kind,e.description,l.debit_orig din,l.credit_orig dout,l.currency_code cur,v.voucher_type,v.fiscal_year,v.number FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id LEFT JOIN vouchers v ON e.source_type='voucher' AND v.id=e.source_id AND v.number>0 WHERE l.cashbox_id=? AND e.date BETWEEN ? AND ?$skip ORDER BY e.date,e.id,l.id",
       [box, from.text, to.text, ...skipArgs],
     );
     var run = opening;
@@ -262,7 +263,12 @@ class _MS extends ConsumerState<_Movements> {
     final s = ref.watch(sessionProvider)!;
     return AsyncBox<(List<DRow>, List<DRow>)>(
       future: f,
-      builder: (_, d) => Column(
+      // on a short screen the page scrolls and the list keeps a usable height
+      builder: (_, d) => LayoutBuilder(
+        builder: (_, room) => SingleChildScrollView(
+          child: SizedBox(
+            height: math.max(room.maxHeight, 520),
+            child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // wraps to a second line on narrow screens
@@ -430,6 +436,26 @@ class _MS extends ConsumerState<_Movements> {
                 const Col('الرصيد', 'run', type: CT.money, curKey: 'cur'),
               ],
               rows: cashSearch(d.$2, q.text),
+              menu: [
+                if (s.can('treasury:cancel'))
+                  MenuAct(
+                    'حذف سند المصروف نهائياً',
+                    (r) async {
+                      if (await deleteDocument(
+                        context,
+                        ref,
+                        'voucher',
+                        r['source_id'] as int,
+                        docNo(r),
+                        forGood: true,
+                      )) {
+                        reload();
+                      }
+                    },
+                    icon: Icons.delete_forever,
+                    when: (r) => r['voucher_type'] == 'expense',
+                  ),
+              ],
               // the movement's own document; a voucher opens ready to edit
               onOpen: (r) async {
                 if (r['source_type'] == null) return; // opening balance
@@ -446,6 +472,9 @@ class _MS extends ConsumerState<_Movements> {
             ),
           ),
         ],
+      ),
+          ),
+        ),
       ),
     );
   }
@@ -673,18 +702,25 @@ class _VS extends ConsumerState<_Vouchers> {
                       icon: Icons.block,
                       when: (r) => r['status'] == 'posted',
                     ),
-                  if (s.can('treasury:cancel') && deletable)
-                    MenuAct('حذف', (r) async {
-                      if (await deleteDocument(
-                        context,
-                        ref,
-                        'voucher',
-                        r['id'] as int,
-                        docNo(r),
-                      )) {
-                        reload();
-                      }
-                    }, icon: Icons.delete_outline),
+                  if (s.can('treasury:cancel'))
+                    MenuAct(
+                      'حذف نهائي',
+                      (r) async {
+                        if (await deleteDocument(
+                          context,
+                          ref,
+                          'voucher',
+                          r['id'] as int,
+                          docNo(r),
+                          forGood: true,
+                        )) {
+                          reload();
+                        }
+                      },
+                      icon: Icons.delete_forever,
+                      when: (r) =>
+                          deletable || r['voucher_type'] == 'expense',
+                    ),
                 ],
               ),
             ),

@@ -794,7 +794,7 @@ Future<Object?> _simple(
           onPressed: () => Navigator.pop(dc),
           child: const Text('إغلاق'),
         ),
-        if (deletable &&
+        if ((deletable || r['voucher_type'] == 'expense') &&
             table == 'vouchers' &&
             (sv.session?.allows('treasury:cancel') ?? false))
           OutlinedButton.icon(style: Act.delete.quiet, 
@@ -805,6 +805,7 @@ Future<Object?> _simple(
                     'voucher',
                     id,
                     '${r['fiscal_year']}-${r['number']}',
+                    forGood: r['voucher_type'] == 'expense',
                   ) &&
                   dc.mounted) {
                 changed = true;
