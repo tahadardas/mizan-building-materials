@@ -35,6 +35,14 @@ class PriceConflict extends AppException {
   final Map<String, int?> now;
 }
 
+/// The card was opened before somebody else changed the same thing.
+class ProductConflict extends AppException {
+  ProductConflict(List<String> what)
+    : super(
+        'تغيّرت المادة من نافذة أخرى بعد فتح هذه البطاقة: ${what.join('، ')}.\nلم يُحفظ شيء. أغلق البطاقة وافتحها لترى الحالي ثم أعد تعديلك.',
+      );
+}
+
 class ProductService {
   ProductService(this.db, this.acc, this.session);
   final AppDatabase db;
@@ -126,6 +134,10 @@ class ProductService {
     bool active = true,
     required List<PUnit> units,
     required List<PriceChange> prices,
+    // what the card read when it was opened: only what differs from it is
+    // written, and a unit goes only if it was there and was taken out
+    DRow? was,
+    List<PUnit>? wasUnits,
   }) async {
     session().need('products:${id == null ? 'add' : 'edit'}');
     if (name.trim().isEmpty) throw AppException('اسم المادة مطلوب');
@@ -151,24 +163,53 @@ class ProductService {
           : code.trim();
       int pid;
       DRow? old;
+      final conflicts = <String>[];
+      final mine = <String, Object?>{
+        'code': c,
+        'name': name.trim(),
+        'category_id': categoryId,
+        'base_unit_id': baseUnitId,
+        'min_stock': minStock,
+        'barcode': barcode,
+        'notes': notes,
+        'active': active ? 1 : 0,
+      };
       if (id == null) {
         pid = await db.ins(
-          'INSERT INTO products(code,name,category_id,base_unit_id,min_stock,barcode,notes,active) VALUES(?,?,?,?,?,?,?,?)',
-          [
-            c,
-            name.trim(),
-            categoryId,
-            baseUnitId,
-            minStock,
-            barcode,
-            notes,
-            active ? 1 : 0,
-          ],
+          'INSERT INTO products(${mine.keys.join(',')}) VALUES(${List.filled(mine.length, '?').join(',')})',
+          [...mine.values],
         );
       } else {
         pid = id;
         old = await db.q1('SELECT * FROM products WHERE id=?', [id]);
-        if (old!['base_unit_id'] != baseUnitId &&
+        if (old == null) throw AppException('المادة غير موجودة');
+        Object? plain(Object? v) => v == '' ? null : v;
+        const labels = {
+          'code': 'الرمز',
+          'name': 'الاسم',
+          'category_id': 'التصنيف',
+          'base_unit_id': 'الوحدة الأساسية',
+          'min_stock': 'الحد الأدنى',
+          'barcode': 'الباركود',
+          'notes': 'الملاحظات',
+          'active': 'التفعيل',
+        };
+        final set = <String, Object?>{};
+        for (final e in mine.entries) {
+          final now = plain(old[e.key]), next = plain(e.value);
+          if (next == now) continue;
+          if (was != null) {
+            final seen = plain(was[e.key]);
+            // untouched here: whatever it became elsewhere stays
+            if (next == seen) continue;
+            if (now != seen) {
+              conflicts.add(labels[e.key]!);
+              continue;
+            }
+          }
+          set[e.key] = e.value;
+        }
+        if (set.containsKey('base_unit_id') &&
             await db.scalarInt(
                   'SELECT COUNT(*) FROM inventory_movements WHERE product_id=?',
                   [id],
@@ -178,20 +219,12 @@ class ProductService {
             'لا يمكن تغيير وحدة المخزون الأساسية بعد وجود حركات',
           );
         }
-        await db.upd(
-          'UPDATE products SET code=?,name=?,category_id=?,base_unit_id=?,min_stock=?,barcode=?,notes=?,active=? WHERE id=?',
-          [
-            c,
-            name.trim(),
-            categoryId,
-            baseUnitId,
-            minStock,
-            barcode,
-            notes,
-            active ? 1 : 0,
-            id,
-          ],
-        );
+        if (set.isNotEmpty) {
+          await db.upd(
+            'UPDATE products SET ${set.keys.map((k) => '$k=?').join(',')} WHERE id=?',
+            [...set.values, id],
+          );
+        }
       }
       final existing = {
         for (final r in await db.q(
@@ -200,8 +233,38 @@ class ProductService {
         ))
           r['unit_id'] as int: r,
       };
+      final seen = {for (final u in wasUnits ?? <PUnit>[]) u.unitId: u};
+      Future<String> unitName(int uid) async =>
+          'وحدة ${(await db.q1('SELECT name FROM units WHERE id=?', [uid]))?['name']}';
+      bool sameRow(DRow r, PUnit u) =>
+          r['active'] == 1 &&
+          r['factor'] == u.factor &&
+          (r['can_buy'] == 1) == u.canBuy &&
+          (r['can_sell'] == 1) == u.canSell &&
+          (r['factor_confirmed'] == 1) == u.confirmed;
       for (final u in units) {
         final ex = existing[u.unitId];
+        final before = seen[u.unitId];
+        if (before != null &&
+            before.factor == u.factor &&
+            before.canBuy == u.canBuy &&
+            before.canSell == u.canSell &&
+            before.confirmed == u.confirmed) {
+          continue;
+        }
+        if (before != null && (ex == null || !sameRow(ex, before))) {
+          conflicts.add(await unitName(u.unitId));
+          continue;
+        }
+        // added here while somebody else added it differently
+        if (wasUnits != null &&
+            before == null &&
+            ex != null &&
+            ex['active'] == 1 &&
+            ex['factor'] != u.factor) {
+          conflicts.add(await unitName(u.unitId));
+          continue;
+        }
         final isBase = u.unitId == baseUnitId;
         var confirmed =
             isBase ||
@@ -239,10 +302,16 @@ class ProductService {
           );
         }
       }
-      // Units removed from the card: delete when never used, otherwise just deactivate
-      // (old documents keep their own factor snapshot).
+      // Units taken out on the card: delete when never used, otherwise just
+      // deactivate (old documents keep their own factor snapshot).
       final keep = units.map((u) => u.unitId).toSet();
-      for (final uid in existing.keys.where((k) => !keep.contains(k))) {
+      for (final uid in seen.keys.where((k) => !keep.contains(k))) {
+        final ex = existing[uid];
+        if (ex == null || ex['active'] != 1) continue;
+        if (!sameRow(ex, seen[uid]!)) {
+          conflicts.add(await unitName(uid));
+          continue;
+        }
         final used = await db.scalarInt(
           'SELECT COUNT(*) FROM invoice_items WHERE product_id=? AND unit_id=?',
           [pid, uid],
@@ -263,6 +332,9 @@ class ProductService {
           );
         }
       }
+      // thrown after everything was compared, so that all of it is named; the
+      // transaction takes back what was written
+      if (conflicts.isNotEmpty) throw ProductConflict(conflicts);
       // a new material has no id until now
       await _writePrices([
         for (final c in prices)

@@ -1,5 +1,6 @@
 // Phase 01: accounting correctness. Every expected figure is worked out by hand.
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mizan/core/accounting/product_service.dart';
 import 'package:mizan/core/accounting/trading_service.dart';
 import 'package:mizan/core/accounting/treasury_service.dart';
 import 'package:mizan/core/fixed.dart';
@@ -180,6 +181,112 @@ void main() {
       throwsA(anything),
     );
     expect(await book('1100'), d('1000'));
+    await sound();
+  });
+
+  test('TEST-03 an older card loses neither a unit nor a price', () async {
+    Future<Map<String, Object?>> product() =>
+        row('SELECT * FROM products WHERE id=?', [cement]);
+    Future<List<PUnit>> units() async => [
+      for (final u in await db.q(
+        'SELECT * FROM product_units WHERE product_id=? AND active=1 ORDER BY id',
+        [cement],
+      ))
+        PUnit(
+          u['unit_id'] as int,
+          u['factor'] as int,
+          u['can_buy'] == 1,
+          u['can_sell'] == 1,
+          confirmed: u['factor_confirmed'] == 1,
+        ),
+    ];
+    Future<void> save(
+      Map<String, Object?> was,
+      List<PUnit> wasUnits, {
+      String? name,
+      int? minStock,
+      List<PUnit>? send,
+    }) => sv.products.save(
+      id: cement,
+      code: was['code'] as String,
+      name: name ?? was['name'] as String,
+      categoryId: was['category_id'] as int?,
+      baseUnitId: was['base_unit_id'] as int,
+      minStock: minStock ?? was['min_stock'] as int,
+      barcode: was['barcode'] as String?,
+      notes: was['notes'] as String?,
+      active: was['active'] == 1,
+      units: send ?? wasUnits,
+      prices: const [],
+      was: was,
+      wasUnits: wasUnits,
+    );
+    // the card is opened holding the bag only
+    await db.upd('DELETE FROM product_units WHERE product_id=? AND unit_id=?', [
+      cement,
+      ton,
+    ]);
+    final card = await product();
+    final cardUnits = await units();
+    expect([for (final u in cardUnits) u.unitId], [bag]);
+    // another window adds the ton, approves it and prices it
+    await save(
+      card,
+      cardUnits,
+      send: [
+        ...cardUnits,
+        PUnit(ton, d('20'), true, true, confirmed: true),
+      ],
+    );
+    await sv.products.savePrices([
+      (product: cement, unit: ton, cur: 'SYP', kind: 'wholesale', was: null, price: d('60000')),
+      (product: cement, unit: ton, cur: 'SYP', kind: 'retail', was: null, price: d('65000')),
+    ]);
+    // the old card changes only the name
+    await save(card, cardUnits, name: 'إسمنت أسود');
+    final now = await units();
+    expect({for (final u in now) u.unitId}, {bag, ton});
+    final b = now.firstWhere((u) => u.unitId == ton);
+    expect((b.factor, b.confirmed), (d('20'), true));
+    expect(
+      await db.scalarInt(
+        'SELECT COUNT(*) FROM product_prices WHERE product_id=? AND unit_id=?',
+        [cement, ton],
+      ),
+      2,
+    );
+    // independent edits of two windows both stay
+    await save(card, cardUnits, minStock: d('3'));
+    expect((await product())['name'], 'إسمنت أسود');
+    expect((await product())['min_stock'], d('3'));
+    // the same field, or the same unit, changed twice is refused whole
+    await expectLater(
+      save(card, cardUnits, name: 'اسم آخر'),
+      throwsA(isA<ProductConflict>()),
+    );
+    final held = await product();
+    final heldUnits = await units();
+    List<PUnit> factor(String v) => [
+      for (final u in heldUnits)
+        u.unitId == ton
+            ? PUnit(ton, d(v), true, true, confirmed: true)
+            : u,
+    ];
+    await save(held, heldUnits, send: factor('25'));
+    await expectLater(
+      save(held, heldUnits, send: factor('40'), minStock: d('9')),
+      throwsA(isA<ProductConflict>()),
+    );
+    expect((await units()).firstWhere((u) => u.unitId == ton).factor, d('25'));
+    expect((await product())['min_stock'], d('3'));
+    // taking a unit out on purpose still works
+    final fresh = await units();
+    await save(
+      await product(),
+      fresh,
+      send: [for (final u in fresh) if (u.unitId != ton) u],
+    );
+    expect([for (final u in await units()) u.unitId], [bag]);
     await sound();
   });
 }

@@ -65,6 +65,10 @@ class _S extends ConsumerState<ProductCard>
   final rows = <_UnitRow>[];
   late DRow? p;
 
+  /// The units as read when the card was opened, and how each was shown.
+  final loadedUnits = <PUnit>[];
+  final shownUnits = <int, (String, bool)>{};
+
   /// Every price of the material as last read, "unit|CUR|kind".
   final known = <String, int>{};
 
@@ -132,6 +136,16 @@ class _S extends ConsumerState<ProductCard>
         if (!small && f != Fx.fScale) r.perBase = false;
         _ensurePrices(r);
         r.loadedUnit = r.unitId;
+        loadedUnits.add(
+          PUnit(
+            r.unitId!,
+            f,
+            r.canBuy,
+            r.canSell,
+            confirmed: r.confirmed,
+          ),
+        );
+        shownUnits[r.unitId!] = (r.val.text, r.perBase);
         for (final e in r.prices.entries) {
           r.loaded[e.key] = known['${r.unitId}|${e.key}'];
           e.value.text = _priceText(r.loaded[e.key]);
@@ -228,8 +242,11 @@ class _S extends ConsumerState<ProductCard>
         final v = Fx.tryParse(r.val.text, Fx.mScale) ?? 0;
         if (v <= 0)
           throw ArgumentError('معامل التحويل يجب أن يكون أكبر من صفر');
+        // a factor not retyped is sent as stored, not as rounded on screen
         final f = r.unitId == baseUnit
             ? Fx.fScale
+            : shownUnits[r.unitId] == (r.val.text, r.perBase)
+            ? loadedUnits.firstWhere((u) => u.unitId == r.unitId).factor
             : (r.perBase
                   ? Fx.mulDiv(Fx.fScale, Fx.mScale, v)
                   : Fx.mulDiv(v, Fx.fScale, Fx.mScale));
@@ -268,6 +285,8 @@ class _S extends ConsumerState<ProductCard>
         active: active,
         units: us,
         prices: ps,
+        was: p,
+        wasUnits: loadedUnits,
       );
       } on PriceConflict catch (e) {
         // the user has now been told the current values: saving again is a
